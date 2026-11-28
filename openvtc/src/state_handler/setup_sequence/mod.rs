@@ -28,6 +28,12 @@ pub enum SetupPage {
     ConfigImport, // Optional path where user will import existing config
     /// Online provisioning entry — operator enters the VTA DID.
     VtaEnterDid,
+    /// Quick start: the hosting service, and the domain on it.
+    QuickStartHost,
+    /// Quick start: the VTA's name, the invite, and the mediator.
+    QuickStartDetails,
+    /// Quick start: setting the embedded VTA up, live.
+    QuickStartProvisioning,
     /// Operator runs `pnm contexts create … --admin-did <setup>` and presses Enter.
     VtaAclInstructions,
     /// Live diagnostics list while `provision_client::run_connection_test` runs.
@@ -78,6 +84,9 @@ pub struct SetupState {
     /// VTA setup state
     pub vta: VtaSetupState,
 
+    /// The quick start: a VTA set up and run inside OpenVTC.
+    pub quick: QuickStartState,
+
     /// Persona DID keys minted for the identity currently being created.
     ///
     /// Written by the State-B join flow / standalone persona mint, then read by
@@ -126,6 +135,20 @@ pub struct RebuildOutcome {
     pub plan: openvtc_core::rebuild::RebuildPlan,
     /// The account that would be written.
     pub account: openvtc_core::rebuild_apply::RebuiltAccount,
+}
+
+/// The quick start's own state: what the chosen hosting service offers, and
+/// the progress of setting the embedded VTA up.
+#[derive(Clone, Debug, Default)]
+pub struct QuickStartState {
+    /// The hosting service URL the user entered.
+    pub host_url: String,
+    /// What it offers, once asked.
+    pub offer: Option<openvtc_core::embedded_vta::HostOffer>,
+    /// Asking the host, or setting the VTA up.
+    pub busy: bool,
+    pub messages: Vec<MessageType>,
+    pub completed: Completion,
 }
 
 /// VTA-specific setup state

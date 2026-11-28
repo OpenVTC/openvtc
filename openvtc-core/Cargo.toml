@@ -140,10 +140,10 @@ vta-test-support = { version = "0.8.0", features = ["transport-harness"] }
 # The community's half of hidden vetting, in process (`vtc::Vtc`, feature
 # `harness`), for `tests/hidden_vetting_onboarding.rs`. The PCS engine is the
 # VTA's; this client holds no PCS key. Same `vta-sdk` line as `vta-service`.
-vti-vetting-pcs = { version = "0.29", features = ["harness"] }
+vti-vetting-pcs = { version = "0.30", features = ["harness"] }
 # The registrar and ballot box of an election, in process, for
 # `tests/elections_vote_e2e.rs`. The line `vta-service` itself runs.
-vti-voting = "0.25"
+vti-voting = "0.26"
 base64 = { workspace = true }
 ed25519-dalek-bip32 = { workspace = true }
 secrecy = { workspace = true }

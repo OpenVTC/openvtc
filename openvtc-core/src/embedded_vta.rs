@@ -227,6 +227,81 @@ pub async fn start(config_path: &Path, port: u16) -> Result<EmbeddedVta, OpenVTC
         .map_err(|e| OpenVTCError::Config(format!("start the embedded VTA: {e}")))
 }
 
+/// The embedded VTA's directory for `profile`, beside the profile's own
+/// config (`vta/` for the default profile, `vta-<profile>/` otherwise).
+pub fn root_for(profile: &str) -> Result<PathBuf, OpenVTCError> {
+    let dir = crate::config::public_config::profile_dir(profile)?;
+    Ok(if profile == "default" {
+        dir.join("vta")
+    } else {
+        dir.join(format!("vta-{profile}"))
+    })
+}
+
+/// Whether `profile` runs an embedded VTA: one was set up in its directory.
+pub fn is_configured(profile: &str) -> bool {
+    root_for(profile).is_ok_and(|root| config_path(&root).is_file())
+}
+
+/// The loopback port of a VTA URL (`http://127.0.0.1:<port>`), or `None` for
+/// any other URL — the mark of an embedded VTA's REST endpoint.
+#[must_use]
+pub fn loopback_port(vta_url: &str) -> Option<u16> {
+    let url = url::Url::parse(vta_url).ok()?;
+    match url.host()? {
+        url::Host::Ipv4(ip) if ip.is_loopback() => url.port(),
+        _ => None,
+    }
+}
+
+/// The one embedded VTA this process runs. A process runs at most one: setup
+/// starts it and hands it over ([`adopt`]), and a later load finds it running
+/// ([`ensure_running`]).
+static RUNNING: tokio::sync::Mutex<Option<EmbeddedVta>> = tokio::sync::Mutex::const_new(None);
+
+/// Keep `vta` as this process's embedded VTA (setup hands over the one it
+/// started, so the load that follows does not start a second).
+pub async fn adopt(vta: EmbeddedVta) {
+    let previous = RUNNING.lock().await.replace(vta);
+    if let Some(old) = previous {
+        let _ = old.shutdown().await;
+    }
+}
+
+/// Make sure `profile`'s embedded VTA is running on the port `vta_url` names.
+/// Returns `false`, doing nothing, for a profile with no embedded VTA or a URL
+/// that is not loopback (a hosted VTA).
+pub async fn ensure_running(profile: &str, vta_url: &str) -> Result<bool, OpenVTCError> {
+    let Some(port) = loopback_port(vta_url) else {
+        return Ok(false);
+    };
+    if !is_configured(profile) {
+        return Ok(false);
+    }
+    let mut running = RUNNING.lock().await;
+    if running
+        .as_ref()
+        .is_some_and(|vta| !vta.is_finished() && vta.rest_port() == port)
+    {
+        return Ok(true);
+    }
+    if let Some(stale) = running.take() {
+        let _ = stale.shutdown().await;
+    }
+    let root = root_for(profile)?;
+    *running = Some(start(&config_path(&root), port).await?);
+    Ok(true)
+}
+
+/// Stop this process's embedded VTA, waiting until its store is flushed.
+pub async fn stop() {
+    if let Some(vta) = RUNNING.lock().await.take()
+        && let Err(e) = vta.shutdown().await
+    {
+        tracing::warn!(error = %e, "the embedded VTA did not shut down cleanly");
+    }
+}
+
 /// A [`SetupUi`] that hands each progress line to OpenVTC instead of stderr,
 /// which would draw over the TUI.
 pub struct ProgressSink(
@@ -386,6 +461,13 @@ pub fn hosted_url(domain: &str, prefix: Option<&str>, name: &str) -> Result<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_loopback_url_names_an_embedded_vta() {
+        assert_eq!(loopback_port("http://127.0.0.1:53817"), Some(53817));
+        assert_eq!(loopback_port("https://vta.example.com"), None);
+        assert_eq!(loopback_port("http://localhost:7000"), None);
+    }
 
     #[test]
     fn hosted_url_checks_the_name_and_places_it_under_the_prefix() {

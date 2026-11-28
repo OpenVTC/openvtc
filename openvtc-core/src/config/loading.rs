@@ -570,6 +570,14 @@ impl Config {
         // connect stays fatal for it, as it always was. A State-A account
         // (R-A-5) has nothing to hydrate, so it loads offline and simply
         // misses this launch's sync.
+        // A VTA set up inside OpenVTC (the quick start) runs in this process:
+        // start it before anything connects to it. A no-op for a hosted VTA.
+        #[cfg(feature = "embedded-vta")]
+        if let KeyBackend::Vta { vta_url, .. } = &key_backend {
+            report_progress(&on_progress, "VTA establishment", "Starting the VTA");
+            crate::embedded_vta::ensure_running(profile, vta_url).await?;
+        }
+
         let mut vta_client = None;
         if matches!(&key_backend, KeyBackend::Vta { .. })
             && (!private_cfg.account.personas.is_empty()

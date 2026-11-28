@@ -16,7 +16,15 @@ use crate::state_handler::{
 pub enum SetupEvent {
     // StartAsk
     CreateNew,
+    /// Run a VTA inside OpenVTC.
+    QuickStart,
     ImportConfig,
+
+    // Quick start
+    /// A hosting service and a domain on it are chosen.
+    QuickStartHostChosen,
+    /// Setup has been asked for; show its progress.
+    QuickStartSubmitted,
 
     // VtaProvisioning
     VtaAuthCompleted,
@@ -73,6 +81,9 @@ pub fn navigate(event: SetupEvent, state: &SetupState) -> NavResult {
     match event {
         // === StartAsk ===
         SetupEvent::CreateNew => NavResult::GoTo(SetupPage::VtaEnterDid),
+        SetupEvent::QuickStart => NavResult::GoTo(SetupPage::QuickStartHost),
+        SetupEvent::QuickStartHostChosen => NavResult::GoTo(SetupPage::QuickStartDetails),
+        SetupEvent::QuickStartSubmitted => NavResult::GoTo(SetupPage::QuickStartProvisioning),
         SetupEvent::ImportConfig => NavResult::GoTo(SetupPage::ConfigImport),
 
         // === VtaProvisioning ===
@@ -148,7 +159,13 @@ pub fn navigate(event: SetupEvent, state: &SetupState) -> NavResult {
 pub fn previous_page(page: SetupPage) -> Option<SetupPage> {
     match page {
         SetupPage::StartAsk | SetupPage::FinalPage => None,
-        SetupPage::ConfigImport | SetupPage::VtaEnterDid => Some(SetupPage::StartAsk),
+        SetupPage::ConfigImport | SetupPage::VtaEnterDid | SetupPage::QuickStartHost => {
+            Some(SetupPage::StartAsk)
+        }
+        SetupPage::QuickStartDetails => Some(SetupPage::QuickStartHost),
+        // Once setup has run there is a VTA on disk; going back would only
+        // offer to set up a second one.
+        SetupPage::QuickStartProvisioning => None,
         SetupPage::VtaAclInstructions => Some(SetupPage::VtaEnterDid),
         SetupPage::VtaProvisioning | SetupPage::ContextOccupied => {
             Some(SetupPage::VtaAclInstructions)

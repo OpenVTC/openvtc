@@ -7,6 +7,7 @@ use crate::{
     state_handler::{
         SetupWizardExit, StateHandler,
         actions::Action,
+        setup_quickstart_actions,
         setup_sequence::{
             Completion, ConfigProtection, MessageType, SetupPage, config::ConfigExtension,
         },
@@ -104,6 +105,24 @@ impl StateHandler {
                             // protection is still the default (plaintext).
                             state.setup.final_page.completed = Completion::CompletedFail;
                             state.setup.final_page.messages.push(MessageType::Error(format!("Couldn't derive the unlock key: {e}")));
+                        }
+                    }
+                },
+                Action::QuickStartDiscoverHost(url) => {
+                    setup_quickstart_actions::handle_discover_host(state, &self.state_tx, url).await;
+                },
+                Action::QuickStartProvision(request) => {
+                    if let Some(c) = admin_client.take() {
+                        c.shutdown().await;
+                    }
+                    // Setup runs for many seconds (it registers with the host),
+                    // so race it against the interrupt like remote provisioning.
+                    tokio::select! {
+                        result = setup_quickstart_actions::handle_provision(state, &self.state_tx, &self.profile, *request) => {
+                            admin_client = result?;
+                        }
+                        Ok(interrupted) = interrupt_rx.recv() => {
+                            break SetupWizardExit::Interrupted(interrupted);
                         }
                     }
                 },

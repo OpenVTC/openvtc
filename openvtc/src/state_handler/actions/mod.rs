@@ -1147,6 +1147,13 @@ pub enum Action {
     SetUnlockCode(SecretString),
 
     // ************************************************************************
+    // Quick start (a VTA run inside OpenVTC)
+    /// Ask the hosting service at this URL what it offers.
+    QuickStartDiscoverHost(String),
+    /// Set the embedded VTA up and register its DID with the chosen host.
+    QuickStartProvision(Box<QuickStartRequest>),
+
+    // ************************************************************************
     // VTA Actions
     /// Submit the VTA DID. Triggers URL resolution + ephemeral setup-key mint
     /// for the new online provisioning flow.
@@ -1196,4 +1203,31 @@ pub enum Action {
 
     /// Final setup step completed, sends the whole setup flow
     SetupCompleted(Box<SetupFlow>),
+}
+
+/// What [`Action::QuickStartProvision`] carries: everything the quick start
+/// asked for. `Debug` is written by hand — the invite is a bearer credential.
+#[derive(Clone)]
+pub struct QuickStartRequest {
+    /// The domain on the hosting service.
+    pub domain: String,
+    /// The path prefix the host requires, if any.
+    pub prefix: Option<String>,
+    /// The VTA's name — the last path segment of its DID.
+    pub name: String,
+    pub invite_token: secrecy::SecretString,
+    pub claim_code: secrecy::SecretString,
+    /// The mediator peers reach the VTA through.
+    pub mediator_did: Option<String>,
+}
+
+impl std::fmt::Debug for QuickStartRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QuickStartRequest")
+            .field("domain", &self.domain)
+            .field("prefix", &self.prefix)
+            .field("name", &self.name)
+            .field("mediator_did", &self.mediator_did)
+            .finish_non_exhaustive()
+    }
 }

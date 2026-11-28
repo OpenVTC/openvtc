@@ -29,6 +29,8 @@ use crate::{
 pub enum StartAskPanel {
     #[default]
     Create,
+    /// Run a VTA inside OpenVTC (the quick start).
+    QuickStart,
     Import,
 }
 
@@ -36,7 +38,8 @@ impl StartAskPanel {
     /// Switches to the next panel when pressing `TAB`
     pub fn switch(&self) -> Self {
         match self {
-            StartAskPanel::Create => StartAskPanel::Import,
+            StartAskPanel::Create => StartAskPanel::QuickStart,
+            StartAskPanel::QuickStart => StartAskPanel::Import,
             StartAskPanel::Import => StartAskPanel::Create,
         }
     }
@@ -55,6 +58,7 @@ impl StartAskPanel {
             KeyCode::Enter => {
                 let event = match state.start_ask {
                     StartAskPanel::Create => SetupEvent::CreateNew,
+                    StartAskPanel::QuickStart => SetupEvent::QuickStart,
                     StartAskPanel::Import => SetupEvent::ImportConfig,
                 };
                 handle_nav_result(navigate(event, &state.props.state), state);
@@ -70,12 +74,11 @@ impl StartAskPanel {
         render_setup_header(frame, top, state);
 
         // Render the middle selection boxes
-        let middle = Layout::horizontal([Percentage(50), Percentage(50)]).split(middle);
-        let middle_left = middle[0].inner(Margin::new(2, 0));
-        let middle_right = middle[1].inner(Margin::new(2, 0));
-
-        render_left_panel(frame, middle_left, self);
-        render_right_panel(frame, middle_right, self);
+        let middle =
+            Layout::horizontal([Percentage(34), Percentage(33), Percentage(33)]).split(middle);
+        render_left_panel(frame, middle[0].inner(Margin::new(1, 0)), self);
+        render_quick_start_panel(frame, middle[1].inner(Margin::new(1, 0)), self);
+        render_right_panel(frame, middle[2].inner(Margin::new(1, 0)), self);
 
         let bottom_line = Line::from(vec![
             Span::styled("[TAB]", Style::new().fg(COLOR_BORDER).bold()),
@@ -160,6 +163,64 @@ fn new_profile_steps() -> Vec<&'static str> {
     steps.push("Optionally set up a hardware token");
     steps.push("Set an unlock code to protect this profile");
     steps
+}
+
+// ****************************************************************************
+// Render Middle Panel (Quick start: a VTA inside OpenVTC)
+// ****************************************************************************
+fn render_quick_start_panel(frame: &mut Frame, rect: Rect, state: &StartAskPanel) {
+    let selected = matches!(state, StartAskPanel::QuickStart);
+    let block = if selected {
+        Block::bordered()
+            .merge_borders(MergeStrategy::Fuzzy)
+            .border_type(BorderType::Double)
+            .fg(COLOR_SUCCESS)
+            .padding(Padding::proportional(1))
+            .title(" Quick start ")
+    } else {
+        Block::bordered()
+            .merge_borders(MergeStrategy::Fuzzy)
+            .fg(COLOR_BORDER)
+            .padding(Padding::proportional(1))
+            .title(" Quick start ")
+    };
+
+    let mut lines = vec![
+        Line::styled(
+            "No VTA yet? Run one inside OpenVTC.",
+            Style::new().fg(COLOR_TEXT_DEFAULT),
+        ),
+        Line::default(),
+        Line::styled("You will:", Style::new().fg(COLOR_TEXT_DEFAULT)),
+        Line::styled(
+            "• Pick a DID hosting service and paste its invite",
+            Style::new().fg(COLOR_TEXT_DEFAULT),
+        ),
+        Line::styled("• Pick a mediator", Style::new().fg(COLOR_TEXT_DEFAULT)),
+        Line::styled(
+            "• Set an unlock code to protect this profile",
+            Style::new().fg(COLOR_TEXT_DEFAULT),
+        ),
+        Line::default(),
+        Line::styled(
+            "Your VTA runs while OpenVTC is open, and can move to a hosted VTA later.",
+            Style::new().fg(COLOR_DARK_GRAY),
+        ),
+    ];
+    if selected {
+        lines.push(Line::default());
+        lines.push(Line::styled(
+            "▶ Selected",
+            Style::new().fg(COLOR_SUCCESS).bold(),
+        ));
+    }
+    frame.render_widget(
+        Paragraph::new(lines)
+            .alignment(Alignment::Left)
+            .wrap(ratatui::widgets::Wrap { trim: false })
+            .block(block),
+        rect,
+    );
 }
 
 // ****************************************************************************

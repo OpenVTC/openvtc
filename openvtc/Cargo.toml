@@ -29,7 +29,8 @@ openpgp-card = [
 dev-overrides = []
 
 [dependencies]
-openvtc-core.workspace = true
+# `embedded-vta`: the quick start, a VTA set up and run inside OpenVTC.
+openvtc-core = { workspace = true, features = ["embedded-vta"] }
 ratatui.workspace = true
 
 affinidi-tdk.workspace = true
