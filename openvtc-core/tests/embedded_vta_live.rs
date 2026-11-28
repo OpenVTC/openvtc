@@ -18,11 +18,22 @@ use openvtc_core::embedded_vta::{self, Identity, ProgressSink, QuickStart, SUGGE
 use vta_sdk::client::{AutoConnect, CreateContextRequest, VtaClient};
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a live DID hosting service and an invite"]
+#[ignore = "needs a live DID hosting service and an invite (skips without them)"]
 async fn quick_start_against_a_live_host() {
-    let host = std::env::var("OPENVTC_QS_HOST").expect("OPENVTC_QS_HOST");
-    let token = std::env::var("OPENVTC_QS_TOKEN").expect("OPENVTC_QS_TOKEN");
-    let claim = std::env::var("OPENVTC_QS_CLAIM").expect("OPENVTC_QS_CLAIM");
+    // CI runs the ignored suites (`-- --ignored`); this one needs a live host
+    // and a single-use invite nobody has handed it there, so it has nothing to
+    // check and says so rather than failing.
+    let (Ok(host), Ok(token), Ok(claim)) = (
+        std::env::var("OPENVTC_QS_HOST"),
+        std::env::var("OPENVTC_QS_TOKEN"),
+        std::env::var("OPENVTC_QS_CLAIM"),
+    ) else {
+        eprintln!(
+            "skipped: set OPENVTC_QS_HOST, OPENVTC_QS_TOKEN and OPENVTC_QS_CLAIM to run the \
+             quick start against a live DID hosting service"
+        );
+        return;
+    };
     let mediator =
         std::env::var("OPENVTC_QS_MEDIATOR").unwrap_or_else(|_| SUGGESTED_MEDIATORS[0].did.into());
 
