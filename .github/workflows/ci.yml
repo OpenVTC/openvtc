@@ -96,6 +96,15 @@ jobs:
         run: cargo test --workspace --locked
       - name: Test without openpgp-card (Windows)
         if: runner.os == 'Windows'
+        # The Windows runner has no swap step like Linux's add-swap, and with
+        # the embedded VTA (vta-service) linked into openvtc-core the test
+        # binaries are large enough that parallel builds exhausted its paging
+        # file ("The paging file is too small", os error 1455). Fewer
+        # concurrent jobs and line-tables-only debuginfo (much smaller .rlibs,
+        # backtraces keep file:line) keep the peak under it.
+        env:
+          CARGO_BUILD_JOBS: "2"
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
         run: cargo test --workspace --locked --no-default-features
 
   test-no-default-features:
