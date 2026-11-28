@@ -323,11 +323,35 @@ impl SetupUi for ProgressSink {
     }
 
     fn progress(&self, line: &str) {
+        let line = strip_ansi(line);
         let line = line.trim();
         if !line.is_empty() {
             (self.0)(line.to_string());
         }
     }
+}
+
+/// `line` without terminal escape sequences: setup colours its lines for a
+/// terminal, and a TUI shows the codes as text.
+fn strip_ansi(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            // CSI: ESC [ … final byte in @..~
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// One domain a hosting service opens to self-registration.
@@ -461,6 +485,15 @@ pub fn hosted_url(domain: &str, prefix: Option<&str>, name: &str) -> Result<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_lines_lose_their_terminal_colours() {
+        assert_eq!(
+            strip_ansi("\u{1b}[1;33mWARNING: plaintext\u{1b}[0m done"),
+            "WARNING: plaintext done"
+        );
+        assert_eq!(strip_ansi("plain"), "plain");
+    }
 
     #[test]
     fn only_a_loopback_url_names_an_embedded_vta() {
