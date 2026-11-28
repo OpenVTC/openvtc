@@ -69,7 +69,7 @@ pub fn describe_requirements(requirements: &VettingRequirements) -> Vec<String> 
         "{n} vetting statement{}, each from a different vetter the community has named",
         if n == 1 { "" } else { "s" }
     ));
-    for (method, floor) in &requirements.min_by_method {
+    for (method, floor) in requirements.min_by_method.iter().flatten() {
         lines.push(match method {
             VettingMethod::PriorAcquaintance => {
                 format!("at least {floor} of them from a vetter who already knows you")

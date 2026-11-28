@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Quick start: run a VTA inside OpenVTC.** A new setup option for someone with no VTA of
+  their own. They pick a DID hosting service and paste its invite, pick a mediator (storm.ws
+  is suggested), and OpenVTC sets a VTA up in the profile's directory and runs it in-process.
+  - The VTA's DID is a `did:scid` the host publishes, so it resolves while OpenVTC is closed
+    and keeps its identity if the VTA later moves to a hosted one.
+  - OpenVTC's own key is the VTA's administrator, so there is no PNM grant.
+  - The VTA renews its hosting account itself, starts with OpenVTC on the same loopback port
+    each time, and stops cleanly on exit.
+
 ### Fixed
 
 - **First-time setup no longer stops at "This Trust Context is already in use"**
@@ -17,6 +28,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Dependencies: `vta-sdk` 0.97, `vta-service` 0.89.** `did-git-sign` / `vgi-core` 0.39,
+  trust-tasks 0.43, `affinidi-tdk` 0.51, `affinidi-messaging-sdk` 0.52; the generated
+  optional collections are now `Option`, read as empty when absent.
 - **Dependencies: `vta-sdk` 0.95, `vta-service` 0.88.** `did-git-sign` / `vgi-core` 0.38
   (the same VGI on `vta-sdk` 0.95), and in tests `vta-test-support` 0.7, `vti-vetting-pcs`
   0.28 and `vti-voting` 0.24. No source changes. This is the line the embedded VTA builds on.

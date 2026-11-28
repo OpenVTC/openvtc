@@ -1077,6 +1077,12 @@ pub async fn build_runtime_vta_client(
     .await
 }
 
+/// Whether `vta_url` is a loopback address — an embedded VTA's REST endpoint.
+fn is_loopback_vta_url(vta_url: &str) -> bool {
+    url::Url::parse(vta_url)
+        .is_ok_and(|u| matches!(u.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback()))
+}
+
 /// The connect half of [`build_runtime_vta_client`], over borrowed parts, so
 /// [`RuntimeVtaConnect`] can run it without the whole [`KeyBackend`].
 async fn connect_runtime_vta_client(
@@ -1091,6 +1097,15 @@ async fn connect_runtime_vta_client(
     // encapsulates them so this does not hand-roll the branch (R22). The
     // issued REST token is dropped: runtime clients re-auth per process and
     // never cached it here.
+    // An embedded VTA (loopback REST, `embedded_vta`) runs in this process:
+    // talk to it directly. Its mediator stays the account's — personas
+    // publish it — but routing OpenVTC's own calls out through it and back
+    // would only add a network hop and a dependency on the mediator being up.
+    let mediator_did = if is_loopback_vta_url(vta_url) {
+        None
+    } else {
+        mediator_did
+    };
     let mut client = vta_sdk::client::VtaClient::connect_auto(vta_sdk::client::AutoConnect {
         vta_url,
         vta_did,
@@ -1102,7 +1117,9 @@ async fn connect_runtime_vta_client(
     .map(|connected| connected.client)
     .map_err(map_connect_error)?;
 
-    enable_tsp_if_advertised(&mut client, vta_did).await;
+    if !is_loopback_vta_url(vta_url) {
+        enable_tsp_if_advertised(&mut client, vta_did).await;
+    }
     Ok(client)
 }
 

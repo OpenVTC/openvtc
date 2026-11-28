@@ -16,11 +16,18 @@ use crate::{
     ui::{
         component::{Component, ComponentRender},
         pages::setup_flow::{
-            config_import::ConfigImport, context_occupied::ContextOccupied, final_page::FinalPage,
-            recover_confirm::RecoverConfirm, start_ask::StartAskPanel,
-            unlock_code_ask::UnlockCodeAsk, unlock_code_set::UnlockCodeSet,
-            unlock_code_warn::UnlockCodeWarn, vta_acl_instructions::VtaAclInstructions,
-            vta_enter_did::VtaEnterDid, vta_provisioning::VtaProvisioning,
+            config_import::ConfigImport,
+            context_occupied::ContextOccupied,
+            final_page::FinalPage,
+            quick_start::{QuickStartDetails, QuickStartHost, QuickStartProvisioning},
+            recover_confirm::RecoverConfirm,
+            start_ask::StartAskPanel,
+            unlock_code_ask::UnlockCodeAsk,
+            unlock_code_set::UnlockCodeSet,
+            unlock_code_warn::UnlockCodeWarn,
+            vta_acl_instructions::VtaAclInstructions,
+            vta_enter_did::VtaEnterDid,
+            vta_provisioning::VtaProvisioning,
         },
     },
 };
@@ -39,6 +46,7 @@ pub mod config_import;
 pub mod context_occupied;
 pub mod final_page;
 pub mod navigation;
+pub mod quick_start;
 pub mod recover_confirm;
 pub mod start_ask;
 pub mod unlock_code_ask;
@@ -62,6 +70,9 @@ pub struct SetupFlow {
     pub config_import: ConfigImport,
 
     pub vta_enter_did: VtaEnterDid,
+    pub quick_host: QuickStartHost,
+    pub quick_details: QuickStartDetails,
+    pub quick_provisioning: QuickStartProvisioning,
     pub vta_acl_instructions: VtaAclInstructions,
     pub vta_provisioning: VtaProvisioning,
     pub context_occupied: ContextOccupied,
@@ -112,6 +123,9 @@ impl Component for SetupFlow {
             start_ask: StartAskPanel::default(),
             config_import: ConfigImport::default(),
             vta_enter_did: VtaEnterDid::default(),
+            quick_host: QuickStartHost::default(),
+            quick_details: QuickStartDetails::default(),
+            quick_provisioning: QuickStartProvisioning,
             vta_acl_instructions: VtaAclInstructions::default(),
             vta_provisioning: VtaProvisioning,
             context_occupied: ContextOccupied,
@@ -180,6 +194,11 @@ impl Component for SetupFlow {
             SetupPage::StartAsk => StartAskPanel::handle_key_event(self, key),
             SetupPage::ConfigImport => ConfigImport::handle_key_event(self, key),
             SetupPage::VtaEnterDid => VtaEnterDid::handle_key_event(self, key),
+            SetupPage::QuickStartHost => QuickStartHost::handle_key_event(self, key),
+            SetupPage::QuickStartDetails => QuickStartDetails::handle_key_event(self, key),
+            SetupPage::QuickStartProvisioning => {
+                QuickStartProvisioning::handle_key_event(self, key)
+            }
             SetupPage::VtaAclInstructions => VtaAclInstructions::handle_key_event(self, key),
             SetupPage::VtaProvisioning => VtaProvisioning::handle_key_event(self, key),
             SetupPage::ContextOccupied => ContextOccupied::handle_key_event(self, key),
@@ -233,6 +252,17 @@ impl Component for SetupFlow {
                 insert(target);
             }
             SetupPage::VtaEnterDid => insert(&mut self.vta_enter_did.vta_did),
+            SetupPage::QuickStartHost => insert(&mut self.quick_host.url),
+            SetupPage::QuickStartDetails => {
+                let d = &mut self.quick_details;
+                match d.field {
+                    0 => insert(&mut d.name),
+                    1 => insert(&mut d.token),
+                    2 => insert(&mut d.claim),
+                    4 => insert(&mut d.custom_mediator),
+                    _ => {}
+                }
+            }
             SetupPage::VtaAclInstructions => insert(&mut self.vta_acl_instructions.context_id),
             #[cfg(feature = "openpgp-card")]
             SetupPage::TokenSetCardholderName => {
@@ -252,6 +282,11 @@ impl ComponentRender<()> for SetupFlow {
             SetupPage::StartAsk => self.start_ask.render(&self.props.state, frame),
             SetupPage::ConfigImport => self.config_import.render(&self.props.state, frame),
             SetupPage::VtaEnterDid => self.vta_enter_did.render(&self.props.state, frame),
+            SetupPage::QuickStartHost => self.quick_host.render(&self.props.state, frame),
+            SetupPage::QuickStartDetails => self.quick_details.render(&self.props.state, frame),
+            SetupPage::QuickStartProvisioning => {
+                self.quick_provisioning.render(&self.props.state, frame)
+            }
             SetupPage::VtaAclInstructions => {
                 self.vta_acl_instructions.render(&self.props.state, frame)
             }
@@ -303,7 +338,12 @@ pub fn render_setup_header(frame: &mut Frame, rect: Rect, state: &SetupState) {
 
     let is_step2_key_mgmt = matches!(
         active,
-        SetupPage::VtaEnterDid | SetupPage::VtaAclInstructions | SetupPage::VtaProvisioning
+        SetupPage::VtaEnterDid
+            | SetupPage::VtaAclInstructions
+            | SetupPage::VtaProvisioning
+            | SetupPage::QuickStartHost
+            | SetupPage::QuickStartDetails
+            | SetupPage::QuickStartProvisioning
     );
 
     let is_config_import = matches!(active, SetupPage::ConfigImport);

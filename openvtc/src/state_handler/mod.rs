@@ -321,6 +321,7 @@ mod runtime_actions;
 mod save_coalesce;
 mod session_manager;
 mod settings_actions;
+pub(crate) mod setup_quickstart_actions;
 pub mod setup_sequence;
 mod setup_token_actions;
 pub(crate) mod setup_vta_actions;
@@ -1569,6 +1570,7 @@ impl StateHandler {
                     Action::JoinCancel | Action::JoinPasteVic(..) | Action::JoinClipboardFailed(..) |
                     Action::JoinClearVic | Action::ImportConfig(..) | Action::SetUnlockCode(..) |
                     Action::VtaSubmitDid(..) | Action::VtaStartProvision { .. } |
+                    Action::QuickStartDiscoverHost(..) | Action::QuickStartProvision(..) |
                     Action::RecoverPlanContext |
                     Action::SetupCompleted(..) => {}
                     #[cfg(feature = "openpgp-card")]

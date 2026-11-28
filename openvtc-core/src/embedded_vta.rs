@@ -1,0 +1,587 @@
+//! A VTA run inside OpenVTC: the quick start for a user with no VTA of their
+//! own.
+//!
+//! Instead of pointing OpenVTC at a hosted VTA and asking an operator for a
+//! grant, the quick start sets a VTA up in the profile's own directory and runs
+//! it in this process (`vta_service::embedded::EmbeddedVta`). The VTA is the
+//! same service a hosted one is; only where it runs differs:
+//!
+//! - **Identity.** Its DID is a `did:scid` registered with a third-party DID
+//!   hosting service the user picks, admitted by an invite
+//!   (`did-management/account/register`), so the DID resolves while OpenVTC is
+//!   closed and keeps its identity if the VTA later moves to a hosted one.
+//! - **Reach.** REST listens on a loopback port only, and is never advertised;
+//!   peers reach the VTA through a mediator the user picks (DIDComm / TSP).
+//! - **Admin.** OpenVTC's own admin key is the VTA's administrator from the
+//!   first boot, so there is no `pnm` grant to wait for.
+//! - **Lifetime.** The VTA runs while OpenVTC does. It renews its hosting
+//!   account itself at every start (`vta_service::hosting_account`).
+//!
+//! [`provision`] runs first-time setup; [`start`] boots the VTA on its port on
+//! every run; [`discover_host`] reads what a hosting service offers before the
+//! user commits to it.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use vta_service::embedded::EmbeddedVta;
+use vta_service::setup::{SetupUi, WizardInputs, apply_inputs};
+
+use crate::errors::OpenVTCError;
+
+/// A mediator OpenVTC suggests for the quick start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SuggestedMediator {
+    /// What the wizard shows.
+    pub label: &'static str,
+    /// The mediator's DID.
+    pub did: &'static str,
+}
+
+/// The mediators the quick start offers before a custom DID. One table, so the
+/// list changes in one place.
+pub const SUGGESTED_MEDIATORS: &[SuggestedMediator] = &[SuggestedMediator {
+    label: "storm.ws",
+    did: "did:webvh:QmR5xGk8pkd3ymu7xpfkjr7XZmwDALA5ZJmgG7qcrD2mKA:webvh.storm.ws:mediator",
+}];
+
+/// Where the VTA's DID comes from.
+#[derive(Clone)]
+pub enum Identity {
+    /// A `did:scid` registered with a third-party DID hosting service, admitted
+    /// by an invite. `url` is where its log lives:
+    /// `https://{domain}/{prefix}/{name}`.
+    Hosted {
+        /// Where the DID's log lives (`https://{domain}/{prefix}/{name}`).
+        url: String,
+        /// The hosting service's DID.
+        server_did: String,
+        /// The invite's token, from the host's operator.
+        invite_token: String,
+        /// The invite's claim code, delivered separately from the token.
+        claim_code: String,
+        /// Where the user came from, e.g. the community that invited them.
+        referral_via: Option<String>,
+        /// Free-text referral label.
+        referral_label: Option<String>,
+    },
+    /// A self-resolving `did:key`: no host and no services. For tests and
+    /// offline development only — nothing can reach a VTA that has no
+    /// published services.
+    LocalDidKey,
+}
+
+impl std::fmt::Debug for Identity {
+    // The invite halves are a bearer credential.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Identity::Hosted {
+                url, server_did, ..
+            } => f
+                .debug_struct("Hosted")
+                .field("url", url)
+                .field("server_did", server_did)
+                .finish_non_exhaustive(),
+            Identity::LocalDidKey => f.write_str("LocalDidKey"),
+        }
+    }
+}
+
+/// What first-time setup needs.
+#[derive(Debug, Clone)]
+pub struct QuickStart {
+    /// The VTA's own directory: its config, store and DID logs.
+    pub root: PathBuf,
+    /// The OS keyring service the VTA's master seed is kept under; `None`
+    /// keeps it in a plaintext file under `root`, for tests only.
+    pub keyring_service: Option<String>,
+    /// A label for the VTA.
+    pub vta_name: String,
+    /// Where its DID comes from.
+    pub identity: Identity,
+    /// The mediator peers reach the VTA through; `None` for REST only.
+    pub mediator_did: Option<String>,
+}
+
+/// What first-time setup produced.
+#[derive(Clone)]
+pub struct Provisioned {
+    /// The VTA's DID, as it presents it (its did:scid DID URL when hosted).
+    pub vta_did: String,
+    /// OpenVTC's administrator identity on the VTA.
+    pub admin_did: String,
+    /// That identity's Ed25519 private key, multibase.
+    pub admin_private_key_mb: String,
+    /// The VTA's config file.
+    pub config_path: PathBuf,
+}
+
+impl std::fmt::Debug for Provisioned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Provisioned")
+            .field("vta_did", &self.vta_did)
+            .field("admin_did", &self.admin_did)
+            .field("config_path", &self.config_path)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The VTA's config file under `root`.
+#[must_use]
+pub fn config_path(root: &Path) -> PathBuf {
+    root.join("config.toml")
+}
+
+/// The setup inputs for `qs`, with `admin_did` as the VTA's administrator.
+fn inputs(qs: &QuickStart, admin_did: &str) -> Result<WizardInputs, OpenVTCError> {
+    let messaging = match &qs.mediator_did {
+        Some(did) => json!({ "kind": "existing", "did": did }),
+        None => json!({ "kind": "skip" }),
+    };
+    let has_mediator = qs.mediator_did.is_some();
+    let vta_did = match &qs.identity {
+        Identity::Hosted {
+            url,
+            server_did,
+            invite_token,
+            claim_code,
+            referral_via,
+            referral_label,
+        } => {
+            let mut hosting = json!({
+                "server_did": server_did,
+                "invite_token": invite_token,
+                "claim_code": claim_code,
+            });
+            if let Some(v) = referral_via {
+                hosting["referral_via"] = json!(v);
+            }
+            if let Some(l) = referral_label {
+                hosting["referral_label"] = json!(l);
+            }
+            json!({ "kind": "create_webvh", "url": url, "hosting": hosting })
+        }
+        Identity::LocalDidKey => json!({ "kind": "create_did_key" }),
+    };
+    let value = json!({
+        "config_path": config_path(&qs.root),
+        "data_dir": qs.root.join("data"),
+        "vta_name": qs.vta_name,
+        "rest_local_only": true,
+        "admin_did": admin_did,
+        "admin_label": "openvtc",
+        "services": {
+            "rest": true,
+            "didcomm": has_mediator,
+            "tsp": has_mediator,
+        },
+        "server": { "host": "127.0.0.1", "port": 0 },
+        "dids": { "default_did_method": "scid" },
+        "secrets": match &qs.keyring_service {
+            Some(service) => json!({ "backend": "keyring", "service": service }),
+            None => json!({ "backend": "plaintext" }),
+        },
+        "messaging": messaging,
+        "vta_did": vta_did,
+    });
+    serde_json::from_value(value)
+        .map_err(|e| OpenVTCError::Config(format!("embedded VTA setup inputs: {e}")))
+}
+
+/// Set up the VTA under `qs.root`, with a fresh administrator identity for
+/// OpenVTC. Progress lines go to `ui`. Registers the VTA's DID with its host
+/// when [`Identity::Hosted`] — a refused invite fails here, before anything is
+/// written to OpenVTC's own config.
+pub async fn provision(qs: &QuickStart, ui: &dyn SetupUi) -> Result<Provisioned, OpenVTCError> {
+    let (admin_did, admin_private_key_mb, _) = vta_sdk::did_key::generate_did_key()
+        .map_err(|e| OpenVTCError::Config(format!("mint OpenVTC's admin identity: {e}")))?;
+    std::fs::create_dir_all(&qs.root)
+        .map_err(|e| OpenVTCError::Config(format!("create {}: {e}", qs.root.display())))?;
+    apply_inputs(inputs(qs, &admin_did)?, ui)
+        .await
+        .map_err(|e| OpenVTCError::Config(format!("set up the embedded VTA: {e}")))?;
+    let config_path = config_path(&qs.root);
+    let config = vta_service::config::AppConfig::load(Some(config_path.clone()))
+        .map_err(|e| OpenVTCError::Config(format!("read the embedded VTA's config: {e}")))?;
+    let vta_did = config
+        .vta_did
+        .ok_or_else(|| OpenVTCError::Config("setup minted no VTA DID".into()))?;
+    Ok(Provisioned {
+        vta_did,
+        admin_did,
+        admin_private_key_mb,
+        config_path,
+    })
+}
+
+/// Boot the VTA set up at `config_path` on loopback `port` (`0` picks a free
+/// one; pass the port it had last time, so a URL handed to `did-git-sign`
+/// survives a restart).
+pub async fn start(config_path: &Path, port: u16) -> Result<EmbeddedVta, OpenVTCError> {
+    let config = vta_service::config::AppConfig::load(Some(config_path.to_path_buf()))
+        .map_err(|e| OpenVTCError::Config(format!("read the embedded VTA's config: {e}")))?;
+    EmbeddedVta::start_on(config, None, port)
+        .await
+        .map_err(|e| OpenVTCError::Config(format!("start the embedded VTA: {e}")))
+}
+
+/// The embedded VTA's directory for `profile`, beside the profile's own
+/// config (`vta/` for the default profile, `vta-<profile>/` otherwise).
+pub fn root_for(profile: &str) -> Result<PathBuf, OpenVTCError> {
+    let dir = crate::config::public_config::profile_dir(profile)?;
+    Ok(if profile == "default" {
+        dir.join("vta")
+    } else {
+        dir.join(format!("vta-{profile}"))
+    })
+}
+
+/// Whether `profile` runs an embedded VTA: one was set up in its directory.
+pub fn is_configured(profile: &str) -> bool {
+    root_for(profile).is_ok_and(|root| config_path(&root).is_file())
+}
+
+/// The loopback port of a VTA URL (`http://127.0.0.1:<port>`), or `None` for
+/// any other URL — the mark of an embedded VTA's REST endpoint.
+#[must_use]
+pub fn loopback_port(vta_url: &str) -> Option<u16> {
+    let url = url::Url::parse(vta_url).ok()?;
+    match url.host()? {
+        url::Host::Ipv4(ip) if ip.is_loopback() => url.port(),
+        _ => None,
+    }
+}
+
+/// The one embedded VTA this process runs. A process runs at most one: setup
+/// starts it and hands it over ([`adopt`]), and a later load finds it running
+/// ([`ensure_running`]).
+static RUNNING: tokio::sync::Mutex<Option<EmbeddedVta>> = tokio::sync::Mutex::const_new(None);
+
+/// Keep `vta` as this process's embedded VTA (setup hands over the one it
+/// started, so the load that follows does not start a second).
+pub async fn adopt(vta: EmbeddedVta) {
+    let previous = RUNNING.lock().await.replace(vta);
+    if let Some(old) = previous {
+        let _ = old.shutdown().await;
+    }
+}
+
+/// Make sure `profile`'s embedded VTA is running on the port `vta_url` names.
+/// Returns `false`, doing nothing, for a profile with no embedded VTA or a URL
+/// that is not loopback (a hosted VTA).
+pub async fn ensure_running(profile: &str, vta_url: &str) -> Result<bool, OpenVTCError> {
+    let Some(port) = loopback_port(vta_url) else {
+        return Ok(false);
+    };
+    if !is_configured(profile) {
+        return Ok(false);
+    }
+    let mut running = RUNNING.lock().await;
+    if running
+        .as_ref()
+        .is_some_and(|vta| !vta.is_finished() && vta.rest_port() == port)
+    {
+        return Ok(true);
+    }
+    if let Some(stale) = running.take() {
+        let _ = stale.shutdown().await;
+    }
+    let root = root_for(profile)?;
+    *running = Some(start(&config_path(&root), port).await?);
+    Ok(true)
+}
+
+/// Stop this process's embedded VTA, waiting until its store is flushed.
+pub async fn stop() {
+    if let Some(vta) = RUNNING.lock().await.take()
+        && let Err(e) = vta.shutdown().await
+    {
+        tracing::warn!(error = %e, "the embedded VTA did not shut down cleanly");
+    }
+}
+
+/// A [`SetupUi`] that hands each progress line to OpenVTC instead of stderr,
+/// which would draw over the TUI.
+pub struct ProgressSink(
+    /// Called with each non-empty progress line.
+    pub Arc<dyn Fn(String) + Send + Sync>,
+);
+
+impl SetupUi for ProgressSink {
+    fn confirm_mnemonic(
+        &self,
+        _mnemonic: &bip39::Mnemonic,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        // The seed stays in the keyring; OpenVTC's own backup covers recovery.
+        Ok(())
+    }
+
+    fn did_log_path(&self, _label: &str, default: &Path) -> Option<PathBuf> {
+        Some(default.to_path_buf())
+    }
+
+    fn progress(&self, line: &str) {
+        let line = strip_ansi(line);
+        let line = line.trim();
+        if !line.is_empty() {
+            (self.0)(line.to_string());
+        }
+    }
+}
+
+/// `line` without terminal escape sequences: setup colours its lines for a
+/// terminal, and a TUI shows the codes as text.
+fn strip_ansi(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            // CSI: ESC [ … final byte in @..~
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// One domain a hosting service opens to self-registration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostDomain {
+    /// The domain, as the host names it (with a port when not the default).
+    pub domain: String,
+    /// Whether an operator invite admits a registrant here.
+    pub admits_invites: bool,
+    /// Path prefixes a DID must sit under; empty when the host sets none.
+    pub path_prefixes: Vec<String>,
+}
+
+/// What a hosting service offers, read before the user commits to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostOffer {
+    /// The hosting service's DID.
+    pub service_did: String,
+    /// The domains it opens to self-registration; empty when it admits none.
+    pub domains: Vec<HostDomain>,
+}
+
+/// Ask a hosting service at `base_url` (e.g. `https://did.example.com`) what
+/// it offers (`did-management/server/info/0.2`, asked anonymously over its
+/// HTTPS binding). Informational: it fills the wizard's choices, and setup
+/// checks the same terms again — verifying the host's signature — before it
+/// mints anything.
+pub async fn discover_host(base_url: &str) -> Result<HostOffer, OpenVTCError> {
+    let base = base_url.trim().trim_end_matches('/');
+    let request = json!({
+        "id": format!("urn:uuid:{}", uuid::Uuid::new_v4()),
+        "type": "https://trusttasks.org/spec/did-management/server/info/0.2",
+        "issuedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        "payload": {},
+    });
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| OpenVTCError::Config(format!("build an HTTP client: {e}")))?;
+    let reply: Value = client
+        .post(format!("{base}/api/trust-tasks"))
+        .json(&request)
+        .send()
+        .await
+        .map_err(|e| OpenVTCError::Config(format!("reach the hosting service at {base}: {e}")))?
+        .json()
+        .await
+        .map_err(|e| {
+            OpenVTCError::Config(format!(
+                "{base} did not answer as a DID hosting service: {e}"
+            ))
+        })?;
+    parse_offer(&reply, base)
+}
+
+fn parse_offer(reply: &Value, base: &str) -> Result<HostOffer, OpenVTCError> {
+    let payload = &reply["payload"];
+    if let Some(code) = payload.get("code").and_then(Value::as_str) {
+        return Err(OpenVTCError::Config(format!(
+            "{base} refused to say what it offers [{code}] — it may not support \
+             self-registration yet"
+        )));
+    }
+    let service_did = payload["serviceDid"]
+        .as_str()
+        .ok_or_else(|| OpenVTCError::Config(format!("{base} named no service DID")))?
+        .to_string();
+    let domains = payload["selfRegistration"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|d| {
+                    Some(HostDomain {
+                        domain: d["domain"].as_str()?.to_string(),
+                        admits_invites: d["admissions"]
+                            .as_array()
+                            .is_some_and(|a| a.iter().any(|m| m == "invite")),
+                        path_prefixes: d["pathPrefixes"]
+                            .as_array()
+                            .map(|p| {
+                                p.iter()
+                                    .filter_map(|x| x.as_str().map(str::to_string))
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(HostOffer {
+        service_did,
+        domains,
+    })
+}
+
+/// The URL a self-registering VTA's DID log lives at, for `name` under
+/// `prefix` on `domain`. Segments are lowercase, 2–63 characters
+/// (`a-z`, `0-9`, `-`), as hosts require.
+pub fn hosted_url(domain: &str, prefix: Option<&str>, name: &str) -> Result<String, OpenVTCError> {
+    let ok = |s: &str| {
+        (2..=63).contains(&s.len())
+            && s.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            && !s.starts_with('-')
+            && !s.ends_with('-')
+    };
+    if !ok(name) {
+        return Err(OpenVTCError::Config(
+            "the name must be 2–63 characters of a–z, 0–9 and -, not starting or ending with -"
+                .into(),
+        ));
+    }
+    let scheme = if domain.starts_with("localhost") || domain.starts_with("127.0.0.1") {
+        "http"
+    } else {
+        "https"
+    };
+    Ok(
+        match prefix
+            .map(|p| p.trim_matches('/'))
+            .filter(|p| !p.is_empty())
+        {
+            Some(p) => format!("{scheme}://{domain}/{p}/{name}"),
+            None => format!("{scheme}://{domain}/{name}"),
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_lines_lose_their_terminal_colours() {
+        assert_eq!(
+            strip_ansi("\u{1b}[1;33mWARNING: plaintext\u{1b}[0m done"),
+            "WARNING: plaintext done"
+        );
+        assert_eq!(strip_ansi("plain"), "plain");
+    }
+
+    #[test]
+    fn only_a_loopback_url_names_an_embedded_vta() {
+        assert_eq!(loopback_port("http://127.0.0.1:53817"), Some(53817));
+        assert_eq!(loopback_port("https://vta.example.com"), None);
+        assert_eq!(loopback_port("http://localhost:7000"), None);
+    }
+
+    #[test]
+    fn hosted_url_checks_the_name_and_places_it_under_the_prefix() {
+        assert_eq!(
+            hosted_url("did.example.com", Some("agents"), "my-vta").unwrap(),
+            "https://did.example.com/agents/my-vta"
+        );
+        assert_eq!(
+            hosted_url("localhost:8634", Some("/agents/"), "my-vta").unwrap(),
+            "http://localhost:8634/agents/my-vta"
+        );
+        assert!(hosted_url("did.example.com", Some("agents"), "x").is_err());
+        assert!(hosted_url("did.example.com", Some("agents"), "My-Vta").is_err());
+        assert!(hosted_url("did.example.com", Some("agents"), "-vta").is_err());
+    }
+
+    #[test]
+    fn an_offer_reads_its_domains_and_a_refusal_says_so() {
+        let reply = json!({ "payload": {
+            "serviceDid": "did:webvh:QmHost:did.example.com",
+            "agentNames": true,
+            "serviceNames": [],
+            "selfRegistration": [
+                { "domain": "did.example.com", "admissions": ["invite"], "pathPrefixes": ["agents"] },
+                { "domain": "vouched.example.com", "admissions": ["voucher"] }
+            ]
+        }});
+        let offer = parse_offer(&reply, "https://did.example.com").unwrap();
+        assert_eq!(offer.service_did, "did:webvh:QmHost:did.example.com");
+        assert_eq!(offer.domains.len(), 2);
+        assert!(offer.domains[0].admits_invites);
+        assert_eq!(offer.domains[0].path_prefixes, vec!["agents".to_string()]);
+        assert!(!offer.domains[1].admits_invites);
+
+        let refused = json!({ "payload": { "code": "permissionDenied", "message": "no" } });
+        assert!(parse_offer(&refused, "https://old.example.com").is_err());
+    }
+
+    #[test]
+    fn the_invite_never_reaches_a_debug_string() {
+        let id = Identity::Hosted {
+            url: "https://did.example.com/agents/my-vta".into(),
+            server_did: "did:webvh:QmHost:did.example.com".into(),
+            invite_token: "SECRET-TOKEN-0123456789".into(),
+            claim_code: "SECRET-CLAIM".into(),
+            referral_via: None,
+            referral_label: None,
+        };
+        let shown = format!("{id:?}");
+        assert!(!shown.contains("SECRET"), "{shown}");
+    }
+
+    /// Set up a VTA in-process, start it, and start it again on the same port —
+    /// what OpenVTC does on first run and on every run after.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn provision_then_restart_on_the_same_port() {
+        let root = tempfile::tempdir().unwrap();
+        let lines = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let sink = ProgressSink(Arc::new({
+            let lines = lines.clone();
+            move |l| lines.lock().unwrap().push(l)
+        }));
+        let qs = QuickStart {
+            root: root.path().join("vta"),
+            keyring_service: None,
+            vta_name: "quick-start-test".into(),
+            identity: Identity::LocalDidKey,
+            mediator_did: None,
+        };
+        let p = provision(&qs, &sink).await.expect("provision");
+        assert!(p.vta_did.starts_with("did:key:"));
+        assert!(
+            !lines.lock().unwrap().is_empty(),
+            "progress reached the sink"
+        );
+
+        let first = start(&p.config_path, 0).await.expect("first start");
+        let port = first.rest_port();
+        first.shutdown().await.unwrap();
+        let second = start(&p.config_path, port).await.expect("restart");
+        assert_eq!(second.rest_port(), port);
+        second.shutdown().await.unwrap();
+    }
+}

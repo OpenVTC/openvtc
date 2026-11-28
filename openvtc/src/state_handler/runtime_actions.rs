@@ -1306,6 +1306,8 @@ pub(crate) async fn handle_action(ctx: &mut ActionCtx<'_>, action: Action) -> Ha
         | Action::SetUnlockCode(..)
         | Action::VtaSubmitDid(..)
         | Action::VtaStartProvision { .. }
+        | Action::QuickStartDiscoverHost(..)
+        | Action::QuickStartProvision(..)
         | Action::RecoverPlanContext
         | Action::SetupCompleted(..) => {}
         #[cfg(feature = "openpgp-card")]

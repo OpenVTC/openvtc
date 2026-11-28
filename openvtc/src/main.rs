@@ -789,6 +789,16 @@ async fn main() -> Result<()> {
     )
     .await?;
 
+    // An embedded VTA (the quick start) runs in this process: stop it so its
+    // store is flushed before the process exits. Bounded like the rest of
+    // shutdown (R1.2); a no-op when there is none.
+    if tokio::time::timeout(SHUTDOWN_GRACE, openvtc_core::embedded_vta::stop())
+        .await
+        .is_err()
+    {
+        eprintln!("the embedded VTA did not stop within {SHUTDOWN_GRACE:?}");
+    }
+
     // A quit the user asked for needs no explanation; anything else does, on
     // stderr so it never mixes with command output.
     match interrupt_rx.recv().await {

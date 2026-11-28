@@ -40,6 +40,8 @@ pub mod didcomm;
 pub mod display;
 pub mod dtg;
 pub mod elections;
+#[cfg(feature = "embedded-vta")]
+pub mod embedded_vta;
 pub mod errors;
 mod foreign_http;
 pub mod forge_credential;

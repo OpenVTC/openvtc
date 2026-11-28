@@ -86,7 +86,12 @@ pub async fn compose(
     Ok(Composed {
         profile_id: out.profile_id.to_string(),
         local: out.scope.to_string() == "local",
-        reused: out.pooled.iter().filter(|p| !p.was_created).count(),
+        reused: out
+            .pooled
+            .iter()
+            .flatten()
+            .filter(|p| !p.was_created)
+            .count(),
     })
 }
 
@@ -96,7 +101,7 @@ pub async fn retire(client: &VtaClient, profile_id: &str) -> Result<usize, OpenV
     client
         .persona_profile_retire(profile_id, None, None)
         .await
-        .map(|r| r.unbound.len())
+        .map(|r| r.unbound.as_ref().map_or(0, Vec::len))
         .map_err(|e| OpenVTCError::vta("could not retire the face", &e))
 }
 
@@ -459,7 +464,7 @@ pub async fn promote(
         .map_err(|e| OpenVTCError::vta("could not make the values reusable", &e))?;
     Ok(Promoted {
         reused: out.promoted.iter().filter(|p| !p.was_created).count(),
-        rebound: out.rebound_persona_dids.len(),
+        rebound: out.rebound_persona_dids.as_ref().map_or(0, Vec::len),
     })
 }
 
