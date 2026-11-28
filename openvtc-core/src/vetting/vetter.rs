@@ -404,7 +404,7 @@ impl VettingBook {
             // Introductions are a vetter opt-in that V0 does not offer. The
             // published payload makes `introduction` an object rather than an
             // optional value, so "they sent one" is "it is not empty".
-            return if body.introduction.is_empty() {
+            return if body.introduction.as_ref().is_none_or(|m| m.is_empty()) {
                 Intake::Silent
             } else {
                 Intake::Refused(VETTING_REQUEST_ERR_DECLINED)

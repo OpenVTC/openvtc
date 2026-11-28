@@ -526,7 +526,7 @@ pub async fn purge_versions(
         .map_err(|e| OpenVTCError::vta("persona attribute purge failed", &e))?;
     Ok(Purged {
         versions: value.purged.iter().map(|v| v.0.get()).collect(),
-        stale_pins: value.stale_pins.len(),
+        stale_pins: value.stale_pins.as_ref().map_or(0, Vec::len),
     })
 }
 

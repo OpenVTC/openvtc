@@ -1967,7 +1967,8 @@ impl VettingBook {
             .map(|c| {
                 let id = c.id.as_str().to_string();
                 let m = meta.iter().find(|m| m.id == id);
-                let (wallet, wallet_types) = wallet_query(&c.presentation_definition);
+                let (wallet, wallet_types) =
+                    wallet_query(&c.presentation_definition.clone().unwrap_or_default());
                 CommunityCriterion {
                     wallet,
                     wallet_types,

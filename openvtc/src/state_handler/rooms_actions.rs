@@ -843,8 +843,8 @@ fn take_reply(view: &mut RoomsView, reply: Reply, purpose: Purpose) {
         }
         // Renewals are listed on the first page (`vtc/rooms/offers/list/0.4`).
         (Reply::Offers(page), Purpose::Renewals) => {
-            if !page.renewals.is_empty() {
-                view.renewals = page.renewals;
+            if let Some(renewals) = page.renewals.filter(|r| !r.is_empty()) {
+                view.renewals = renewals;
                 view.next = Some(Next::Renew);
             }
         }

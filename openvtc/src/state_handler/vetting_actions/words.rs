@@ -720,7 +720,7 @@ pub(super) fn requirements_line(r: &VettingRequirements) -> String {
         "{n} statement{} from distinct vetters",
         if n == 1 { "" } else { "s" }
     );
-    for (method, floor) in &r.min_by_method {
+    for (method, floor) in r.min_by_method.iter().flatten() {
         line.push_str(&format!(", at least {floor} {}", method_label(*method)));
     }
     if let Some(age) = &r.max_statement_age {

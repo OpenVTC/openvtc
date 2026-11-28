@@ -1357,6 +1357,7 @@ fn apply_reply(state: &mut State, config: &Config, thid: &str, reply: Reply) -> 
             let manual_steps: Vec<String> = r
                 .manual_steps
                 .iter()
+                .flatten()
                 .map(|s| sanitize_display(s, 1024))
                 .collect();
             view.note(

@@ -797,7 +797,7 @@ pub enum BallotError {
 fn members(a: &pcs_vote::Answer) -> usize {
     usize::from(a.choice.is_some())
         + usize::from(a.ranking.is_some())
-        + usize::from(!a.scores.is_empty())
+        + usize::from(a.scores.as_ref().is_some_and(|s| !s.is_empty()))
         + usize::from(a.text.is_some())
         + usize::from(a.abstain.is_some())
 }
@@ -884,14 +884,14 @@ pub fn check_ballot(
                 }
             }
             Question::Score { min, max, .. } => {
-                if a.scores.is_empty() {
+                let Some(scores) = a.scores.as_ref().filter(|s| !s.is_empty()) else {
                     return Err(BallotError::WrongKind(qkey.to_string(), "scores"));
-                }
-                let scored: HashSet<&str> = a.scores.keys().map(|k| k.as_str()).collect();
+                };
+                let scored: HashSet<&str> = scores.keys().map(|k| k.as_str()).collect();
                 if scored != opts {
                     return Err(BallotError::ScoreEvery(qkey.to_string()));
                 }
-                if a.scores.values().any(|v| v < min || v > max) {
+                if scores.values().any(|v| v < min || v > max) {
                     return Err(BallotError::ScoreBounds {
                         key: qkey.to_string(),
                         min: *min,

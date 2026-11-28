@@ -47,6 +47,7 @@ pub fn asked(manifest: &crate::vetting::protocol::Manifest) -> Vec<Asked> {
     manifest
         .requested_attributes
         .iter()
+        .flatten()
         .map(|r| Asked {
             claim_type: r.type_.to_string(),
             required: r.required,
