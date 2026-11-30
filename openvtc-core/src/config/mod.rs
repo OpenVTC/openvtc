@@ -689,6 +689,41 @@ pub(crate) fn decode_protected_key(key: &SecretString) -> Result<SecretBox<Vec<u
 }
 
 impl Config {
+    /// Point this account at a different endpoint for the same VTA — after its
+    /// embedded VTA moved to a hosted one (`embedded_vta`). The VTA's DID, the
+    /// admin credential and the mediator are unchanged; only how it is reached
+    /// moves. `vta_url` is empty for a VTA reached only through its mediator.
+    /// The caller saves.
+    pub fn repoint_vta(&mut self, vta_url: &str) -> Result<(), OpenVTCError> {
+        let KeyBackend::Vta {
+            credential_bundle,
+            credential_did,
+            credential_private_key,
+            vta_did,
+            vta_url: url,
+            ..
+        } = &mut self.key_backend
+        else {
+            return Err(OpenVTCError::Config(
+                "only a VTA account can be pointed at another VTA endpoint".into(),
+            ));
+        };
+        let bundle = vta_sdk::credentials::CredentialBundle::new(
+            credential_did.clone(),
+            credential_private_key.expose_secret().to_string(),
+            vta_did.clone(),
+        )
+        .vta_url(vta_url.to_string());
+        *credential_bundle = SecretString::new(
+            serde_json::to_string(&bundle)
+                .map_err(|e| OpenVTCError::Config(format!("serialise the credential: {e}")))?
+                .into(),
+        );
+        *url = vta_url.to_string();
+        self.account.vta_url = vta_url.to_string();
+        Ok(())
+    }
+
     /// Returns the 32-byte encryption seed used to encrypt/decrypt `ProtectedConfig`.
     ///
     /// For `Bip32` backends, this derives the seed from path `m/0'/0'/0'`.
@@ -2306,6 +2341,47 @@ mod tests {
         let targets = config.agent_name_refresh_targets(now);
         assert!(targets.contains(&mediator), "mediator swept: {targets:?}");
         assert!(targets.contains(&vta_did), "VTA DID swept: {targets:?}");
+    }
+
+    /// After an embedded VTA moves, the account is pointed at the hosted
+    /// endpoint for the same VTA: URL, stored credential and account record
+    /// change; the DID, the admin credential and the mediator do not.
+    #[test]
+    fn repoint_vta_moves_the_endpoint_and_keeps_the_identity() {
+        let mut config = test_config(BTreeMap::new());
+        config.key_backend = KeyBackend::Vta {
+            vta_url: "http://127.0.0.1:53817".into(),
+            vta_did: "did:scid:vh:1:QmVta".into(),
+            credential_did: "did:key:z6MkAdmin".into(),
+            credential_private_key: SecretString::new("z6MkAdminKey".into()),
+            mediator_did: Some("did:webvh:QmMed:mediator.example".into()),
+            credential_bundle: SecretString::new("bundle".into()),
+            encryption_seed: SecretBox::new(Box::new(vec![0u8; 32])),
+        };
+        config.account.vta_url = "http://127.0.0.1:53817".into();
+
+        config.repoint_vta("https://vta.example.com").unwrap();
+
+        let KeyBackend::Vta {
+            vta_url,
+            vta_did,
+            credential_did,
+            mediator_did,
+            credential_bundle,
+            ..
+        } = &config.key_backend
+        else {
+            panic!("still a VTA backend");
+        };
+        assert_eq!(vta_url, "https://vta.example.com");
+        assert_eq!(config.account.vta_url, "https://vta.example.com");
+        assert_eq!(vta_did, "did:scid:vh:1:QmVta");
+        assert_eq!(credential_did, "did:key:z6MkAdmin");
+        assert_eq!(mediator_did.as_deref(), Some("did:webvh:QmMed:mediator.example"));
+        assert!(credential_bundle.expose_secret().contains("https://vta.example.com"));
+
+        let mut local = test_config(BTreeMap::new());
+        assert!(local.repoint_vta("https://vta.example.com").is_err());
     }
 
     /// An unset mediator field must not become a lookup for the empty string.

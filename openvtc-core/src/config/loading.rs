@@ -572,14 +572,27 @@ impl Config {
         // misses this launch's sync.
         // A VTA set up inside OpenVTC (the quick start) runs in this process:
         // start it before anything connects to it. A no-op for a hosted VTA.
+        //
+        // While that VTA is being moved to a hosted one it must not run, and
+        // nothing else can serve the account yet: load without a VTA, and the
+        // caller opens the move screen (`embedded_vta::move_record`).
         #[cfg(feature = "embedded-vta")]
-        if let KeyBackend::Vta { vta_url, .. } = &key_backend {
-            report_progress(&on_progress, "VTA establishment", "Starting the VTA");
-            crate::embedded_vta::ensure_running(profile, vta_url).await?;
-        }
+        let moving = match &key_backend {
+            KeyBackend::Vta { vta_url, .. } => {
+                report_progress(&on_progress, "VTA establishment", "Starting the VTA");
+                matches!(
+                    crate::embedded_vta::ensure_state(profile, vta_url).await?,
+                    crate::embedded_vta::EmbeddedState::Moving(_)
+                )
+            }
+            _ => false,
+        };
+        #[cfg(not(feature = "embedded-vta"))]
+        let moving = false;
 
         let mut vta_client = None;
-        if matches!(&key_backend, KeyBackend::Vta { .. })
+        if !moving
+            && matches!(&key_backend, KeyBackend::Vta { .. })
             && (!private_cfg.account.personas.is_empty()
                 || !private_cfg.account.top_context_id.is_empty())
         {
@@ -691,6 +704,7 @@ impl Config {
         // (WebSocket churn → a dropped response on the first burst of
         // requests, e.g. the join's key creation).
         if vta_client.is_none()
+            && !moving
             && matches!(&key_backend, KeyBackend::Vta { .. })
             && !personas.is_empty()
         {

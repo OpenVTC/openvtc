@@ -119,6 +119,31 @@ impl VtaEndpoint {
     }
 }
 
+/// Point every did-git-sign identity that signs through `vta_did` at a new
+/// endpoint for it — after the VTA moved (`embedded_vta`). Returns how many
+/// identities were repointed. An identity with no stored credential, or one
+/// for another VTA, is left alone.
+pub fn repoint_vta(vta_did: &str, vta_url: &str) -> Result<usize, OpenVTCError> {
+    let profiles = Profiles::load().map_err(|e| {
+        OpenVTCError::Config(format!("couldn't read did-git-sign's profiles: {e:#}"))
+    })?;
+    let mut repointed = 0;
+    for profile in profiles.profiles.values() {
+        let Ok(mut creds) = did_git_sign::config::load_vta_credentials(&profile.did_key_id) else {
+            continue;
+        };
+        if !vta_sdk::did_scid::same_reference(&creds.vta_did, vta_did) || creds.vta_url == vta_url {
+            continue;
+        }
+        creds.vta_url = vta_url.to_string();
+        did_git_sign::config::store_vta_credentials(&profile.did_key_id, &creds).map_err(|e| {
+            OpenVTCError::Config(format!("couldn't update a signing identity: {e:#}"))
+        })?;
+        repointed += 1;
+    }
+    Ok(repointed)
+}
+
 /// The signer's credential: a `did:key` and its private key.
 pub struct SignerCredential {
     /// The signer's `did:key`.

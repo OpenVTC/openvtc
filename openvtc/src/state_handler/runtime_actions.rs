@@ -106,6 +106,16 @@ pub(crate) async fn handle_action(ctx: &mut ActionCtx<'_>, action: Action) -> Ha
         // handled the action; the loop-specific arms below run only when
         // it didn't.
         _ if handle_nav_action(ctx.state, &action) => {}
+        Action::VtaMove(a) => {
+            crate::state_handler::vta_move_actions::handle(
+                ctx.state,
+                ctx.config,
+                ctx.profile,
+                ctx.state_tx,
+                a,
+            )
+            .await;
+        }
         Action::DeleteCommunity(i) => {
             // Capture the deleted community + its persona BEFORE the
             // delete so we can deregister its session and tear down

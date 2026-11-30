@@ -39,6 +39,8 @@ pub struct State {
     pub setup: SetupState,
     /// State-B "join a community" flow (R-A-5 Stage 4).
     pub join: JoinState,
+    /// Moving the embedded VTA to a hosted one.
+    pub vta_move: crate::state_handler::vta_move_actions::VtaMoveState,
     pub connection: ConnectionState,
 
     /// The community the main page is currently scoped to (D10 / R-C-6/7) — the
@@ -323,6 +325,9 @@ pub enum ActivePage {
     Setup,
     /// The State-B "join a community" flow (R-A-5 Stage 4).
     Join,
+    /// Moving the embedded VTA to a hosted one (also where a restart during a
+    /// move lands).
+    VtaMove,
 }
 
 /// Tracks the state of the DIDComm mediator connection.
