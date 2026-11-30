@@ -272,25 +272,37 @@ pub async fn adopt(vta: EmbeddedVta) {
 /// Returns `false`, doing nothing, for a profile with no embedded VTA or a URL
 /// that is not loopback (a hosted VTA).
 pub async fn ensure_running(profile: &str, vta_url: &str) -> Result<bool, OpenVTCError> {
+    Ok(matches!(
+        ensure_state(profile, vta_url).await?,
+        EmbeddedState::Running
+    ))
+}
+
+/// [`ensure_running`], saying why it did not start the VTA: there is none, or a
+/// move is in progress and it must not run.
+pub async fn ensure_state(profile: &str, vta_url: &str) -> Result<EmbeddedState, OpenVTCError> {
     let Some(port) = loopback_port(vta_url) else {
-        return Ok(false);
+        return Ok(EmbeddedState::NotEmbedded);
     };
     if !is_configured(profile) {
-        return Ok(false);
+        return Ok(EmbeddedState::NotEmbedded);
+    }
+    if let Some(record) = move_record(profile)? {
+        return Ok(EmbeddedState::Moving(record));
     }
     let mut running = RUNNING.lock().await;
     if running
         .as_ref()
         .is_some_and(|vta| !vta.is_finished() && vta.rest_port() == port)
     {
-        return Ok(true);
+        return Ok(EmbeddedState::Running);
     }
     if let Some(stale) = running.take() {
         let _ = stale.shutdown().await;
     }
     let root = root_for(profile)?;
     *running = Some(start(&config_path(&root), port).await?);
-    Ok(true)
+    Ok(EmbeddedState::Running)
 }
 
 /// Stop this process's embedded VTA, waiting until its store is flushed.
@@ -300,6 +312,228 @@ pub async fn stop() {
     {
         tracing::warn!(error = %e, "the embedded VTA did not shut down cleanly");
     }
+}
+
+// ****************************************************************************
+// Moving the embedded VTA to a hosted one (docs/design/embedded-vta-move.md)
+// ****************************************************************************
+
+/// The marker, beside the VTA's config, that retires it during and after a move.
+const MOVE_MARKER: &str = "moved.json";
+
+/// Where a move stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MovePhase {
+    /// Exported and stopped; the hosted copy is not confirmed yet. The local
+    /// VTA must not run, but may be resumed ([`undo_move`]).
+    Retired,
+    /// The hosted copy answered as this VTA; the local one is archived and
+    /// never runs again.
+    CutOver,
+}
+
+/// The record of a move in progress (or done), kept in the marker.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveRecord {
+    /// Where the move stands.
+    pub phase: MovePhase,
+    /// The VTA's DID — the identity the hosted copy must answer as.
+    pub vta_did: String,
+    /// When the backup was taken; nothing after this instant is in it.
+    pub exported_at: chrono::DateTime<chrono::Utc>,
+    /// Where the encrypted backup was written.
+    pub backup_path: PathBuf,
+    /// SHA-256 (hex) of that file, so the user can check what they hand over.
+    pub backup_sha256: String,
+}
+
+/// What OpenVTC should do with `profile`'s VTA at load.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EmbeddedState {
+    /// No embedded VTA, or a hosted one: connect as usual.
+    NotEmbedded,
+    /// The embedded VTA is running.
+    Running,
+    /// A move is in progress: do not start the VTA; open the move screen.
+    Moving(MoveRecord),
+}
+
+/// The move record for `profile`, if a move has begun and not been archived.
+pub fn move_record(profile: &str) -> Result<Option<MoveRecord>, OpenVTCError> {
+    read_marker(&root_for(profile)?)
+}
+
+/// The move record for the VTA at `root`.
+pub fn read_marker(root: &Path) -> Result<Option<MoveRecord>, OpenVTCError> {
+    let path = root.join(MOVE_MARKER);
+    match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|e| OpenVTCError::Config(format!("read {}: {e}", path.display()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(OpenVTCError::Config(format!(
+            "read {}: {e}",
+            path.display()
+        ))),
+    }
+}
+
+fn write_marker(root: &Path, record: &MoveRecord) -> Result<(), OpenVTCError> {
+    let path = root.join(MOVE_MARKER);
+    let bytes = serde_json::to_vec_pretty(record)
+        .map_err(|e| OpenVTCError::Config(format!("serialise the move record: {e}")))?;
+    std::fs::write(&path, bytes)
+        .map_err(|e| OpenVTCError::Config(format!("write {}: {e}", path.display())))
+}
+
+/// Export the running embedded VTA to an encrypted backup in `out_dir`, then
+/// retire it: the marker is written before the VTA stops, so a crash in
+/// between still leaves it retired. Changes made after this are not in the
+/// backup — call it with nothing else running against the VTA.
+pub async fn export_and_retire(
+    profile: &str,
+    vta_did: &str,
+    password: &str,
+    out_dir: &Path,
+) -> Result<MoveRecord, OpenVTCError> {
+    export_and_retire_at(&root_for(profile)?, profile, vta_did, password, out_dir).await
+}
+
+/// [`export_and_retire`] for the VTA at `root`; `label` names the backup file.
+pub async fn export_and_retire_at(
+    root: &Path,
+    label: &str,
+    vta_did: &str,
+    password: &str,
+    out_dir: &Path,
+) -> Result<MoveRecord, OpenVTCError> {
+    if read_marker(root)?.is_some() {
+        return Err(OpenVTCError::Config("a move is already in progress".into()));
+    }
+    let mut running = RUNNING.lock().await;
+    let vta = running
+        .as_ref()
+        .ok_or_else(|| OpenVTCError::Config("the embedded VTA is not running".into()))?;
+    let bytes = vta
+        .export_backup(password, true)
+        .await
+        .map_err(|e| OpenVTCError::Config(format!("export the VTA: {e}")))?;
+
+    let exported_at = chrono::Utc::now();
+    let backup_path = out_dir.join(format!(
+        "{label}-vta-{}.vtabak",
+        exported_at.format("%Y%m%dT%H%M%SZ")
+    ));
+    crate::private_file::atomic_write_private(&backup_path, &bytes)
+        .map_err(|e| OpenVTCError::Config(format!("write {}: {e}", backup_path.display())))?;
+    let record = MoveRecord {
+        phase: MovePhase::Retired,
+        vta_did: vta_did.to_string(),
+        exported_at,
+        backup_path,
+        backup_sha256: hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&bytes)),
+    };
+    write_marker(root, &record)?;
+
+    if let Some(vta) = running.take()
+        && let Err(e) = vta.shutdown().await
+    {
+        tracing::warn!(error = %e, "the retired VTA did not shut down cleanly");
+    }
+    Ok(record)
+}
+
+/// Cancel a move before cutover: the local VTA may run again. Refused once the
+/// hosted copy has been reached ([`MovePhase::CutOver`]), because two live
+/// VTAs with one identity is the failure a move exists to prevent.
+pub fn undo_move(profile: &str) -> Result<(), OpenVTCError> {
+    undo_move_at(&root_for(profile)?)
+}
+
+/// [`undo_move`] for the VTA at `root`.
+pub fn undo_move_at(root: &Path) -> Result<(), OpenVTCError> {
+    match read_marker(root)? {
+        None => Ok(()),
+        Some(r) if r.phase == MovePhase::Retired => std::fs::remove_file(root.join(MOVE_MARKER))
+            .map_err(|e| OpenVTCError::Config(format!("remove the move marker: {e}"))),
+        Some(_) => Err(OpenVTCError::Config(
+            "the hosted VTA has already taken over; the local one cannot be resumed".into(),
+        )),
+    }
+}
+
+/// The hosted copy answered: mark the move cut over and archive the local VTA
+/// (its directory becomes `<root>.moved-<date>`), so it can never be started.
+/// Returns the archive's path.
+pub fn complete_move(profile: &str) -> Result<PathBuf, OpenVTCError> {
+    complete_move_at(&root_for(profile)?)
+}
+
+/// [`complete_move`] for the VTA at `root`.
+pub fn complete_move_at(root: &Path) -> Result<PathBuf, OpenVTCError> {
+    let mut record =
+        read_marker(root)?.ok_or_else(|| OpenVTCError::Config("no move is in progress".into()))?;
+    record.phase = MovePhase::CutOver;
+    write_marker(root, &record)?;
+    let archive = root.with_file_name(format!(
+        "{}.moved-{}",
+        root.file_name().and_then(|n| n.to_str()).unwrap_or("vta"),
+        chrono::Utc::now().format("%Y%m%dT%H%M%SZ")
+    ));
+    std::fs::rename(root, &archive)
+        .map_err(|e| OpenVTCError::Config(format!("archive {}: {e}", root.display())))?;
+    Ok(archive)
+}
+
+/// Reach the hosted copy of `vta_did` as OpenVTC's administrator, and confirm
+/// it is the restored one: it authenticates the credential the backup carried,
+/// and `vta/restore/status` names `vta_did` as its source. `rest_url` is the
+/// hosted VTA's REST address if the user has one; otherwise it is reached
+/// through `mediator_did` (the restored DID document names the same mediator).
+pub async fn probe_hosted(
+    vta_did: &str,
+    admin_did: &str,
+    admin_private_key_mb: &str,
+    rest_url: Option<&str>,
+    mediator_did: Option<&str>,
+) -> Result<vta_sdk::client::VtaClient, OpenVTCError> {
+    let client = vta_sdk::client::VtaClient::connect_auto(vta_sdk::client::AutoConnect {
+        vta_url: rest_url.unwrap_or(""),
+        vta_did,
+        credential_did: admin_did,
+        private_key_multibase: admin_private_key_mb,
+        mediator_did: if rest_url.is_some() {
+            None
+        } else {
+            mediator_did
+        },
+    })
+    .await
+    .map_err(|e| OpenVTCError::vta("reach the hosted VTA", &e))?
+    .client;
+    let status = client
+        .restore_status()
+        .await
+        .map_err(|e| OpenVTCError::vta("ask the hosted VTA how it was restored", &e))?;
+    let source = serde_json::to_value(&status.restore).ok().and_then(|r| {
+        r.get("sourceDid")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    });
+    let same = source
+        .as_deref()
+        .is_some_and(|s| vta_sdk::did_scid::same_reference(s, vta_did));
+    if !status.restored || !same {
+        return Err(OpenVTCError::Config(format!(
+            "the VTA answering as {vta_did} was not restored from this VTA's backup \
+             (restored: {}, from: {})",
+            status.restored,
+            source.as_deref().unwrap_or("unknown")
+        )));
+    }
+    Ok(client)
 }
 
 /// A [`SetupUi`] that hands each progress line to OpenVTC instead of stderr,
@@ -551,6 +785,64 @@ mod tests {
         };
         let shown = format!("{id:?}");
         assert!(!shown.contains("SECRET"), "{shown}");
+    }
+
+    /// Export and retire, undo, export again and cut over — the local half of a
+    /// move — against a real in-process VTA.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_move_retires_then_undoes_then_archives_the_local_vta() {
+        let dir = tempfile::tempdir().unwrap();
+        let qs = QuickStart {
+            root: dir.path().join("vta"),
+            keyring_service: None,
+            vta_name: "move-test".into(),
+            identity: Identity::LocalDidKey,
+            mediator_did: None,
+        };
+        let sink = ProgressSink(Arc::new(|_| {}));
+        let p = provision(&qs, &sink).await.expect("provision");
+        adopt(start(&p.config_path, 0).await.expect("start")).await;
+
+        let password = "correct horse battery staple";
+        let out = dir.path().join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let record = export_and_retire_at(&qs.root, "default", &p.vta_did, password, &out)
+            .await
+            .expect("export and retire");
+        assert_eq!(record.phase, MovePhase::Retired);
+        let bytes = std::fs::read(&record.backup_path).expect("the backup was written");
+        assert_eq!(
+            hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&bytes)),
+            record.backup_sha256
+        );
+        assert!(RUNNING.lock().await.is_none(), "the local VTA stopped");
+        assert_eq!(read_marker(&qs.root).unwrap(), Some(record.clone()));
+        assert!(
+            export_and_retire_at(&qs.root, "default", &p.vta_did, password, &out)
+                .await
+                .is_err(),
+            "a second move is refused while one is in progress"
+        );
+
+        // Undo before cutover: the VTA may run again.
+        undo_move_at(&qs.root).expect("undo");
+        assert!(read_marker(&qs.root).unwrap().is_none());
+        adopt(start(&p.config_path, 0).await.expect("restart after undo")).await;
+
+        // Move again, and cut over: the local VTA is archived.
+        export_and_retire_at(&qs.root, "default", &p.vta_did, password, &out)
+            .await
+            .expect("export again");
+        let archive = complete_move_at(&qs.root).expect("cut over");
+        assert!(!qs.root.exists(), "nothing is left to start");
+        let archived = read_marker(&archive)
+            .unwrap()
+            .expect("the record moves with it");
+        assert_eq!(archived.phase, MovePhase::CutOver);
+        assert!(
+            undo_move_at(&archive).is_err(),
+            "a cut-over move cannot be undone"
+        );
     }
 
     /// Set up a VTA in-process, start it, and start it again on the same port —
