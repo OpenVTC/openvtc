@@ -119,6 +119,9 @@ trust-tasks-build.workspace = true
 [dev-dependencies]
 # Mnemonic fixtures in the BIP32 tests.
 bip39.workspace = true
+# The live move test stages a backup into a fresh VTA's store, which the VTA
+# applies at boot (`tests/embedded_vta_live.rs`). The line vta-service uses.
+vta-backup = "0.50"
 # Scratch directories for the git-workspace tests (a real clone, read back).
 tempfile = "3"
 criterion = { version = "0.8", features = ["html_reports"] }
