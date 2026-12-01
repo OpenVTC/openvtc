@@ -6,6 +6,17 @@
 # Last checked against `Cargo.lock`: 2026-11-25.
 [advisories]
 ignore = [
+    # curve25519-dalek AVX-512 backend: wrong scalar multiplication on an
+    # attacker-chosen point (published 2026-11-29). The 5.x node is on the
+    # fixed 5.1.0. This covers the 4.1.3 node (via ed25519-dalek 2.2:
+    # ed25519-dalek-bip32, openmls, ...), which has no fixed release: on
+    # 4.0.0-4.1.3 the AVX-512 backend is compiled only by a nightly toolchain,
+    # and every build here (CI and the shipped binaries) uses the stable
+    # toolchain pinned in rust-toolchain.toml, so only the serial / AVX2
+    # backends exist. Re-check if anything builds with nightly, and drop this
+    # when ed25519-dalek 3 / curve25519-dalek 5 reach the graph.
+    "RUSTSEC-2026-0620",
+
     # rsa: Marvin Attack timing side channel; no patched release. Reached only
     # through `pgp` / `openpgp-card-rpgp` (local OpenPGP card operations, not
     # network-observable RSA). Re-check when `pgp` moves.

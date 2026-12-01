@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Move your VTA to a hosted VTA.** For a profile on the quick start (a VTA run inside
+  OpenVTC), Settings → "Move my VTA to a hosted VTA" backs the VTA up (encrypted, in-process)
+  and stops it. The hosted VTA's operator imports the backup with
+  `pnm backup import <file> --move`, or OpenVTC imports it directly when it holds super-admin
+  there. OpenVTC then checks that the hosted copy has taken over and repoints the account and
+  `did-git-sign` at it. The DID, personas, credentials and OpenVTC's access are unchanged.
+  The move can be undone until the hosted copy is confirmed, and a restart mid-move reopens on
+  the move screen. Design: `docs/design/embedded-vta-move.md`.
+
 - **Quick start: run a VTA inside OpenVTC.** A new setup option for someone with no VTA of
   their own. They pick a DID hosting service and paste its invite, pick a mediator (storm.ws
   is suggested), and OpenVTC sets a VTA up in the profile's directory and runs it in-process.
@@ -28,12 +37,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Dependencies: `vta-sdk` 0.98, `vta-service` 0.90.** `did-git-sign` / `vgi-core` 0.40,
+  `vta-test-support` 0.9, the test mediator 0.58.
 - **Dependencies: `vta-sdk` 0.97, `vta-service` 0.89.** `did-git-sign` / `vgi-core` 0.39,
   trust-tasks 0.43, `affinidi-tdk` 0.51, `affinidi-messaging-sdk` 0.52; the generated
   optional collections are now `Option`, read as empty when absent.
 - **Dependencies: `vta-sdk` 0.95, `vta-service` 0.88.** `did-git-sign` / `vgi-core` 0.38
   (the same VGI on `vta-sdk` 0.95), and in tests `vta-test-support` 0.7, `vti-vetting-pcs`
   0.28 and `vti-voting` 0.24. No source changes. This is the line the embedded VTA builds on.
+
+### Security
+
+- **RUSTSEC-2026-0620** (`curve25519-dalek` AVX-512 backend). The 5.x copy moves to the fixed
+  5.1.0, and `sha2` moves off the yanked 0.11.2. The 4.1.3 copy under `ed25519-dalek` 2.2 has
+  no fixed release and builds that backend only with a nightly toolchain; every build here
+  uses the pinned stable one. It is ignored in `.cargo/audit.toml` and `deny.toml`, with the
+  reasoning recorded in both.
 
 ### Documentation
 

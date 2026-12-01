@@ -2377,8 +2377,15 @@ mod tests {
         assert_eq!(config.account.vta_url, "https://vta.example.com");
         assert_eq!(vta_did, "did:scid:vh:1:QmVta");
         assert_eq!(credential_did, "did:key:z6MkAdmin");
-        assert_eq!(mediator_did.as_deref(), Some("did:webvh:QmMed:mediator.example"));
-        assert!(credential_bundle.expose_secret().contains("https://vta.example.com"));
+        assert_eq!(
+            mediator_did.as_deref(),
+            Some("did:webvh:QmMed:mediator.example")
+        );
+        assert!(
+            credential_bundle
+                .expose_secret()
+                .contains("https://vta.example.com")
+        );
 
         let mut local = test_config(BTreeMap::new());
         assert!(local.repoint_vta("https://vta.example.com").is_err());
