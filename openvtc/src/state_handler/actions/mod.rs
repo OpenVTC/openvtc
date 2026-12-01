@@ -1147,6 +1147,10 @@ pub enum Action {
     SetUnlockCode(SecretString),
 
     // ************************************************************************
+    // Moving the embedded VTA to a hosted one
+    VtaMove(crate::state_handler::vta_move_actions::VtaMoveAction),
+
+    // ************************************************************************
     // Quick start (a VTA run inside OpenVTC)
     /// Ask the hosting service at this URL what it offers.
     QuickStartDiscoverHost(String),

@@ -107,7 +107,7 @@ byteorder = { workspace = true, optional = true }
 
 # The embedded VTA (`embedded-vta`): setup and the in-process service. The same
 # line as the dev-dependency below; Cargo unifies the two.
-vta-service = { version = "0.89.0", optional = true, default-features = false, features = ["setup", "rest", "didcomm", "tsp", "webvh", "keyring"] }
+vta-service = { version = "0.90.0", optional = true, default-features = false, features = ["setup", "rest", "didcomm", "tsp", "webvh", "keyring"] }
 # `embedded_vta::ProgressSink` implements `SetupUi`, whose signature names
 # `bip39::Mnemonic`: the same `bip39` line vta-service uses.
 bip39 = { workspace = true, optional = true }
@@ -119,6 +119,9 @@ trust-tasks-build.workspace = true
 [dev-dependencies]
 # Mnemonic fixtures in the BIP32 tests.
 bip39.workspace = true
+# The live move test stages a backup into a fresh VTA's store, which the VTA
+# applies at boot (`tests/embedded_vta_live.rs`). The line vta-service uses.
+vta-backup = "0.51"
 # Scratch directories for the git-workspace tests (a real clone, read back).
 tempfile = "3"
 criterion = { version = "0.8", features = ["html_reports"] }
@@ -127,23 +130,23 @@ criterion = { version = "0.8", features = ["html_reports"] }
 # `cargo test -- --ignored`. Must be the line built on the root manifest's
 # `affinidi-tdk` / `affinidi-messaging-sdk` / `trust-tasks-rs`, or the dev graph
 # holds a second copy of each.
-affinidi-messaging-test-mediator = "0.57"
+affinidi-messaging-test-mediator = "0.58"
 # In-process `MockVta` for the e2e tests. Must be the family built on the root
 # manifest's `vta-sdk` line: an older one pulls a second sdk into the dev graph
 # and the generated wire types the tests assert on stop unifying. Check:
 # `cargo tree -i vti-common` and `-i vta-sdk` (one node each).
-vta-service = { version = "0.89.0", default-features = false, features = ["test-support", "rest", "didcomm", "transport-harness"] }
+vta-service = { version = "0.90.0", default-features = false, features = ["test-support", "rest", "didcomm", "transport-harness"] }
 # `MockVta`, the stub DID host and the transport harness moved out of
 # `vta-service::test_support` into this crate (VTI #2730), which re-exports the
 # rest of `vta_service::test_support`. Same `vta-service` line as above.
-vta-test-support = { version = "0.8.0", features = ["transport-harness"] }
+vta-test-support = { version = "0.9.0", features = ["transport-harness"] }
 # The community's half of hidden vetting, in process (`vtc::Vtc`, feature
 # `harness`), for `tests/hidden_vetting_onboarding.rs`. The PCS engine is the
 # VTA's; this client holds no PCS key. Same `vta-sdk` line as `vta-service`.
-vti-vetting-pcs = { version = "0.30", features = ["harness"] }
+vti-vetting-pcs = { version = "0.31", features = ["harness"] }
 # The registrar and ballot box of an election, in process, for
 # `tests/elections_vote_e2e.rs`. The line `vta-service` itself runs.
-vti-voting = "0.26"
+vti-voting = "0.27"
 base64 = { workspace = true }
 ed25519-dalek-bip32 = { workspace = true }
 secrecy = { workspace = true }

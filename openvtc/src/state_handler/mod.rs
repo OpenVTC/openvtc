@@ -330,6 +330,7 @@ pub mod state;
 mod verify_queue;
 mod vetting_actions;
 mod vic;
+pub(crate) mod vta_move_actions;
 mod vta_recovery;
 mod vta_sync_driver;
 mod vta_transports;
@@ -832,6 +833,10 @@ impl StateHandler {
         // Set the profile name once (doesn't change during runtime)
         state.main_page.content_panel.vta.profile = self.profile.clone();
 
+        // A move of the embedded VTA that a restart interrupted: the loading
+        // screen hands over to the move page, not the main one.
+        vta_move_actions::note_move_in_progress(&mut state, &self.profile, &config);
+
         // The always-on admin VTA session for VTA backends. It stays open for
         // the whole time openvtc runs and is reused by every runtime VTA op
         // (context-name fetch, relationship creation, and future community joins
@@ -1226,6 +1231,18 @@ impl StateHandler {
                             debug!("Failed to send terminate signal: {e}");
                         }
                         break DegradedOutcome::Exit(Interrupted::UserInt);
+                    }
+                    Action::VtaMove(a) => {
+                        if let Some(ctx) = join_ctx.as_mut() {
+                            vta_move_actions::handle(
+                                state,
+                                &mut ctx.config,
+                                &ctx.profile,
+                                &self.state_tx,
+                                a,
+                            )
+                            .await;
+                        }
                     }
                     Action::DeleteCommunity(i) => {
                         if let Some(ctx) = join_ctx.as_mut() {
@@ -2826,7 +2843,11 @@ fn handle_nav_action(state: &mut State, action: &Action) -> bool {
                     .main_page
                     .log(format!("Acknowledged: {}", integrity.headline()));
             }
-            state.active_page = state::ActivePage::Main;
+            state.active_page = if state.vta_move.record.is_some() {
+                state::ActivePage::VtaMove
+            } else {
+                state::ActivePage::Main
+            };
         }
         Action::MainMenuSelected(menu_item) => {
             // User has changed main menu selection.

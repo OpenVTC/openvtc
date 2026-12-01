@@ -116,12 +116,14 @@ pub(crate) const THEME_ROW: usize = 6;
 /// Index of the Hardware Token Management row (only with `openpgp-card`).
 #[cfg(feature = "openpgp-card")]
 pub(crate) const TOKEN_ROW: usize = 7;
-/// Index of the Wipe profile row — always the last.
+/// Index of the Move-VTA row: moving a VTA run inside OpenVTC to a hosted one.
 #[cfg(feature = "openpgp-card")]
-pub(crate) const WIPE_ROW: usize = 8;
-/// Index of the Wipe profile row — always the last.
+pub(crate) const MOVE_VTA_ROW: usize = 8;
+/// Index of the Move-VTA row: moving a VTA run inside OpenVTC to a hosted one.
 #[cfg(not(feature = "openpgp-card"))]
-pub(crate) const WIPE_ROW: usize = 7;
+pub(crate) const MOVE_VTA_ROW: usize = 7;
+/// Index of the Wipe profile row — always the last.
+pub(crate) const WIPE_ROW: usize = MOVE_VTA_ROW + 1;
 
 /// The theme picker. The whole screen is the preview: moving through the list
 /// draws everything in the highlighted theme.
@@ -470,6 +472,17 @@ fn render_view(state: &SettingsState) -> Vec<Line<'static>> {
             Span::styled("Hardware Token Management", token_style),
         ]));
     }
+
+    let move_selected = state.selected_index == MOVE_VTA_ROW;
+    let move_style = if move_selected {
+        Style::new().fg(COLOR_SUCCESS).bold()
+    } else {
+        Style::new().fg(COLOR_TEXT_DEFAULT)
+    };
+    lines.push(Line::from(vec![
+        Span::styled(if move_selected { "▸ " } else { "  " }, move_style),
+        Span::styled("Move my VTA to a hosted VTA", move_style),
+    ]));
 
     let wipe_selected = state.selected_index == WIPE_ROW;
     let wipe_style = if wipe_selected {
@@ -1210,6 +1223,11 @@ impl MainPage {
                             let _ = self
                                 .action_tx
                                 .send(Action::Settings(SettingsAction::TokenManagement));
+                        }
+                        if selected == rows::MOVE_VTA_ROW {
+                            let _ = self.action_tx.send(Action::VtaMove(
+                                crate::state_handler::vta_move_actions::VtaMoveAction::Open,
+                            ));
                         }
                         if selected == rows::WIPE_ROW {
                             let _ = self

@@ -120,7 +120,7 @@ dependencies = [
  "rand 0.10.4",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "subtle",
  "thiserror 2.0.21",
  "x25519-dalek 3.0.0",
@@ -145,7 +145,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tracing",
  "zeroize",
@@ -321,7 +321,7 @@ dependencies = [
  "k256 0.14.0",
  "p256 0.14.0",
  "rand 0.10.4",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "sha3 0.12.0",
  "subtle",
  "thiserror 2.0.21",
@@ -346,7 +346,7 @@ dependencies = [
  "serde",
  "serde_bytes",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "time",
  "tracing",
@@ -402,7 +402,7 @@ dependencies = [
  "futures-util",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -422,7 +422,7 @@ dependencies = [
  "rand 0.10.4",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "url",
  "uuid",
@@ -431,9 +431,9 @@ dependencies = [
 
 [[package]]
 name = "affinidi-messaging-mediator"
-version = "0.57.0"
+version = "0.58.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7865db8f2378881b9ca198c44f190002ce83634681bf44dfb3f6458759278210"
+checksum = "40dde6abe1471ce84b3362b4e8a3594352092492fd07dcb4d03d0d13b1e68176"
 dependencies = [
  "affinidi-crypto",
  "affinidi-data-integrity",
@@ -495,9 +495,9 @@ dependencies = [
 
 [[package]]
 name = "affinidi-messaging-mediator-common"
-version = "0.57.0"
+version = "0.58.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57a3e4dccda959a9854808b787fb51d0fb879b54107460afcf45c6275f491454"
+checksum = "c7b39d8d6a2692ee6b1ac8a6be02f658dd6a593a3eceb102b23c6d37a45bcc4f"
 dependencies = [
  "aes-gcm 0.11.1",
  "affinidi-messaging-mediator-config",
@@ -518,7 +518,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "sha256",
  "thiserror 2.0.21",
  "tokio",
@@ -531,9 +531,9 @@ dependencies = [
 
 [[package]]
 name = "affinidi-messaging-mediator-config"
-version = "0.57.0"
+version = "0.58.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "faddfcc6d9f129a736d6937641f133059e70d3d4d6bb2b444f865d2cdcaebaad"
+checksum = "e3eb5d1376f760ac6fb2afdd3be8b794420414b411d3b19df201803878ccf650"
 dependencies = [
  "affinidi-did-common",
  "affinidi-messaging-mediator-types",
@@ -604,10 +604,11 @@ dependencies = [
 
 [[package]]
 name = "affinidi-messaging-test-mediator"
-version = "0.57.0"
+version = "0.58.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0c5ea75562fc04f0234d8d50bcb781368bd6a650105f197e43d61d912db9ea7"
+checksum = "b1b250161a57823e9df0e711cd31853a448775a1e163ce85862175930bf1e475"
 dependencies = [
+ "affinidi-did-common",
  "affinidi-did-resolver-cache-sdk",
  "affinidi-messaging-didcomm",
  "affinidi-messaging-mediator",
@@ -653,7 +654,7 @@ dependencies = [
  "rand 0.10.4",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "url",
 ]
@@ -682,7 +683,7 @@ dependencies = [
  "base64 0.23.1",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tracing",
  "url",
@@ -713,7 +714,7 @@ checksum = "cbcc5467f19e97fbe37821ff9075041775553be5c47d214f3f93797e7603064e"
 dependencies = [
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -728,7 +729,7 @@ dependencies = [
  "rand 0.10.4",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -748,7 +749,7 @@ dependencies = [
  "rand 0.10.4",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -860,7 +861,7 @@ dependencies = [
  "salsa20 0.11.0",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
  "url",
@@ -2597,9 +2598,9 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -2975,9 +2976,9 @@ dependencies = [
 
 [[package]]
 name = "did-git-sign"
-version = "0.39.0"
+version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc0342074ce3ae5486b7582d15804f247c9ef4abb45bbb165585c7a32dc57937"
+checksum = "81d2fcbe92bbb766868794f4294f1a84f869242e04350c7b45048aa75f633b3c"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2992,7 +2993,7 @@ dependencies = [
  "multibase",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "sysinfo",
  "tokio",
  "tracing",
@@ -3036,7 +3037,7 @@ dependencies = [
  "serde_json",
  "serde_json_canonicalizer",
  "serde_with",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -3155,7 +3156,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tracing",
  "unicode-normalization",
@@ -3255,10 +3256,10 @@ version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
 dependencies = [
- "curve25519-dalek 5.0.0",
+ "curve25519-dalek 5.1.0",
  "ed25519 3.0.0",
  "rand_core 0.10.1",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "signature 3.0.0",
  "subtle",
  "zeroize",
@@ -4205,13 +4206,13 @@ checksum = "34d620bb85b79e01a3447fa82ac496a7b8e1c4e63d961c18593f0a80f2f4741b"
 dependencies = [
  "aead 0.6.1",
  "chacha20poly1305 0.11.0",
- "curve25519-dalek 5.0.0",
+ "curve25519-dalek 5.1.0",
  "getrandom 0.4.3",
  "hkdf 0.13.0",
  "hybrid-array",
  "ml-kem",
  "rand_core 0.10.1",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "sha3 0.12.0",
  "shake",
  "subtle",
@@ -4283,7 +4284,7 @@ dependencies = [
  "rand 0.10.4",
  "rand_chacha 0.10.0",
  "rand_core 0.10.1",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "subtle",
  "x-wing",
  "x25519-dalek 2.0.1",
@@ -5023,7 +5024,7 @@ dependencies = [
  "ecdsa 0.17.0",
  "elliptic-curve 0.14.3",
  "primeorder 0.14.0",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "signature 3.0.0",
  "wnaf",
 ]
@@ -6288,7 +6289,7 @@ dependencies = [
  "rand_chacha 0.3.1",
  "rand_core 0.10.1",
  "rand_core 0.6.4",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tls_codec",
 ]
@@ -6496,7 +6497,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "subtle",
  "sysinfo",
  "tempfile",
@@ -6511,6 +6512,7 @@ dependencies = [
  "url",
  "uuid",
  "vgi-core",
+ "vta-backup",
  "vta-sdk",
  "vta-service",
  "vta-test-support",
@@ -6573,7 +6575,7 @@ dependencies = [
  "elliptic-curve 0.14.3",
  "primefield",
  "primeorder 0.14.0",
- "sha2 0.11.2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -6599,7 +6601,7 @@ dependencies = [
  "fiat-crypto 0.3.0",
  "primefield",
  "primeorder 0.14.0",
- "sha2 0.11.2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -6627,7 +6629,7 @@ dependencies = [
  "elliptic-curve 0.14.3",
  "primefield",
  "primeorder 0.14.0",
- "sha2 0.11.2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -8558,9 +8560,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -9532,7 +9534,7 @@ dependencies = [
  "schemars 0.8.22",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "syn 2.0.119",
  "toml",
  "typify",
@@ -10059,9 +10061,9 @@ dependencies = [
 
 [[package]]
 name = "vgi-core"
-version = "0.39.0"
+version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e469da2983a6a150f4dfb0075e81fb7ffdf571e8f9e44edc9755e30e1577f3a"
+checksum = "1ac2e838c5611286cbaad7343f78f9d5d559551f6fc3c26f82fedd69f37ae578"
 dependencies = [
  "affinidi-did-common",
  "anyhow",
@@ -10069,7 +10071,7 @@ dependencies = [
  "ed25519-dalek 3.0.0",
  "multibase",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -10091,9 +10093,9 @@ dependencies = [
 
 [[package]]
 name = "vta-audit"
-version = "0.45.0"
+version = "0.46.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ef38f9ab052eed6dd64282d97d2f875dc2c6c73811eb2f9e64779bcc42d46cf"
+checksum = "d2c7e7d4d0a64af63aa29036eb1e00a80a477db09dda265478512b7f3d10b318"
 dependencies = [
  "async-trait",
  "chrono",
@@ -10110,9 +10112,9 @@ dependencies = [
 
 [[package]]
 name = "vta-backup"
-version = "0.50.0"
+version = "0.51.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1316c1ada1a19f53b0cc82c43853e94e20afc6852cfdbb9c800da543fc741ef4"
+checksum = "3e6642a4f6cdb4c6825a31d23db9079687c366e391693d76a6ce8d041c1d8897"
 dependencies = [
  "aes-gcm 0.11.1",
  "argon2 0.6.0",
@@ -10123,7 +10125,7 @@ dependencies = [
  "rand 0.10.4",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "tokio",
  "tracing",
  "uuid",
@@ -10138,9 +10140,9 @@ dependencies = [
 
 [[package]]
 name = "vta-config"
-version = "0.50.0"
+version = "0.51.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3bc829c6d0efa38677ff824bec1a814cbefae1114346c69705d6b9b539bd9deb"
+checksum = "4fe68d112d11258c69bfa222db7a091f1b2e9f9b4630d25a21f7c18d05116e33"
 dependencies = [
  "affinidi-crypto",
  "ipnetwork",
@@ -10148,7 +10150,7 @@ dependencies = [
  "serde_ignored",
  "serde_json",
  "serde_json_canonicalizer",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "toml",
  "tracing",
  "vta-sdk",
@@ -10158,9 +10160,9 @@ dependencies = [
 
 [[package]]
 name = "vta-external"
-version = "0.34.0"
+version = "0.35.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f40e1fb5030724e642ddc0a74b082481da7ed35e52f60e0890d84146fa7d2bcd"
+checksum = "d6f51c402356c41cb6feef00011a43999a60a04f757d289a91ee3da8646d3374"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -10171,7 +10173,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "tokio",
  "url",
  "vta-keys",
@@ -10183,9 +10185,9 @@ dependencies = [
 
 [[package]]
 name = "vta-keys"
-version = "0.51.0"
+version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78925bf8794f7ccb77fcc00f14da6e6971dd2cd71bf2f6c4b2332f46fd72c1e4"
+checksum = "5c80170c2570180f26c2fe569921732cc1a50d536ceea8f0f4c513e6bb01b8b8"
 dependencies = [
  "aes-gcm 0.11.1",
  "affinidi-crypto",
@@ -10202,7 +10204,7 @@ dependencies = [
  "rand 0.10.4",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "tokio",
  "tracing",
  "uuid",
@@ -10217,25 +10219,25 @@ dependencies = [
 
 [[package]]
 name = "vta-keyspaces"
-version = "0.47.0"
+version = "0.48.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "695bcb1568741cf291e4103ef0108efcbeb4317c16d026d1b45cb86bd430adfc"
+checksum = "7ab810b6a923359e8437e227188921c69990898e8a046777065a326199a4ce21"
 dependencies = [
  "vti-common",
 ]
 
 [[package]]
 name = "vta-persona"
-version = "0.51.0"
+version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a9f30f86f157dd64ea8e47b79ccdc5665312b4ddd57c822523ec1ee48dae75f3"
+checksum = "d34cc1a77d155a0065ad574b7590e939116d7b563a3d5a6e431db3f4452322aa"
 dependencies = [
  "async-trait",
  "chrono",
  "hmac 0.13.0",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "subtle",
  "tokio",
  "tracing",
@@ -10245,9 +10247,9 @@ dependencies = [
 
 [[package]]
 name = "vta-policy"
-version = "0.46.0"
+version = "0.47.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3cb987bb82b61a67b39a2efb9610914e9ed9519299491e2441feae1a18c02398"
+checksum = "29fcc8cd62a8ed507e9a60021aa3479fe04e630aee944a5802d855cd33f29c4d"
 dependencies = [
  "serde",
  "serde_json",
@@ -10259,9 +10261,9 @@ dependencies = [
 
 [[package]]
 name = "vta-sdk"
-version = "0.97.0"
+version = "0.98.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce5547f890c5516c6b6e85ef31044cf965ec7ff6f71cce1e7cdd2a7929093325"
+checksum = "33a40a91fffb90dd0520dbb2c40ec7aaa4eb956f6c028adcf7719f0f6504f010"
 dependencies = [
  "affinidi-crypto",
  "affinidi-data-integrity",
@@ -10284,7 +10286,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "ciborium",
- "curve25519-dalek 5.0.0",
+ "curve25519-dalek 5.1.0",
  "dbus-secret-service-keyring-store",
  "dirs",
  "dtg-credentials",
@@ -10298,7 +10300,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -10316,9 +10318,9 @@ dependencies = [
 
 [[package]]
 name = "vta-service"
-version = "0.89.0"
+version = "0.90.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5491d317d86421539b2fd5d82fa1b57fbd4facfd4cc52aca410b04deb77120b"
+checksum = "c50dfd16851207ee75f64e58d3189a6caa6cecf61797f644107ab3a59545df7b"
 dependencies = [
  "aes-gcm 0.11.1",
  "affinidi-crypto",
@@ -10353,7 +10355,6 @@ dependencies = [
  "dtg-credentials",
  "ed25519-dalek 3.0.0",
  "futures-util",
- "governor",
  "hex",
  "hkdf 0.13.0",
  "hmac 0.13.0",
@@ -10369,7 +10370,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -10429,15 +10430,15 @@ dependencies = [
  "p256 0.14.0",
  "serde_json",
  "serde_json_canonicalizer",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "zeroize",
 ]
 
 [[package]]
 name = "vta-support"
-version = "0.48.0"
+version = "0.49.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2feeac21210bb3e295704b94585aecc55ebbf8474a74807765e4f86d854bef80"
+checksum = "19d818f499fecce0a5832324880ba3254dc53b12890b7a75e6fa4da88acd382b"
 dependencies = [
  "aes-gcm 0.11.1",
  "base64 0.23.1",
@@ -10449,7 +10450,7 @@ dependencies = [
  "rand 0.10.4",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "tokio",
  "tracing",
  "vta-config",
@@ -10461,9 +10462,9 @@ dependencies = [
 
 [[package]]
 name = "vta-sweepers"
-version = "0.46.0"
+version = "0.47.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b4890df7dde545815be37ed334c533b20f1a581b0f6f747ca8e4c38d2f32df5"
+checksum = "e132c1c87b6405b12151c89a60e267457b37c6b86b260efe86dc8b50c64b09f7"
 dependencies = [
  "chrono",
  "serde_json",
@@ -10475,9 +10476,9 @@ dependencies = [
 
 [[package]]
 name = "vta-test-support"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c24732557a6bd09623ad4a94aa97d3575b6e6bc0b86a65d55bf594af29e15e0"
+checksum = "8434aaf6226191695b022ca9ca4bdae18a579d5eaef5f81ec58277608f7be389"
 dependencies = [
  "affinidi-did-resolver-cache-sdk",
  "affinidi-messaging-core",
@@ -10491,7 +10492,7 @@ dependencies = [
  "multibase",
  "serde",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "tokio",
  "tokio-util",
  "trust-tasks-rs",
@@ -10504,9 +10505,9 @@ dependencies = [
 
 [[package]]
 name = "vta-vault"
-version = "0.49.0"
+version = "0.50.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "14b112070b653f93a9b33fe2c36fea741e4f1b27d37cf68a49a6d3a3fb3f6c98"
+checksum = "0adc077672d6a0f0b1474ac3db27120b8c2efbb3d826ecf1e6ea6414f9ba1d44"
 dependencies = [
  "affinidi-crypto",
  "affinidi-data-integrity",
@@ -10535,9 +10536,9 @@ dependencies = [
 
 [[package]]
 name = "vta-webvh"
-version = "0.47.0"
+version = "0.48.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bac7aef1d5ce52649eb47bc91f15ff59ecde17bc23f53119621700f25e10d202"
+checksum = "20565594661b1fa1728249fe7073d1c3744c12d3f0024a5473ffff300b6959c5"
 dependencies = [
  "serde",
  "serde_json",
@@ -10547,9 +10548,9 @@ dependencies = [
 
 [[package]]
 name = "vti-common"
-version = "0.73.0"
+version = "0.74.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e435062bfc1c24300fdc2f1a6698c0c949372c2a200e4ed6d33b35e053b792fe"
+checksum = "72d0f60cc6ec37d781fce7a92b0026fbd562173aa84c2d1d67046e91ab57da9b"
 dependencies = [
  "aes-gcm 0.11.1",
  "affinidi-did-resolver-cache-sdk",
@@ -10582,7 +10583,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "subtle",
  "thiserror 2.0.21",
  "tokio",
@@ -10601,9 +10602,9 @@ dependencies = [
 
 [[package]]
 name = "vti-rooms"
-version = "0.44.0"
+version = "0.45.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8ca5baa59cde5acf013f709ee797eb577a78eca39f46c73b3aaf1063935b5671"
+checksum = "f41dba7268699a29438893eca73fec4aaa72dcb85df59b885868e0c583f20599"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -10620,7 +10621,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tls_codec",
  "tokio",
@@ -10634,9 +10635,9 @@ dependencies = [
 
 [[package]]
 name = "vti-rooms-dtg"
-version = "0.46.0"
+version = "0.47.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f476c2e533ba37e1e3be88488c7b74aa13c6248849cfb024b39f192b09af2e4d"
+checksum = "0ed0571a04b92b0baf398067a2bf9991350be0a0fa9b3462738c988db2a9ae85"
 dependencies = [
  "affinidi-data-integrity",
  "affinidi-secrets-resolver",
@@ -10652,9 +10653,9 @@ dependencies = [
 
 [[package]]
 name = "vti-secrets"
-version = "0.46.0"
+version = "0.47.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "485a26c01390603a512508a3b7061a25f9bce7e13450e31c3927c7ea30c37e16"
+checksum = "46bd643dc207f93eb8ee4903be49ad2867d8750b08e597592e69793f957fc427"
 dependencies = [
  "aes-gcm 0.11.1",
  "argon2 0.6.0",
@@ -10663,7 +10664,7 @@ dependencies = [
  "keyring-core",
  "rand 0.10.4",
  "serde",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "tokio",
  "tracing",
  "vti-common",
@@ -10672,12 +10673,13 @@ dependencies = [
 
 [[package]]
 name = "vti-specs"
-version = "0.20.0"
+version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d904a6f4f7add1271e63933cdb034fa2ccbf21595c6e00f561eb18077b1cee85"
+checksum = "4f8e4f1bec00e9f1862ce52f6c077a5f5ac2f095a04d17a13822e9533efa7c6d"
 dependencies = [
  "trust-tasks-rs",
  "vti-specs-core",
+ "vti-specs-hcp",
  "vti-specs-rooms",
  "vti-specs-vta",
  "vti-specs-vtc",
@@ -10695,6 +10697,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vti-specs-hcp"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e4204285fec29d5f93d80a86aa570aaf13b8e5008dd6aae2660d259dee2908b3"
+dependencies = [
+ "trust-tasks-build",
+ "trust-tasks-rs",
+]
+
+[[package]]
 name = "vti-specs-rooms"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10706,9 +10718,9 @@ dependencies = [
 
 [[package]]
 name = "vti-specs-vta"
-version = "0.14.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f9e1ea351a45c35a4bbc8244a339b6dd637197247d6129490f0919d7098bbaa"
+checksum = "440bb72a3c75401c76ecf8e4f182002c172b7850b7aa812f7688ff9ddb402ee5"
 dependencies = [
  "trust-tasks-build",
  "trust-tasks-rs",
@@ -10716,9 +10728,9 @@ dependencies = [
 
 [[package]]
 name = "vti-specs-vtc"
-version = "0.11.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "655d9c61cb19d15d486b01fba9bcccd2029d114e211aa14f001f7578fc951bb7"
+checksum = "e34acf9ac09db66db490d00810ac5ad59db9e67667b5abdc91a168d8fcadfd63"
 dependencies = [
  "trust-tasks-build",
  "trust-tasks-rs",
@@ -10736,13 +10748,15 @@ dependencies = [
 
 [[package]]
 name = "vti-trust-task-server"
-version = "0.19.0"
+version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce099c51ec37996b00b7eb523c92db8df26cda6b0eadbe7523acf4c08cb6ecee"
+checksum = "034e76adb99920ceee7e4a0eae1816d62319b15b835ddf0267dc5198079d32db"
 dependencies = [
  "async-trait",
  "axum",
  "chrono",
+ "governor",
+ "metrics",
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
@@ -10757,9 +10771,9 @@ dependencies = [
 
 [[package]]
 name = "vti-vetting-pcs"
-version = "0.30.0"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ebce263eead385c98355079ef47037572184262b33c3ada5a0af73ce88715142"
+checksum = "9d5e09a4e22f00209432dbf436fd75edf2f8d270f7b3d3efb48be596005337c9"
 dependencies = [
  "ark-bls12-381",
  "ark-ec",
@@ -10773,21 +10787,22 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "vta-sdk",
+ "zeroize",
 ]
 
 [[package]]
 name = "vti-voting"
-version = "0.26.0"
+version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8dad37534efb0b20c35771fcfd5bcbbd052cbf6492fe86e188ac525604286908"
+checksum = "5175946a2e2327f73c368c297c2df7455594198a1e23cc818d530151c9c99ffc"
 dependencies = [
  "ark-serialize",
  "chacha20poly1305 0.11.0",
  "chrono",
- "curve25519-dalek 5.0.0",
+ "curve25519-dalek 5.1.0",
  "multibase",
  "predicate-credential-system",
  "rand 0.8.8",
@@ -10795,7 +10810,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "trust-tasks-rs",
  "vti-specs",
@@ -10816,7 +10831,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "unsigned-varint",
  "url",
@@ -11611,7 +11626,7 @@ version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7e8131a03190127fb2263afc72b322ecadae46b6ff8c6f399ff5d02f5559af6"
 dependencies = [
- "curve25519-dalek 5.0.0",
+ "curve25519-dalek 5.1.0",
  "rand_core 0.10.1",
  "zeroize",
 ]

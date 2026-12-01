@@ -7,6 +7,7 @@ use crate::{
         component::{Component, ComponentRender},
         pages::{
             join_flow::JoinFlow, loading::LoadingScreen, main::MainPage, setup_flow::SetupFlow,
+            vta_move::VtaMovePage,
         },
     },
 };
@@ -19,6 +20,7 @@ pub mod join_flow;
 pub mod loading;
 pub mod main;
 pub mod setup_flow;
+pub mod vta_move;
 
 struct Props {
     active_page: ActivePage,
@@ -43,6 +45,7 @@ pub struct AppRouter {
     setup_flow: SetupFlow,
     join_flow: JoinFlow,
     loading: LoadingScreen,
+    vta_move: VtaMovePage,
 }
 
 impl AppRouter {
@@ -52,6 +55,7 @@ impl AppRouter {
             ActivePage::Main => &mut self.main_page,
             ActivePage::Setup => &mut self.setup_flow,
             ActivePage::Join => &mut self.join_flow,
+            ActivePage::VtaMove => &mut self.vta_move,
         }
     }
 }
@@ -68,6 +72,7 @@ impl Component for AppRouter {
             setup_flow: SetupFlow::new(state, action_tx.clone()),
             join_flow: JoinFlow::new(state, action_tx.clone()),
             loading: LoadingScreen::new(state, action_tx.clone()),
+            vta_move: VtaMovePage::new(state, action_tx.clone()),
         }
         .move_with_state(state)
     }
@@ -83,6 +88,7 @@ impl Component for AppRouter {
             setup_flow: self.setup_flow.move_with_state(state),
             join_flow: self.join_flow.move_with_state(state),
             loading: self.loading.move_with_state(state),
+            vta_move: self.vta_move.move_with_state(state),
         }
     }
 
@@ -103,6 +109,7 @@ impl ComponentRender<()> for AppRouter {
             ActivePage::Main => self.main_page.render(frame, props),
             ActivePage::Setup => self.setup_flow.render(frame, props),
             ActivePage::Join => self.join_flow.render(frame, props),
+            ActivePage::VtaMove => self.vta_move.render(frame, props),
         }
 
         #[cfg(feature = "openpgp-card")]
