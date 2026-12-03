@@ -37,6 +37,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Dependencies: the affinidi TDK 0.53 generation, `vta-sdk` 0.102, `vta-service` 0.95.**
+  `affinidi-tdk` 0.53, `affinidi-messaging-sdk` 0.54, `affinidi-data-integrity` 0.10,
+  `affinidi-did-resolver-cache-sdk` 0.10, `affinidi-did-web` 0.3, `affinidi-status-list` 0.3,
+  `affinidi-messaging-delivery` 0.3.5, `agent-names` 0.3, `didwebvh-rs` 0.8.5,
+  `dtg-credentials` 0.17, trust-tasks 0.44 (`trust-tasks-build` 0.3.1); in tests
+  `vta-backup` 0.55, `vta-test-support` 0.14, `vti-vetting-pcs` 0.36, `vti-voting` 0.32 and the
+  test mediator 0.60. `openvtc-core`'s public API carries these crates' types, so this is a
+  breaking change for its users. Hidden vetting and elections follow the VTA onto PCS 0.2
+  (a helper key per vetter period, a token key per label, a registrar key per election); the
+  client passes the published key lists through unchanged, and only the in-process community
+  and registrar in the tests change.
 - **Dependencies: `vta-sdk` 0.98, `vta-service` 0.90.** `did-git-sign` / `vgi-core` 0.40,
   `vta-test-support` 0.9, the test mediator 0.58.
 - **Dependencies: `vta-sdk` 0.97, `vta-service` 0.89.** `did-git-sign` / `vgi-core` 0.39,
