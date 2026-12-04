@@ -92,12 +92,9 @@ dirs = "7.0"
 # on one `vta-sdk` line; this must be the release on the line pinned below, or
 # the graph holds two sdks (`git_signing` hands it a `VtaClient`). `vgi-core` is
 # always the same release as `did-git-sign`.
-# TEMP(tdk-0.53): 0.40 is the newest VGI release and it is on vta-sdk 0.98 (TDK
-# 0.51), so the workspace does not build until VGI publishes its vta-sdk 0.102
-# release; move both crates to it then (`vgi-core` also needs
-# `affinidi-did-common` 0.6).
-did-git-sign = "0.40.0"
-vgi-core = "0.40.0"
+# 0.41 is the VGI release on vta-sdk 0.102 (TDK 0.53).
+did-git-sign = "0.41.0"
+vgi-core = "0.41.0"
 dialoguer = { version = "0.12", features = ["password"] }
 # Must be the node the resolver uses (`cargo tree -i didwebvh-rs`: one node).
 # 0.8.1+ mints a did:webvh with its did:scid presentation. All DID <-> URL
