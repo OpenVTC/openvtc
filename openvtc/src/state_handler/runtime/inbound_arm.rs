@@ -199,7 +199,16 @@ impl Runtime {
                 // persisted, and unconditionally — a reply that
                 // arrived is a reply the member should see whether
                 // or not the message also changed the config.
-                for reply in personhood_challenges {
+                for threaded in personhood_challenges {
+                    // Core admitted it only as the answer to a challenge
+                    // request of ours, signed by the community asked, for
+                    // the persona that asked (SEC-4254 / OVT-D01): an
+                    // unsolicited reply never gets here, so it cannot
+                    // replace a live challenge or become the target of the
+                    // assertion. The challenger is the community that
+                    // request went to, which is also `threaded.from`.
+                    let reply = threaded.reply;
+                    let vtc_did = threaded.from;
                     // The challenge belongs to the persona it was
                     // addressed to. Without one we cannot sign for
                     // it, so there is nothing to offer the member —
@@ -207,32 +216,41 @@ impl Runtime {
                     // would be worse than saying nothing.
                     let Some(persona) = config.account.persona_id_for_did(&msg_to) else {
                         warn!(
-                            vtc = %msg_from,
+                            vtc = %vtc_did,
                             to = %msg_to,
                             "personhood challenge addressed to a DID this account \
                              holds no persona for — ignoring",
                         );
                         continue;
                     };
+                    let challenger =
+                        crate::state_handler::main_page::content::PersonhoodChallengeView::challenger_label(
+                            config
+                                .account
+                                .membership(&vtc_did, persona)
+                                .and_then(|c| c.display_name.as_deref()),
+                            &vtc_did,
+                        );
+                    state.main_page.content_panel.communities.status_message =
+                        Some(Status::info(format!(
+                            "Personhood challenge received from {challenger} — confirm the \
+                             code {} with whoever is vetting you, then assert.",
+                            reply.match_code
+                        )));
                     state
                         .main_page
                         .content_panel
                         .communities
                         .personhood_challenge = Some(
                         crate::state_handler::main_page::content::PersonhoodChallengeView {
-                            vtc_did: msg_from.clone(),
+                            vtc_did,
+                            challenger,
                             persona,
                             challenge_id: reply.challenge_id,
-                            match_code: reply.match_code.clone(),
+                            match_code: reply.match_code,
                             expires_at: reply.expires_at,
                         },
                     );
-                    state.main_page.content_panel.communities.status_message =
-                        Some(Status::info(format!(
-                            "Personhood challenge received — confirm the code {} with \
-                             whoever is vetting you, then assert.",
-                            reply.match_code
-                        )));
                 }
 
                 // How a renewal the member asked for ended: on the

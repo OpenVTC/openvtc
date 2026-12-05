@@ -426,6 +426,10 @@ pub struct PersonhoodChallengeView {
     /// Which membership it belongs to. A member may hold several, and a
     /// challenge minted for one community means nothing to another.
     pub vtc_did: String,
+    /// Who sent the challenge, as the panel names it: the community's display
+    /// name beside its DID, or the DID alone. The member confirms the code
+    /// against a named challenger, not an anonymous one (SEC-4254 / OVT-D01).
+    pub challenger: String,
     pub persona: openvtc_core::config::account::PersonaId,
     /// The nonce the presentation must carry.
     pub challenge_id: uuid::Uuid,
@@ -478,6 +482,16 @@ pub struct WitnessChoice {
 }
 
 impl PersonhoodChallengeView {
+    /// The challenger as the panel names it: `name (did)` when the membership
+    /// records a display name, else the DID. The DID is always shown, because
+    /// a display name is the community's own claim.
+    pub fn challenger_label(display_name: Option<&str>, vtc_did: &str) -> String {
+        match display_name.map(str::trim).filter(|n| !n.is_empty()) {
+            Some(name) => format!("{name} ({vtc_did})"),
+            None => vtc_did.to_string(),
+        }
+    }
+
     /// Whether the community would still accept a presentation for this.
     ///
     /// The panel checks at render time rather than on a timer: a lapsed

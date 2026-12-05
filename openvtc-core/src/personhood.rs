@@ -202,13 +202,39 @@ impl Route<'_> {
     }
 }
 
+/// Record in `pending` that `member_did` asked `vtc_did` for a personhood
+/// challenge under `request_id` — the id the reply threads on. Returns whether
+/// it was recorded (not past the table's cap).
+///
+/// The inbound gate takes a challenge reply only on a thread recorded here,
+/// from the community it was asked of, addressed to the persona that asked
+/// (SEC-4254 / OVT-D01): the challenge seeds a signed assertion, so a reply
+/// from anyone else — however well authenticated as itself — must not reach
+/// the panel. Record before the send, so a reply racing it is still taken,
+/// and forget it if the send fails.
+pub fn record_challenge_request(
+    pending: &mut crate::pending_replies::PendingReplies,
+    request_id: Uuid,
+    vtc_did: &str,
+    member_did: &str,
+) -> bool {
+    pending.record(
+        &request_id.to_string(),
+        vtc_did,
+        crate::pending_replies::Purpose::PersonhoodChallenge {
+            member_did: member_did.to_string(),
+        },
+    )
+}
+
 /// Ask the community for a personhood challenge
 /// (`vtc/members/personhood/challenge/0.1`).
 ///
-/// Returns the correlation handle the VTC's reply threads on — the same
-/// value on either transport, for the reason [`crate::join`] documents: the
-/// DIDComm message id is set to the Trust Task document id, so DIDComm's
-/// `thid` and TSP's `threadId` coincide.
+/// `request_id` is the correlation handle the VTC's reply threads on — the
+/// same value on either transport, for the reason [`crate::join`] documents:
+/// the DIDComm message id is set to the Trust Task document id, so DIDComm's
+/// `thid` and TSP's `threadId` coincide. The caller records it
+/// ([`record_challenge_request`]) before calling this.
 ///
 /// The reply carries the `challengeId` to sign against and, from a VTC new
 /// enough to send it, the match code in `ext`. Nothing is awaited here; the
@@ -230,8 +256,8 @@ pub async fn request_challenge(
     route: &Route<'_>,
     signer: &Secret,
     subject_did: &str,
+    request_id: Uuid,
 ) -> Result<Uuid, OpenVTCError> {
-    let request_id = Uuid::new_v4();
     let document_id = format!("urn:uuid:{request_id}");
     let body = build_challenge_request(
         route.member_did,

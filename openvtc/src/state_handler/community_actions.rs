@@ -57,7 +57,15 @@ pub(crate) enum Verb {
     /// `members/personhood/challenge` — ask for the nonce an assertion must
     /// carry. The reply arrives asynchronously and lands via
     /// [`openvtc_core::inbound`]; nothing here waits for it.
-    RequestPersonhoodChallenge { document_signer: Box<Secret> },
+    ///
+    /// `request_id` is the id the reply threads on, recorded in the runtime's
+    /// [`PendingReplies`] on the loop thread before this job is spawned
+    /// ([`openvtc_core::personhood::record_challenge_request`]): a reply on
+    /// any other thread, or from anyone but this community, is refused.
+    RequestPersonhoodChallenge {
+        document_signer: Box<Secret>,
+        request_id: uuid::Uuid,
+    },
     /// `members/personhood/assert` — present the evidence over that nonce.
     ///
     /// `credentials` are presented whole: `eddsa-jcs-2022` credentials cannot
@@ -195,7 +203,10 @@ impl CommunityJob {
             )
             .await
             .map(|(_, vmc)| issued = Some(vmc)),
-            Verb::RequestPersonhoodChallenge { document_signer } => {
+            Verb::RequestPersonhoodChallenge {
+                document_signer,
+                request_id,
+            } => {
                 // The member asks for their own. An administrator minting one
                 // for somebody else is a community-side action, not something
                 // this client offers.
@@ -203,6 +214,7 @@ impl CommunityJob {
                     &route,
                     document_signer,
                     &self.member_did,
+                    *request_id,
                 )
                 .await
                 .map(|_| ())
@@ -244,6 +256,10 @@ impl CommunityJob {
             Verb::Renew { request_id, .. } => Some(*request_id),
             _ => None,
         };
+        let challenge_request = match &self.verb {
+            Verb::RequestPersonhoodChallenge { request_id, .. } => Some(*request_id),
+            _ => None,
+        };
         CommunityOutcome {
             vtc_did: self.vtc_did,
             persona: self.persona,
@@ -251,6 +267,7 @@ impl CommunityJob {
             error: result.err().map(|e| format!("{e}")),
             issued,
             renewal_request,
+            challenge_request,
         }
     }
 }
@@ -269,6 +286,9 @@ pub(crate) struct CommunityOutcome {
     /// The renewal's request id, waited on in the runtime's [`PendingReplies`]
     /// from before the send: a send that failed is no longer waited on.
     renewal_request: Option<uuid::Uuid>,
+    /// The personhood challenge request's id, waited on likewise: a request
+    /// that never left is no longer waited on.
+    challenge_request: Option<uuid::Uuid>,
 }
 
 impl CommunityOutcome {
@@ -290,6 +310,11 @@ impl CommunityOutcome {
             && let Some(id) = self.renewal_request
         {
             pending_replies.forget(ReplyKind::Renewal, &id.to_string());
+        }
+        if self.error.is_some()
+            && let Some(id) = self.challenge_request
+        {
+            pending_replies.forget(ReplyKind::PersonhoodChallenge, &id.to_string());
         }
         // Set through a local rather than a long-lived `&mut` into `state`:
         // two of the arms also want to log, which needs `main_page` again.
@@ -430,6 +455,7 @@ mod tests {
             error: error.map(ToString::to_string),
             issued: None,
             renewal_request: None,
+            challenge_request: None,
         }
     }
 
@@ -644,6 +670,36 @@ mod tests {
             );
             assert_eq!(
                 pending.is_awaited(ReplyKind::Renewal, &vtc, &id.to_string()),
+                awaited,
+                "error: {error:?}"
+            );
+        }
+    }
+
+    /// A challenge request whose send failed is no longer waited on, so no
+    /// reply threading on it is taken later (SEC-4254). One that was sent still is.
+    #[test]
+    fn a_challenge_request_that_never_left_is_no_longer_awaited() {
+        let vtc = VTC.to_string();
+        for (error, awaited) in [(Some("peer unreachable"), false), (None, true)] {
+            let mut pending = PendingReplies::default();
+            let id = uuid::Uuid::new_v4();
+            assert!(openvtc_core::personhood::record_challenge_request(
+                &mut pending,
+                id,
+                &vtc,
+                "did:example:member"
+            ));
+            let mut sent = outcome(Performed::RequestPersonhoodChallenge, error);
+            sent.challenge_request = Some(id);
+            sent.apply(
+                &mut State::default(),
+                &mut test_config(),
+                &mut SaveScheduler::new("test"),
+                &mut pending,
+            );
+            assert_eq!(
+                pending.is_awaited(ReplyKind::PersonhoodChallenge, &vtc, &id.to_string()),
                 awaited,
                 "error: {error:?}"
             );
