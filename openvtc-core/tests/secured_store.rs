@@ -195,6 +195,7 @@ fn secured(marker: &str) -> SecuredConfig {
         bip32_seed: None,
         credential_bundle: Some(SecretString::new("bundle".into())),
         protected_key: None,
+        legacy_seeds_retired: false,
         vta_url: None,
         vta_did: Some(marker.to_string()),
         mediator_did: None,

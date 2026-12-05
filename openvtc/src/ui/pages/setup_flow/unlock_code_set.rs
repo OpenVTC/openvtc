@@ -3,7 +3,7 @@ use crate::colors::{
     COLOR_WARNING_ACCESSIBLE_RED,
 };
 use crossterm::event::{Event, KeyCode, KeyEvent};
-use openvtc_core::config::{MIN_PASSPHRASE_LENGTH, validate_passphrase};
+use openvtc_core::config::{MIN_PASSPHRASE_LENGTH, passphrase_weakness};
 use ratatui::{
     Frame,
     layout::{
@@ -70,12 +70,10 @@ impl UnlockCodeSet {
                         Some("Unlock codes do not match.".to_string());
                     return;
                 }
-                // Every unlock path refuses a code below the minimum length,
-                // so a shorter one set here would lock the profile for good.
-                if validate_passphrase(state.unlock_code_set.passphrase.value()).is_err() {
-                    state.unlock_code_set.error_msg = Some(format!(
-                        "Unlock codes must be at least {MIN_PASSPHRASE_LENGTH} characters."
-                    ));
+                // A new code is held to the strength floor (OVT-B004).
+                if let Some(reason) = passphrase_weakness(state.unlock_code_set.passphrase.value())
+                {
+                    state.unlock_code_set.error_msg = Some(reason);
                     return;
                 }
                 state.unlock_code_set.error_msg = None;
@@ -145,7 +143,7 @@ impl UnlockCodeSet {
                 ),
                 Line::default(),
                 Line::styled(
-                    "Create a strong unlock code (at least 8 characters):",
+                    format!("Create a strong unlock code (at least {MIN_PASSPHRASE_LENGTH} characters):"),
                     Style::new().fg(COLOR_BORDER).bold(),
                 ),
                 Line::styled(

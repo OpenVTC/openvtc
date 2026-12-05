@@ -1395,11 +1395,8 @@ impl MainPage {
 fn passphrase_problem(passphrase: &str, confirm: &str) -> Option<String> {
     if passphrase.is_empty() {
         Some("Enter a passphrase.".to_string())
-    } else if openvtc_core::config::validate_passphrase(passphrase).is_err() {
-        Some(format!(
-            "Passphrases must be at least {} characters.",
-            openvtc_core::config::MIN_PASSPHRASE_LENGTH
-        ))
+    } else if let Some(reason) = openvtc_core::config::passphrase_weakness(passphrase) {
+        Some(reason)
     } else if passphrase != confirm {
         Some("The passphrases do not match.".to_string())
     } else {

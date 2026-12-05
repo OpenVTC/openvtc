@@ -52,7 +52,7 @@ pub fn args() -> Vec<Arg> {
             .requires("vta-did")
             .help(
                 "Headless setup: the new unlock passphrase, from the first line of \
-                 PATH (or standard input when PATH is `-`). At least 8 characters.",
+                 PATH (or standard input when PATH is `-`). At least 12 characters.",
             ),
         Arg::new("context")
             .long("context")

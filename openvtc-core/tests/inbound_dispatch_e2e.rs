@@ -148,6 +148,7 @@ async fn offline_tdk() -> TDK {
 fn bob_config(bob_did: &str) -> (Config, PersonaId) {
     let mut config = Config {
         protected_key: None,
+        legacy_seeds_retired: false,
         integrity: Default::default(),
         public: PublicConfig::default(),
         private: ProtectedConfig::default(),

@@ -20,10 +20,9 @@ use console::style;
 use dialoguer::{Confirm, Password, theme::ColorfulTheme};
 use openvtc_core::{
     config::{
-        Config, ConfigProtectionType, MIN_PASSPHRASE_LENGTH, UnlockCode,
+        Config, ConfigProtectionType, UnlockCode, passphrase_weakness,
         public_config::PublicConfig,
         secured_config::{SecuredConfig, UnlockCodeCheck},
-        validate_passphrase,
     },
     errors::OpenVTCError,
     process_lock::{check_duplicate_instance, remove_lock_file},
@@ -539,21 +538,20 @@ async fn main() -> Result<()> {
         return theme_cmd::run(theme_args, &profile);
     }
     let theme_watcher = theme::live::Watcher::new(theme_roots, &theme_in_use);
-    // `--unlock-code-file` (a path, or `-` for standard input) takes the place of
-    // `--unlock-code`, which clap refuses alongside it. Read eagerly so a bad
-    // path fails here, with a clear message, rather than after the profile has
-    // been opened.
+    // `--unlock-code` put the passphrase in argv, readable by any local user
+    // through `ps`; it is refused (SEC-4254, OVT-B012) before anything else
+    // happens, so the code it carried is never used.
+    if matches.contains_id("unlock-code") {
+        anyhow::bail!(cli::UNLOCK_CODE_ARGV_REMOVED);
+    }
+    // `--unlock-code-file` (a path, or `-` for standard input). Read eagerly so
+    // a bad path fails here, with a clear message, rather than after the
+    // profile has been opened.
     let unlock_code_arg = match matches.get_one::<String>("unlock-code-file") {
         Some(path) => Some(SuppliedUnlockCode {
             passphrase: cli::read_unlock_code_file(path)?,
-            from_argv: false,
         }),
-        None => matches
-            .get_one::<String>("unlock-code")
-            .map(|passphrase| SuppliedUnlockCode {
-                passphrase: zeroize::Zeroizing::new(passphrase.clone()),
-                from_argv: true,
-            }),
+        None => None,
     };
     let setup_requested = matches!(matches.subcommand(), Some(("setup", _)));
 
@@ -981,17 +979,10 @@ pub fn create_termination() -> (Terminator, broadcast::Receiver<Interrupted>) {
 /// Maximum number of interactive unlock attempts before aborting.
 const MAX_UNLOCK_ATTEMPTS: usize = 5;
 
-/// A non-interactive unlock passphrase, and where it came from.
-///
-/// The source is carried because only one of the two routes earns the
-/// process-list warning: `--unlock-code` puts the passphrase in argv, where any
-/// local user can read it out of `ps`, and `--unlock-code-file` exists precisely
-/// to avoid that. Warning about the safe route as well is how a warning gets
-/// trained out of people.
+/// A non-interactive unlock passphrase, read from `--unlock-code-file`.
 struct SuppliedUnlockCode {
     /// Wiped on drop.
     passphrase: zeroize::Zeroizing<String>,
-    from_argv: bool,
 }
 
 /// Asks for the unlock code until one opens the profile's secured config, up to
@@ -1028,12 +1019,9 @@ fn prompt_unlock_code(profile: &str) -> Result<UnlockCode, OpenVTCError> {
         let problem = if !unlock_code_rejected(profile, &code) {
             warn_if_short_unlock_code(&input);
             return Ok(code);
-        } else if validate_passphrase(&input).is_err() {
-            format!(
-                "That code is too short. Unlock codes are at least \
-                 {MIN_PASSPHRASE_LENGTH} characters."
-            )
         } else {
+            // No "too short" hint: a code set under an earlier, lower minimum
+            // still unlocks, so length says nothing about whether it is right.
             "That unlock code didn't work.".to_string()
         };
         let remaining = MAX_UNLOCK_ATTEMPTS - attempt;
@@ -1052,16 +1040,17 @@ fn prompt_unlock_code(profile: &str) -> Result<UnlockCode, OpenVTCError> {
     Err(OpenVTCError::UnlockCodeRejected)
 }
 
-/// A short code that still opened the profile was set by a release that did
-/// not enforce the minimum. It is accepted so the profile is not locked out,
-/// and the user is asked to replace it.
+/// A weak code that still opened the profile was set by a release with a lower
+/// bar (8 characters until SEC-4254 raised it to 12, and none before 0.8). It
+/// is accepted so the profile is not locked out, and the user is asked to replace
+/// it.
 fn warn_if_short_unlock_code(code: &str) {
-    if validate_passphrase(code).is_err() {
+    if let Some(reason) = passphrase_weakness(code) {
         eprintln!(
             "{}",
             style(format!(
-                "Your unlock code is shorter than {MIN_PASSPHRASE_LENGTH} characters. Set a \
-                 longer one under Settings -> Protection."
+                "Your unlock code no longer meets the minimum for a new one: {reason} Set a \
+                 stronger one under Settings -> Protection."
             ))
             .themed(CLI_CAUTION)
         );
@@ -1115,17 +1104,6 @@ fn load_fast(
         ConfigProtectionType::Token { .. } => None,
         ConfigProtectionType::Encrypted => {
             if let Some(supplied) = unlock_code_arg {
-                if supplied.from_argv {
-                    eprintln!(
-                        "{}",
-                        style(
-                            "WARNING: --unlock-code exposes the passphrase in the process list; \
-                             prefer --unlock-code-file or the interactive prompt on shared \
-                             systems."
-                        )
-                        .themed(CLI_CAUTION)
-                    );
-                }
                 let code = UnlockCode::for_existing(&supplied.passphrase)?;
                 if unlock_code_rejected(profile, &code) {
                     eprintln!(

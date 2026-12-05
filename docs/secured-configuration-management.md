@@ -78,7 +78,11 @@ To read the configuration later, the tool:
 ## Unlock Code
 
 If you do not use a hardware token, you can set an unlock code to protect the
-configuration. It must be at least 8 characters.
+configuration. A new unlock code must be at least 12 characters, use at least
+5 different characters, and not be a straight run (`123456789012`) or one of
+the most commonly guessed passwords padded with digits (`Password1234!`). The
+same rules apply to an export passphrase. A code set under the earlier
+8-character minimum still unlocks; the tool suggests replacing it.
 
 The unlock code is not stored. To save the configuration, the tool:
 

@@ -46,6 +46,13 @@ pub type ProgressFn<'a> = &'a (dyn Fn(&str, &str) + Send + Sync);
 /// Anything but (1) sets the re-key flag, and the next save rewrites the blob
 /// under the stored key.
 ///
+/// Once the blob has opened under (1), the profile records that in its sealed
+/// tier (`legacy_seeds_retired`) and passes `legacy_retired`: from then on
+/// every save is under the stored key, so (2) and (3) can no longer be the
+/// legitimate key and are not tried. A blob that only an old seed opens is
+/// then refused rather than silently adopted and re-keyed
+/// (SEC-4254, OVT-B001/B002).
+///
 /// Each key is tried in the current format bound to `binding` and in the
 /// legacy unbound one ([`ProtectedConfig::load`]); a blob bound to another
 /// profile opens under none of them.
@@ -59,14 +66,32 @@ fn decrypt_protected_with_fallback(
     oldest: Option<&SecretBox<Vec<u8>>>,
     blob: &str,
     binding: ProtectedBinding<'_>,
+    legacy_retired: bool,
 ) -> Result<(ProtectedConfig, bool), OpenVTCError> {
     if let Some(seed) = stored {
         match ProtectedConfig::load(seed, blob, binding) {
             Ok(cfg) => return Ok((cfg, false)),
+            Err(e) if legacy_retired => {
+                warn!(
+                    "the protected config does not open under this profile's key, and the older \
+                     seeds are retired for it; refusing to fall back ({e})"
+                );
+                return Err(OpenVTCError::Config(
+                    "The encrypted part of this profile does not open under its own key. It may \
+                     have been replaced or damaged; restore it from a backup."
+                        .to_string(),
+                ));
+            }
             Err(e) => {
                 debug!("stored config key did not decrypt ({e}); trying older seeds");
             }
         }
+    } else if legacy_retired {
+        return Err(OpenVTCError::Config(
+            "This profile's secured config is inconsistent: its own encryption key is missing. \
+             Restore it from a backup."
+                .to_string(),
+        ));
     }
 
     match ProtectedConfig::load(legacy, blob, binding) {
@@ -525,6 +550,7 @@ impl Config {
                     oldest_seed.as_ref(),
                     blob,
                     ProtectedBinding::Profile(profile),
+                    sc.legacy_seeds_retired,
                 )?
             }
             // A profile with no protected blob yet still gets a key, so its
@@ -540,6 +566,15 @@ impl Config {
         } else {
             stored_key
         };
+        // Retired once the blob on disk has been seen under the stored key, and
+        // never on a load that fell back (that blob is still under an old seed
+        // until the next save) or that found no blob yet. Persisted with the
+        // next save of the secured tier.
+        let legacy_seeds_retired =
+            sc.legacy_seeds_retired || (!needs_rekey && public_config.private.is_some());
+        if legacy_seeds_retired && !sc.legacy_seeds_retired {
+            info!("protected config is under its own key; retiring the legacy seeds");
+        }
 
         // The activity log lives in this tier, not the plaintext one (#568).
         // An older config's entries are carried across here; the next save
@@ -854,6 +889,7 @@ impl Config {
                 identities,
                 integrity,
                 protected_key,
+                legacy_seeds_retired,
                 active_persona: None,
                 runtime_trust_overrides: None,
                 key_backend,
@@ -993,7 +1029,7 @@ mod protected_key_fallback_tests {
         let stored = seed(1);
         let blob = blob_under(&stored);
         let (cfg, rekey) =
-            decrypt_protected_with_fallback(Some(&stored), &seed(2), None, &blob, BOUND)
+            decrypt_protected_with_fallback(Some(&stored), &seed(2), None, &blob, BOUND, false)
                 .expect("decrypt");
         assert_eq!(cfg.account.top_context_id, "marker");
         assert!(!rekey);
@@ -1006,7 +1042,8 @@ mod protected_key_fallback_tests {
         let legacy = seed(2);
         let blob = blob_under(&legacy);
         let (cfg, rekey) =
-            decrypt_protected_with_fallback(None, &legacy, None, &blob, BOUND).expect("decrypt");
+            decrypt_protected_with_fallback(None, &legacy, None, &blob, BOUND, false)
+                .expect("decrypt");
         assert_eq!(cfg.account.top_context_id, "marker");
         assert!(rekey, "a pre-D12 config must be re-keyed");
     }
@@ -1022,7 +1059,7 @@ mod protected_key_fallback_tests {
         let stored = crate::config::decode_protected_key(&new_protected_key()).expect("decode");
 
         let (cfg, rekey) =
-            decrypt_protected_with_fallback(Some(&stored), &legacy, None, &blob, BOUND)
+            decrypt_protected_with_fallback(Some(&stored), &legacy, None, &blob, BOUND, false)
                 .expect("an interrupted re-key must not lock the user out");
         assert_eq!(cfg.account.top_context_id, "marker");
         assert!(
@@ -1036,9 +1073,15 @@ mod protected_key_fallback_tests {
     fn the_oldest_bip32_seed_is_still_tried() {
         let oldest = seed(3);
         let blob = blob_under(&oldest);
-        let (cfg, rekey) =
-            decrypt_protected_with_fallback(Some(&seed(1)), &seed(2), Some(&oldest), &blob, BOUND)
-                .expect("decrypt");
+        let (cfg, rekey) = decrypt_protected_with_fallback(
+            Some(&seed(1)),
+            &seed(2),
+            Some(&oldest),
+            &blob,
+            BOUND,
+            false,
+        )
+        .expect("decrypt");
         assert_eq!(cfg.account.top_context_id, "marker");
         assert!(rekey);
     }
@@ -1049,8 +1092,14 @@ mod protected_key_fallback_tests {
     #[test]
     fn an_undecryptable_blob_is_an_error_not_an_empty_config() {
         let blob = blob_under(&seed(9));
-        let err =
-            decrypt_protected_with_fallback(Some(&seed(1)), &seed(2), Some(&seed(3)), &blob, BOUND);
+        let err = decrypt_protected_with_fallback(
+            Some(&seed(1)),
+            &seed(2),
+            Some(&seed(3)),
+            &blob,
+            BOUND,
+            false,
+        );
         assert!(err.is_err(), "must not fabricate an empty account");
     }
 
@@ -1065,7 +1114,8 @@ mod protected_key_fallback_tests {
             .save(&stored, ProtectedBinding::Profile("other"))
             .expect("encrypt");
         assert!(
-            decrypt_protected_with_fallback(Some(&stored), &seed(2), None, &other, BOUND).is_err()
+            decrypt_protected_with_fallback(Some(&stored), &seed(2), None, &other, BOUND, false)
+                .is_err()
         );
     }
 
@@ -1074,12 +1124,63 @@ mod protected_key_fallback_tests {
     #[test]
     fn a_vta_profile_reports_the_legacy_failure() {
         let blob = blob_under(&seed(9));
-        let err = decrypt_protected_with_fallback(None, &seed(2), None, &blob, BOUND)
+        let err = decrypt_protected_with_fallback(None, &seed(2), None, &blob, BOUND, false)
             .expect_err("should fail");
         assert!(
             matches!(err, OpenVTCError::Decrypt(_)),
             "unexpected error: {err}"
         );
+    }
+
+    /// OVT-B001/B002: once the blob has been seen under the stored key, a blob
+    /// that only the pre-D12 seed opens is refused, not adopted and re-keyed.
+    #[test]
+    fn a_retired_profile_refuses_the_legacy_seed() {
+        let legacy = seed(2);
+        let blob = blob_under(&legacy);
+        let err =
+            decrypt_protected_with_fallback(Some(&seed(1)), &legacy, None, &blob, BOUND, true)
+                .expect_err("legacy seed must not be tried once retired");
+        assert!(matches!(err, OpenVTCError::Config(_)), "{err}");
+    }
+
+    /// Same for the pre-0.1.4 BIP32 seed.
+    #[test]
+    fn a_retired_profile_refuses_the_oldest_seed() {
+        let oldest = seed(3);
+        let blob = blob_under(&oldest);
+        assert!(
+            decrypt_protected_with_fallback(
+                Some(&seed(1)),
+                &seed(2),
+                Some(&oldest),
+                &blob,
+                BOUND,
+                true
+            )
+            .is_err()
+        );
+    }
+
+    /// Retirement does not get in the way of the normal case.
+    #[test]
+    fn a_retired_profile_still_opens_under_its_own_key() {
+        let stored = seed(1);
+        let blob = blob_under(&stored);
+        let (cfg, rekey) =
+            decrypt_protected_with_fallback(Some(&stored), &seed(2), None, &blob, BOUND, true)
+                .expect("decrypt");
+        assert_eq!(cfg.account.top_context_id, "marker");
+        assert!(!rekey);
+    }
+
+    /// A retired profile without its own key is inconsistent; it fails closed
+    /// rather than reopening the legacy path.
+    #[test]
+    fn a_retired_profile_without_a_key_fails_closed() {
+        let legacy = seed(2);
+        let blob = blob_under(&legacy);
+        assert!(decrypt_protected_with_fallback(None, &legacy, None, &blob, BOUND, true).is_err());
     }
 }
 

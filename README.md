@@ -90,7 +90,7 @@ The TUI uses one name for each of these:
 - **Community** — a Verifiable Trust Community (VTC) you belong to or are
   joining. The UI says *community*; *VTC* names the service behind it.
 - **Unlock code** — the secret that protects your profile on this machine
-  (`--unlock-code`; *Settings → Protection*). An export file's *passphrase*
+  (`--unlock-code-file`; *Settings → Protection*). An export file's *passphrase*
   is a different secret, chosen per export.
 - **Inbox** — requests and credentials sent to you, waiting for an answer
   (the docs' *tasks*).

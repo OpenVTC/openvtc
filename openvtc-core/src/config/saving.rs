@@ -151,6 +151,7 @@ impl Config {
             // Carried, not regenerated: a snapshot that minted its own key
             // would write the blob under a key the live config does not hold.
             protected_key: self.protected_key.clone(),
+            legacy_seeds_retired: self.legacy_seeds_retired,
             // Runtime-only; rebuilt at load and unused by `save`.
             identities: BTreeMap::new(),
             integrity: crate::config::integrity::LoadIntegrity::default(),

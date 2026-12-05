@@ -149,20 +149,122 @@ fn derive_argon2_key(passphrase: &[u8], salt: &[u8]) -> Result<[u8; 32], OpenVTC
     Ok(key)
 }
 
-/// Minimum passphrase length for unlock codes and export passphrases.
-pub const MIN_PASSPHRASE_LENGTH: usize = 8;
-
-/// Validates that a passphrase meets minimum strength requirements.
+/// Minimum passphrase length, in characters, for a *new* unlock code or export
+/// passphrase.
 ///
-/// Returns `Ok(())` if the passphrase is at least [`MIN_PASSPHRASE_LENGTH`] characters.
-pub fn validate_passphrase(passphrase: &str) -> Result<(), OpenVTCError> {
-    if passphrase.len() < MIN_PASSPHRASE_LENGTH {
-        return Err(OpenVTCError::Config(format!(
-            "Passphrase must be at least {MIN_PASSPHRASE_LENGTH} characters (got {})",
-            passphrase.len()
-        )));
+/// Raised from 8 to 12 (SEC-4254, OVT-B004): the secured config and exports are
+/// open to offline guessing once copied, where the in-app attempt limit does
+/// not apply, so length is the main defence beyond the Argon2id cost. A code
+/// set under the old minimum still unlocks ([`UnlockCode::for_existing`]);
+/// only setting or changing one is held to this.
+pub const MIN_PASSPHRASE_LENGTH: usize = 12;
+
+/// Fewest distinct characters a new passphrase may use. Catches `aaaaaaaaaaaa`
+/// and `abababababab`, which meet the length but add almost nothing to it.
+const MIN_DISTINCT_PASSPHRASE_CHARS: usize = 5;
+
+/// Bases of the most-guessed passwords, letters only. A passphrase whose
+/// letters are one of these (or one repeated), padded with digits or
+/// punctuation (`Password1234!`), is the first thing a dictionary run tries.
+const COMMON_PASSPHRASE_BASES: &[&str] = &[
+    "password",
+    "qwerty",
+    "qwertyuiop",
+    "asdfghjkl",
+    "zxcvbnm",
+    "letmein",
+    "iloveyou",
+    "welcome",
+    "admin",
+    "monkey",
+    "dragon",
+    "football",
+    "baseball",
+    "sunshine",
+    "princess",
+    "trustno",
+    "changeme",
+    "openvtc",
+    "unlockcode",
+];
+
+/// Why `passphrase` is too weak to be set, as a sentence to show the user, or
+/// `None` when it is acceptable.
+///
+/// Applies to a passphrase being *set* (an unlock code or an export
+/// passphrase), never to one being tried against stored data. Checks length
+/// (in characters), character variety, a straight keyboard or alphabet run,
+/// and a short list of the most-guessed passwords; it is a floor against the
+/// first guesses of a dictionary run, not a strength meter.
+pub fn passphrase_weakness(passphrase: &str) -> Option<String> {
+    let chars: Vec<char> = passphrase.chars().collect();
+    if chars.len() < MIN_PASSPHRASE_LENGTH {
+        return Some(format!(
+            "Passphrases must be at least {MIN_PASSPHRASE_LENGTH} characters (got {}).",
+            chars.len()
+        ));
     }
-    Ok(())
+    let distinct: std::collections::BTreeSet<char> = chars
+        .iter()
+        .map(|c| c.to_lowercase().next().unwrap_or(*c))
+        .collect();
+    if distinct.len() < MIN_DISTINCT_PASSPHRASE_CHARS {
+        return Some(format!(
+            "Passphrases must use at least {MIN_DISTINCT_PASSPHRASE_CHARS} different characters."
+        ));
+    }
+    if is_sequential_run(&chars) {
+        return Some(
+            "Passphrases cannot be a straight run of characters such as 123456789012 or \
+             abcdefghijkl."
+                .to_string(),
+        );
+    }
+    // The letters alone, lowercased: `Password1234!` and `passwordpassword`
+    // both come down to a listed base.
+    let core: String = passphrase
+        .chars()
+        .filter(|c| c.is_alphabetic())
+        .flat_map(char::to_lowercase)
+        .collect();
+    let is_common = !core.is_empty()
+        && COMMON_PASSPHRASE_BASES.iter().any(|base| {
+            core.len().is_multiple_of(base.len()) && core == base.repeat(core.len() / base.len())
+        });
+    if is_common {
+        return Some("That passphrase is one of the most commonly guessed. Choose another.".into());
+    }
+    None
+}
+
+/// True when every step between neighbouring characters is the same +1 or -1
+/// (`abcdef…`, `987654…`), allowing a digit run to wrap `9`→`0`.
+fn is_sequential_run(chars: &[char]) -> bool {
+    let step = |a: char, b: char| -> i64 {
+        let (a, b) = (a.to_ascii_lowercase() as i64, b.to_ascii_lowercase() as i64);
+        match b - a {
+            -9 if a == '9' as i64 => 1,
+            9 if a == '0' as i64 => -1,
+            d => d,
+        }
+    };
+    let Some(first) = chars.windows(2).next().map(|w| step(w[0], w[1])) else {
+        return false;
+    };
+    (first == 1 || first == -1) && chars.windows(2).all(|w| step(w[0], w[1]) == first)
+}
+
+/// Validates that a passphrase being *set* meets the minimum strength
+/// requirements of [`passphrase_weakness`].
+///
+/// # Errors
+///
+/// [`OpenVTCError::Config`] carrying the reason, when it does not.
+pub fn validate_passphrase(passphrase: &str) -> Result<(), OpenVTCError> {
+    match passphrase_weakness(passphrase) {
+        Some(reason) => Err(OpenVTCError::Config(reason)),
+        None => Ok(()),
+    }
 }
 
 /// Length of the per-profile random Argon2id salt of the unlock key.
@@ -496,6 +598,11 @@ pub struct Config {
     /// key here, which the next save persists. See
     /// [`Self::get_encryption_seed`].
     pub protected_key: Option<SecretString>,
+
+    /// The protected blob has been read under `protected_key`, so the legacy
+    /// seeds are no longer tried. Carried to and from
+    /// [`secured_config::SecuredConfig::legacy_seeds_retired`].
+    pub legacy_seeds_retired: bool,
 
     /// What this load could not bring up. Runtime-only, like `identities`,
     /// and empty on a healthy profile.
@@ -2161,9 +2268,37 @@ mod tests {
 
     #[test]
     fn test_validate_passphrase_minimum_length() {
-        assert!(validate_passphrase("12345678").is_ok());
-        assert!(validate_passphrase("1234567").is_err());
+        assert!(validate_passphrase("blue-otter-42").is_ok());
+        // Counted in characters, not bytes: 11 two-byte characters is short.
+        assert!(validate_passphrase(&"\u{e9}".repeat(11)).is_err());
+        assert!(validate_passphrase("blue-otter4").is_err());
         assert!(validate_passphrase("").is_err());
+    }
+
+    #[test]
+    fn test_validate_passphrase_rejects_weak_patterns() {
+        // Too few distinct characters.
+        assert!(validate_passphrase("aaaaaaaaaaaa").is_err());
+        assert!(validate_passphrase("abababababab").is_err());
+        // Straight runs, either direction, digits wrapping 9 -> 0.
+        assert!(validate_passphrase("abcdefghijklm").is_err());
+        assert!(validate_passphrase("123456789012").is_err());
+        assert!(validate_passphrase("987654321098").is_err());
+        // Common bases padded with digits / punctuation, or repeated.
+        assert!(validate_passphrase("Password1234!").is_err());
+        assert!(validate_passphrase("qwertyqwerty").is_err());
+        assert!(validate_passphrase("letmein-2024!").is_err());
+        // Ordinary passphrases pass.
+        assert!(validate_passphrase("correct horse battery").is_ok());
+        assert!(validate_passphrase("my password is long").is_ok());
+        assert!(validate_passphrase("Tr0ub4dor&3xyz").is_ok());
+    }
+
+    #[test]
+    fn test_existing_short_code_still_tried() {
+        // The strength floor governs setting a code, not unlocking with one.
+        assert!(UnlockCode::for_existing("hunter22").is_ok());
+        assert!(UnlockCode::from_string("hunter22").is_err());
     }
 
     /// Build a minimal [`Config`] carrying the given runtime identities.
@@ -2172,6 +2307,7 @@ mod tests {
     ) -> Config {
         Config {
             protected_key: None,
+            legacy_seeds_retired: false,
             integrity: Default::default(),
             public: public_config::PublicConfig::default(),
             private: ProtectedConfig::default(),

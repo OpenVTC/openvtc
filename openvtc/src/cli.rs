@@ -7,6 +7,12 @@ use dialoguer::{Password, theme::ColorfulTheme};
 #[cfg(feature = "openpgp-card")]
 use secrecy::SecretString;
 
+/// Why `--unlock-code` is refused, and what to use instead.
+pub const UNLOCK_CODE_ARGV_REMOVED: &str = "--unlock-code has been removed: a passphrase on the \
+     command line is visible to other local users in the process list (`ps`, /proc). Use \
+     --unlock-code-file PATH, or `--unlock-code-file -` to read it from standard input, or \
+     leave both out to be prompted.";
+
 pub fn cli() -> Command {
     // Full CLI Set
     Command::new("openvtc")
@@ -15,13 +21,15 @@ pub fn cli() -> Command {
         .subcommand_required(false)
         .arg_required_else_help(false)
         .args([
-            Arg::new("unlock-code").short('u').long("unlock-code").help(
-                "DEPRECATED: use --unlock-code-file instead. Unlock passphrase \
-                     for the encrypted config. WARNING: command-line arguments \
-                     are visible to other local users via the process list \
-                     (`ps`, /proc); prefer --unlock-code-file or the \
-                     interactive prompt on shared systems.",
-            ),
+            // Removed (SEC-4254, OVT-B012): a passphrase in argv is readable
+            // by every local user through `ps` and /proc. Still parsed, hidden,
+            // so that an old script gets a message naming the replacement
+            // rather than clap's "unexpected argument"; `main` refuses it.
+            Arg::new("unlock-code")
+                .short('u')
+                .long("unlock-code")
+                .hide(true)
+                .help("REMOVED: use --unlock-code-file."),
             Arg::new("unlock-code-file")
                 .long("unlock-code-file")
                 .value_name("PATH")
@@ -30,8 +38,8 @@ pub fn cli() -> Command {
                 .conflicts_with("unlock-code")
                 .help(
                     "Read the unlock passphrase from the first line of PATH, or \
-                     from standard input when PATH is `-`. Unlike --unlock-code \
-                     this keeps the passphrase out of the process list.",
+                     from standard input when PATH is `-`. Keeps the passphrase \
+                     out of the process list.",
                 ),
             Arg::new("profile")
                 .short('p')
@@ -443,6 +451,19 @@ mod tests {
             clap::error::ErrorKind::ArgumentConflict,
             "expected an ArgumentConflict, got: {err}"
         );
+    }
+
+    #[test]
+    fn unlock_code_on_argv_is_still_parsed_but_hidden() {
+        // Parsed so `main` can refuse it with a message naming the
+        // replacement; hidden so nobody new reaches for it.
+        let m = cli()
+            .try_get_matches_from(["openvtc", "--unlock-code", "x"])
+            .expect("still parsed");
+        assert!(m.contains_id("unlock-code"));
+        let help = cli().render_help().to_string();
+        assert!(!help.contains("--unlock-code "), "{help}");
+        assert!(UNLOCK_CODE_ARGV_REMOVED.contains("--unlock-code-file"));
     }
 
     #[test]
