@@ -553,27 +553,48 @@ pub(crate) async fn handle_action(ctx: &mut ActionCtx<'_>, action: Action) -> Ha
                 // comes along; one that cannot be read cannot ask.
                 let keys = ctx.config.get_persona_keys_for(persona_id, ctx.tdk).await;
                 match (capability_sender(ctx.config, ctx.tdk, persona_id), keys) {
-                    (Some((atm, profile, member_did, mediator)), Ok(keys)) => spawn_community_job(
-                        ctx.dispatch_tx,
-                        ctx.in_flight,
-                        ctx.state,
-                        community_actions::CommunityJob {
-                            atm,
-                            profile,
-                            member_did,
-                            mediator,
-                            over_tsp: ctx
-                                .config
-                                .account
-                                .membership(&vtc, persona_id)
-                                .is_some_and(|c| c.joined_over_tsp()),
-                            vtc_did: vtc,
-                            persona: persona_id,
-                            verb: community_actions::Verb::RequestPersonhoodChallenge {
-                                document_signer: Box::new(keys.authentication.secret.clone()),
+                    (Some((atm, profile, member_did, mediator)), Ok(keys)) => {
+                        // Waited on from before the send, so a reply quicker
+                        // than the send's return still finds it — and only
+                        // when the job will run: a busy dispatcher sends
+                        // nothing. The inbound gate takes a challenge only on
+                        // a thread recorded here, from this community, for
+                        // this persona (SEC-4254 / OVT-D01).
+                        let request_id = uuid::Uuid::new_v4();
+                        if !ctx
+                            .in_flight
+                            .is_busy(background_dispatch::DispatchDomain::Community)
+                        {
+                            openvtc_core::personhood::record_challenge_request(
+                                ctx.pending_replies,
+                                request_id,
+                                &vtc,
+                                &member_did,
+                            );
+                        }
+                        spawn_community_job(
+                            ctx.dispatch_tx,
+                            ctx.in_flight,
+                            ctx.state,
+                            community_actions::CommunityJob {
+                                atm,
+                                profile,
+                                member_did,
+                                mediator,
+                                over_tsp: ctx
+                                    .config
+                                    .account
+                                    .membership(&vtc, persona_id)
+                                    .is_some_and(|c| c.joined_over_tsp()),
+                                vtc_did: vtc,
+                                persona: persona_id,
+                                verb: community_actions::Verb::RequestPersonhoodChallenge {
+                                    document_signer: Box::new(keys.authentication.secret.clone()),
+                                    request_id,
+                                },
                             },
-                        },
-                    ),
+                        )
+                    }
                     (_, Err(e)) => {
                         ctx.state.main_page.content_panel.communities.status_message =
                             Some(Status::error(format!(
@@ -2090,6 +2111,7 @@ mod tests {
             .personhood_challenge = Some(
             crate::state_handler::main_page::content::PersonhoodChallengeView {
                 vtc_did: "did:webvh:QmScidVtc:community.example".into(),
+                challenger: "did:webvh:QmScidVtc:community.example".into(),
                 persona,
                 challenge_id: uuid::Uuid::new_v4(),
                 match_code: "ABCD-EFGH".into(),
