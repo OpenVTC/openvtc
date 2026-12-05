@@ -169,8 +169,10 @@ pub struct InboundEffects {
     /// on.
     pub elections_replies: Vec<ThreadedReply<crate::elections::Reply>>,
     /// Personhood challenges the community answered with. Display state with a
-    /// ten-minute life — never persisted.
-    pub personhood_challenges: Vec<crate::personhood::ChallengeReply>,
+    /// ten-minute life — never persisted. Each answers a challenge request of
+    /// ours, threads on it, and comes from the community it was asked of
+    /// (SEC-4254): `from` is that community.
+    pub personhood_challenges: Vec<ThreadedReply<crate::personhood::ChallengeReply>>,
     /// Communities' answers to questions we put to them — a directory page, a
     /// stored profile, a resent grant, a manifest — for whoever is waiting.
     pub vetting_answers: Vec<crate::vetting::queries::CommunityAnswer>,
@@ -594,11 +596,20 @@ fn verification_job(
             .ok()?;
             Some(VerifyJob::Vrc(Box::new(vrc)))
         }
+        // The community's signed answer (the VTC signs every Trust Task
+        // response under `authentication`), checked like any other — but only
+        // queued for that check on a challenge thread of ours from the
+        // community asked (SEC-4254 / OVT-D01; `personhood_challenge`).
+        Family::PersonhoodChallengeResponse => {
+            let awaited = challenge_thread(message).is_some_and(|thid| {
+                pending.is_awaited(ReplyKind::PersonhoodChallenge, from_did, &thid)
+            });
+            if awaited { member_operational() } else { None }
+        }
         Family::Notification
         | Family::WitnessReply
         | Family::Vetting
         | Family::ProblemReport
-        | Family::PersonhoodChallengeResponse
         | Family::PersonhoodAssertResponse
         | Family::MemberVmcResponse
         | Family::BindingEnvelope
@@ -1057,7 +1068,7 @@ async fn process_inbound(
         Family::TrustTaskError => trust_task_error(config, c, effects).await,
         Family::JoinStatusResponse => join_status_response(config, c, effects),
         Family::CommunityProfileResponse => community_profile_response(config, c),
-        Family::PersonhoodChallengeResponse => personhood_challenge(c, effects),
+        Family::PersonhoodChallengeResponse => personhood_challenge(config, c, effects),
         Family::PersonhoodAssertResponse => personhood_assert(c),
         Family::MemberVmcResponse => member_vmc_response(config, c),
         Family::MemberRequestVmc => member_request_vmc(config, c).await,
@@ -2328,12 +2339,26 @@ fn community_profile_response(config: &mut Config, cx: &mut Cx<'_>) -> Result<bo
 }
 
 /// [`Family::PersonhoodChallengeResponse`].
+///
+/// A challenge seeds the signed presentation the member sends next, to the
+/// party that sent the challenge. So it is taken only as the answer to a
+/// challenge request of ours (SEC-4254 / OVT-D01): threading on a request
+/// recorded in [`PendingReplies`] ([`ReplyKind::PersonhoodChallenge`]), from
+/// the community that request went to, addressed to the persona that asked,
+/// and from a community that persona holds an Active membership with — and
+/// only as that community's signed operational document
+/// ([`crate::operational`]; the VTC signs every Trust Task response). An
+/// authenticated stranger — or a community answering a question it was never
+/// asked — is refused here and never reaches the panel, so it can neither
+/// replace a live challenge nor become the assertion's recipient.
 fn personhood_challenge(
+    config: &mut Config,
     cx: &mut Cx<'_>,
     effects: &mut InboundEffects,
 ) -> Result<bool, anyhow::Error> {
     let message = cx.message;
     let from_did = Arc::clone(&cx.from_did);
+    let pre = cx.pre.take();
     let InboundEffects {
         personhood_challenges,
         ..
@@ -2344,14 +2369,67 @@ fn personhood_challenge(
     // and this function owns `Config`, which is the thing that gets persisted.
     // A single-use nonce has no business surviving a restart.
     if message.typ == PERSONHOOD_CHALLENGE_RESPONSE_TYPE {
+        let Some(thid) = challenge_thread(message) else {
+            warn!(vtc = %from_did, "personhood challenge reply with no thread — ignored");
+            return Ok(false);
+        };
+        if !personhood_challenge_standing(config, &from_did, cx.recipient_persona) {
+            warn!(
+                vtc = %from_did,
+                "personhood challenge reply from a party we hold no active membership with — ignored",
+            );
+            return Ok(false);
+        }
+        // Checked, not consumed, until the reply parses: an unusable reply on
+        // the right thread must not cancel the genuine one still on its way.
+        if !cx
+            .pending
+            .is_awaited(ReplyKind::PersonhoodChallenge, &from_did, &thid)
+        {
+            warn!(vtc = %from_did, "personhood challenge reply we did not ask for — ignored");
+            return Ok(false);
+        }
+        // The community's signed document: `authentication` proof by the
+        // sender, the type it is handled as, addressed to one of ours, fresh,
+        // not a replay. Unsigned, tampered or signed by anyone else: refused,
+        // and the request stays awaited for the genuine answer.
+        let verified = match community_document(config, &pre, &from_did) {
+            Ok(v) => v,
+            Err(e) => {
+                warn!(vtc = %from_did, reason = %e, "personhood challenge reply refused");
+                return Ok(false);
+            }
+        };
         match crate::personhood::parse_challenge_reply(&message.body) {
             Ok(reply) => {
+                match cx
+                    .pending
+                    .take(ReplyKind::PersonhoodChallenge, &from_did, &thid)
+                {
+                    // The signed recipient, too, is the persona that asked.
+                    Some(crate::pending_replies::Purpose::PersonhoodChallenge { member_did })
+                        if member_did == cx.recipient_did && member_did == verified.recipient() => {
+                    }
+                    _ => {
+                        warn!(
+                            vtc = %from_did,
+                            "personhood challenge reply answers no request of this persona — ignored",
+                        );
+                        return Ok(false);
+                    }
+                }
                 debug!(
                     vtc = %from_did,
                     challenge = %reply.challenge_id,
                     "personhood challenge received",
                 );
-                personhood_challenges.push(reply);
+                commit_community_document(config, verified);
+                personhood_challenges.push(ThreadedReply {
+                    from: from_did.to_string(),
+                    issuer: Some(from_did.to_string()),
+                    thid,
+                    reply,
+                });
             }
             // Includes the match-code disagreement, which is a real finding
             // rather than a malformed message: it means this client and the
@@ -2362,6 +2440,35 @@ fn personhood_challenge(
         return Ok(false);
     }
     Ok(unclaimed(message))
+}
+
+/// The thread a personhood challenge reply answers: DIDComm's `thid`, else the
+/// Trust Task `threadId` a TSP-delivered document carries.
+fn challenge_thread(message: &Message) -> Option<String> {
+    message
+        .thid
+        .clone()
+        .or_else(|| {
+            message
+                .body
+                .get("threadId")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .filter(|t| !t.is_empty())
+}
+
+/// Whether `from_did` is a community the addressed persona holds an Active
+/// membership with — the only party that can have been asked for a challenge
+/// (the request is offered on Active rows only).
+fn personhood_challenge_standing(
+    config: &Config,
+    from_did: &str,
+    persona: Option<crate::config::account::PersonaId>,
+) -> bool {
+    persona
+        .and_then(|p| config.account.membership(from_did, p))
+        .is_some_and(|c| c.status.is_active())
 }
 
 /// [`Family::PersonhoodAssertResponse`].

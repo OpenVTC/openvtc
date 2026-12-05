@@ -1703,3 +1703,294 @@ async fn an_unattributable_message_of_every_family_changes_nothing() {
         );
     }
 }
+
+// ─── SEC-4254 / OVT-D01: personhood challenge replies ───────────────────
+
+/// `pending_config`, with the membership Active — the only state a challenge
+/// can be asked from.
+fn active_config(vtc: &str) -> Config {
+    let mut config = with_identity(pending_config(vtc));
+    let pid = config.account.memberships_for(vtc)[0].persona_ref;
+    config.account.membership_mut(vtc, pid).unwrap().status = CommunityStatus::Active;
+    config
+}
+
+/// How a challenge reply's document is (or is not) signed.
+#[derive(Clone, Copy, Debug)]
+enum Signing<'a> {
+    /// Signed by this key under `authentication`, as a VTC signs a response.
+    By(&'a Secret),
+    /// Signed by this key, then its payload altered.
+    Tampered(&'a Secret),
+    /// No proof at all.
+    Unsigned,
+}
+
+/// A personhood challenge reply from `from`, threading on `thid` (if any),
+/// addressed to [`PERSONA`]: the Trust Task document a VTC answers
+/// `members/personhood/challenge` with, carried in the binding envelope.
+async fn challenge_reply(from: &str, thid: Option<&str>, signing: Signing<'_>) -> Message {
+    let mut document: trust_tasks_rs::TrustTask<serde_json::Value> =
+        serde_json::from_value(serde_json::json!({
+            "id": format!("urn:uuid:{}", uuid::Uuid::new_v4()),
+            "type": PERSONHOOD_CHALLENGE_RESPONSE_TYPE,
+            "issuer": from,
+            "recipient": PERSONA,
+            "issuedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "payload": {
+                "challengeId": uuid::Uuid::new_v4().to_string(),
+                "expiresAt": (chrono::Utc::now() + chrono::TimeDelta::minutes(10))
+                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            },
+        }))
+        .expect("a challenge reply document");
+    if let Signing::By(key) | Signing::Tampered(key) = signing {
+        crate::capabilities::sign_document(&mut document, key)
+            .await
+            .expect("sign the reply");
+    }
+    let mut body = serde_json::to_value(&document).expect("document json");
+    if let Signing::Tampered(_) = signing {
+        body["payload"]["challengeId"] = serde_json::json!(uuid::Uuid::new_v4().to_string());
+    }
+    let mut m = Message::build(
+        uuid::Uuid::new_v4().to_string(),
+        crate::capabilities::TRUST_TASK_ENVELOPE_TYPE.to_string(),
+        body,
+    )
+    .from(from.to_string())
+    .to(PERSONA.to_string())
+    .created_time(chrono::Utc::now().timestamp() as u64);
+    if let Some(t) = thid {
+        m = m.thid(t.to_string());
+    }
+    m.finalize()
+}
+
+/// Run one challenge reply through the real dispatcher, authenticated as its
+/// `from` — and, if it is set aside for its check, run the check and hand it
+/// back — and return what it reported up.
+async fn deliver_challenge(
+    config: &mut Config,
+    pending: &mut PendingReplies,
+    m: &Message,
+) -> Vec<ThreadedReply<crate::personhood::ChallengeReply>> {
+    let tdk = test_tdk().await;
+    let effects = dispatch_waiting(config, pending, &tdk, m, Arrival::FRESH).await;
+    let Some(deferred) = effects.deferred else {
+        return effects.personhood_challenges;
+    };
+    assert!(
+        effects.personhood_challenges.is_empty(),
+        "nothing is taken before its check"
+    );
+    assert!(matches!(deferred.job, VerifyJob::Operational { .. }));
+    let pre = deferred.job.run(tdk.clone()).await;
+    let effects = dispatch_waiting(
+        config,
+        pending,
+        &tdk,
+        &deferred.message,
+        Arrival::Returning(pre),
+    )
+    .await;
+    assert!(effects.deferred.is_none());
+    effects.personhood_challenges
+}
+
+/// A challenge request of [`PERSONA`]'s to `vtc`, recorded; its thread id.
+fn ask_challenge(pending: &mut PendingReplies, vtc: &str) -> String {
+    let request_id = uuid::Uuid::new_v4();
+    assert!(crate::personhood::record_challenge_request(
+        pending, request_id, vtc, PERSONA
+    ));
+    format!("urn:uuid:{request_id}")
+}
+
+/// A reply nobody asked for — even from a community the persona is an Active
+/// member of, and even with a thread id — never reaches the panel, so it
+/// cannot replace a live challenge.
+#[tokio::test]
+async fn an_unsolicited_personhood_challenge_is_refused() {
+    let (vtc, key) = community_key();
+    let mut config = active_config(&vtc);
+    let mut pending = PendingReplies::default();
+
+    for thid in [None, Some(format!("urn:uuid:{}", uuid::Uuid::new_v4()))] {
+        let m = challenge_reply(&vtc, thid.as_deref(), Signing::By(&key)).await;
+        assert!(
+            deliver_challenge(&mut config, &mut pending, &m)
+                .await
+                .is_empty(),
+            "unsolicited reply (thid {thid:?}) was taken"
+        );
+    }
+}
+
+/// A reply on the thread of a request we did send, but from anyone other than
+/// the community it went to, is refused — an authenticated stranger with no
+/// membership, and another community we do belong to — and the request is
+/// left waiting for the genuine answer.
+#[tokio::test]
+async fn a_personhood_challenge_from_the_wrong_sender_is_refused() {
+    let (vtc, key) = community_key();
+    let other = "did:key:z6MkOtherCommunityOtherCommunityOtherCommunity1".to_string();
+    let stranger = "did:key:z6MkStrangerStrangerStrangerStrangerStranger1";
+    let mut config = active_config(&vtc);
+    let persona = config.account.memberships_for(&vtc)[0].persona_ref;
+    // `other` is a community this persona is also an Active member of.
+    let mut rec = CommunityRecord::new_pending(
+        other.clone(),
+        None,
+        "openvtc/y".into(),
+        persona,
+        uuid::Uuid::new_v4(),
+        chrono::Utc::now(),
+    );
+    rec.status = CommunityStatus::Active;
+    config.account.add_membership(rec);
+
+    let mut pending = PendingReplies::default();
+    let request_id = uuid::Uuid::new_v4();
+    assert!(crate::personhood::record_challenge_request(
+        &mut pending,
+        request_id,
+        &vtc,
+        PERSONA
+    ));
+    let thid = format!("urn:uuid:{request_id}");
+
+    for sender in [stranger, other.as_str()] {
+        let m = challenge_reply(sender, Some(&thid), Signing::By(&key)).await;
+        assert!(
+            deliver_challenge(&mut config, &mut pending, &m)
+                .await
+                .is_empty(),
+            "reply from {sender} on our thread was taken"
+        );
+    }
+    assert!(
+        pending.is_awaited(ReplyKind::PersonhoodChallenge, &vtc, &thid),
+        "a refused reply must not cancel the genuine one still on its way"
+    );
+}
+
+/// The genuine answer — on our thread, from the community asked, to the
+/// persona that asked — is taken once, named as that community.
+#[tokio::test]
+async fn the_matching_personhood_challenge_is_taken_once() {
+    let (vtc, key) = community_key();
+    let mut config = active_config(&vtc);
+    let mut pending = PendingReplies::default();
+    let thid = ask_challenge(&mut pending, &vtc);
+
+    let m = challenge_reply(&vtc, Some(&thid), Signing::By(&key)).await;
+    let taken = deliver_challenge(&mut config, &mut pending, &m).await;
+    assert_eq!(taken.len(), 1, "the answer we asked for is taken");
+    assert_eq!(taken[0].from, vtc, "the challenger is the community asked");
+    assert_eq!(taken[0].issuer.as_deref(), Some(vtc.as_str()));
+    assert_eq!(taken[0].thid, thid);
+    assert!(!pending.is_awaited(ReplyKind::PersonhoodChallenge, &vtc, &thid));
+
+    // A second reply on the same (now answered) thread is not taken.
+    let again = challenge_reply(&vtc, Some(&thid), Signing::By(&key)).await;
+    assert!(
+        deliver_challenge(&mut config, &mut pending, &again)
+            .await
+            .is_empty(),
+        "a request is answered once"
+    );
+}
+
+/// A reply from the community asked, on our thread, but for a persona other
+/// than the one that asked, is refused.
+#[tokio::test]
+async fn a_personhood_challenge_for_another_persona_is_refused() {
+    let (vtc, key) = community_key();
+    let mut config = active_config(&vtc);
+    let mut pending = PendingReplies::default();
+    let request_id = uuid::Uuid::new_v4();
+    assert!(crate::personhood::record_challenge_request(
+        &mut pending,
+        request_id,
+        &vtc,
+        "did:webvh:QmQ:example.com:someone-else"
+    ));
+    let m = challenge_reply(
+        &vtc,
+        Some(&format!("urn:uuid:{request_id}")),
+        Signing::By(&key),
+    )
+    .await;
+    assert!(
+        deliver_challenge(&mut config, &mut pending, &m)
+            .await
+            .is_empty()
+    );
+}
+
+/// The community signs every Trust Task response under `authentication`, so a
+/// challenge reply on our thread, from the community asked, is still refused
+/// unless that signature verifies: unsigned, altered after signing, or signed
+/// by a key that is not the community's. Each leaves the request waiting for
+/// the genuine answer, which is then taken.
+#[tokio::test]
+async fn a_personhood_challenge_without_the_communitys_valid_signature_is_refused() {
+    let (vtc, key) = community_key();
+    let mut other_key = Secret::generate_ed25519(None, Some(&[0x72; 32]));
+    let other_mb = other_key.get_public_keymultibase().unwrap();
+    other_key.id = format!("did:key:{other_mb}#{other_mb}");
+    let mut config = active_config(&vtc);
+    let mut pending = PendingReplies::default();
+    let thid = ask_challenge(&mut pending, &vtc);
+
+    for signing in [
+        Signing::Unsigned,
+        Signing::Tampered(&key),
+        Signing::By(&other_key),
+    ] {
+        let m = challenge_reply(&vtc, Some(&thid), signing).await;
+        assert!(
+            deliver_challenge(&mut config, &mut pending, &m)
+                .await
+                .is_empty(),
+            "{signing:?} reply was taken"
+        );
+        assert!(
+            pending.is_awaited(ReplyKind::PersonhoodChallenge, &vtc, &thid),
+            "a refused {signing:?} reply must not cancel the genuine one"
+        );
+    }
+
+    let m = challenge_reply(&vtc, Some(&thid), Signing::By(&key)).await;
+    assert_eq!(
+        deliver_challenge(&mut config, &mut pending, &m).await.len(),
+        1,
+        "the genuine signed answer is still taken"
+    );
+}
+
+/// A challenge reply handed to its handler with no check result — never
+/// queued, or its check never finished — is refused (fails closed).
+#[tokio::test]
+async fn a_personhood_challenge_with_no_check_result_is_refused() {
+    let (vtc, key) = community_key();
+    let tdk = test_tdk().await;
+    let mut config = active_config(&vtc);
+    let mut pending = PendingReplies::default();
+    let thid = ask_challenge(&mut pending, &vtc);
+    let m = challenge_reply(&vtc, Some(&thid), Signing::By(&key)).await;
+
+    let effects = dispatch_waiting(&mut config, &mut pending, &tdk, &m, Arrival::FRESH).await;
+    let deferred = effects.deferred.expect("set aside for its check");
+    let effects = dispatch_waiting(
+        &mut config,
+        &mut pending,
+        &tdk,
+        &deferred.message,
+        Arrival::Returning(deferred.job.unfinished()),
+    )
+    .await;
+    assert!(effects.personhood_challenges.is_empty());
+    assert!(pending.is_awaited(ReplyKind::PersonhoodChallenge, &vtc, &thid));
+}

@@ -860,7 +860,13 @@ fn push_personhood_challenge(lines: &mut Vec<Line<'static>>, state: &Communities
     };
 
     if challenge.is_live(chrono::Utc::now()) {
-        lines.push(Line::from(" Personhood challenge").fg(COLOR_DARK_GRAY));
+        lines.push(
+            Line::from(format!(
+                " Personhood challenge from {}",
+                challenge.challenger
+            ))
+            .fg(COLOR_DARK_GRAY),
+        );
         lines.push(
             Line::from(format!("   {}", challenge.match_code))
                 .style(Style::new().fg(COLOR_SOFT_PURPLE).bold()),
@@ -1156,6 +1162,7 @@ mod key_hint_tests {
     fn challenge(expires_in_minutes: i64) -> PersonhoodChallengeView {
         PersonhoodChallengeView {
             vtc_did: "did:webvh:acme".to_string(),
+            challenger: PersonhoodChallengeView::challenger_label(Some("Acme"), "did:webvh:acme"),
             persona: PersonaId(uuid::Uuid::nil()),
             challenge_id: uuid::Uuid::nil(),
             match_code: "5CY1-GZEE".to_string(),
@@ -1292,6 +1299,26 @@ mod key_hint_tests {
         assert!(
             rendered.iter().any(|l| l.trim() == "5CY1-GZEE"),
             "the code must stand alone: {rendered:#?}"
+        );
+    }
+
+    /// The panel names who sent the challenge (SEC-4254 / OVT-D01): a code
+    /// confirmed against an unnamed challenger ties the ceremony to nobody.
+    #[test]
+    fn a_live_challenge_names_its_challenger() {
+        let rendered: Vec<String> = render_for_test(&state_with(
+            Some(row(true, false, false)),
+            Some(challenge(5)),
+        ))
+        .iter()
+        .map(|l| l.to_string())
+        .collect();
+
+        assert!(
+            rendered
+                .iter()
+                .any(|l| l.contains("Personhood challenge from Acme (did:webvh:acme)")),
+            "the challenger must be named: {rendered:#?}"
         );
     }
 
