@@ -9,13 +9,12 @@ use chrono::Utc;
 use ed25519_dalek_bip32::ExtendedSigningKey;
 use openvtc_core::{
     config::{
-        Config, ConfigProtectionType, ExportedConfig, KeyBackend, KeyTypes, MIN_PASSPHRASE_LENGTH,
-        UnlockKey,
+        Config, ConfigProtectionType, ExportedConfig, KeyBackend, KeyTypes, UnlockKey,
         account::{Account, KeyRef, PersonaId, PersonaRecord},
+        passphrase_weakness,
         protected_config::ProtectedConfig,
         public_config::PublicConfig,
         secured_config::{KeyInfoConfig, ProtectionMethod, passphrase_decrypt},
-        validate_passphrase,
     },
     identity::IdentityContext,
     logs::LogFamily,
@@ -205,11 +204,11 @@ impl ConfigExtension for Config {
         // A profile protected by an unlock code is opened only by a code of the
         // minimum length; saving it under a shorter one would lock it for good.
         if matches!(config.pc.protection, ConfigProtectionType::Encrypted)
-            && validate_passphrase(new_unlock_passphrase.expose_secret()).is_err()
+            && let Some(reason) = passphrase_weakness(new_unlock_passphrase.expose_secret())
         {
             bail!(
-                "This backup is protected by an unlock code. Enter a new unlock code of at \
-                 least {MIN_PASSPHRASE_LENGTH} characters for this profile."
+                "This backup is protected by an unlock code. Enter a new unlock code for this \
+                 profile. {reason}"
             );
         }
 
@@ -529,6 +528,7 @@ fn build_state_a_config(state: &SetupState) -> Result<Config> {
 
     Ok(Config {
         protected_key: None,
+        legacy_seeds_retired: false,
         integrity: Default::default(),
         account,
         identities: BTreeMap::new(),

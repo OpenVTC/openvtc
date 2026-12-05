@@ -133,6 +133,7 @@ pub(crate) fn test_config() -> Config {
     };
     Config {
         protected_key: None,
+        legacy_seeds_retired: false,
         integrity: Default::default(),
         public: PublicConfig::default(),
         private: ProtectedConfig::default(),

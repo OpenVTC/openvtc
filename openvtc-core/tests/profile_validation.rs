@@ -54,13 +54,19 @@ fn padded_valid_profile_name_accepted() {
 
 #[test]
 fn passphrase_at_minimum_length_accepted() {
-    let pass = "a".repeat(MIN_PASSPHRASE_LENGTH);
+    let pass: String = "abcde-fghij-klmno"
+        .chars()
+        .take(MIN_PASSPHRASE_LENGTH)
+        .collect();
     assert!(validate_passphrase(&pass).is_ok());
 }
 
 #[test]
 fn passphrase_below_minimum_length_rejected() {
-    let pass = "a".repeat(MIN_PASSPHRASE_LENGTH - 1);
+    let pass: String = "abcde-fghij-klmno"
+        .chars()
+        .take(MIN_PASSPHRASE_LENGTH - 1)
+        .collect();
     assert!(validate_passphrase(&pass).is_err());
 }
 
@@ -71,7 +77,7 @@ fn empty_passphrase_rejected() {
 
 #[test]
 fn long_passphrase_accepted() {
-    let pass = "x".repeat(256);
+    let pass = "long passphrase ".repeat(16);
     assert!(validate_passphrase(&pass).is_ok());
 }
 

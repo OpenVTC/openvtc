@@ -463,6 +463,7 @@ mod export_import {
         let root = ExtendedSigningKey::from_seed(&seed_bytes).unwrap();
         Config {
             protected_key: None,
+            legacy_seeds_retired: false,
             integrity: Default::default(),
             public: PublicConfig {
                 config_version: CONFIG_VERSION,

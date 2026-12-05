@@ -349,6 +349,7 @@ mod tests {
             unlock_code: None,
             account: Default::default(),
             protected_key: None,
+            legacy_seeds_retired: false,
             integrity: Default::default(),
             identities: Default::default(),
             active_persona: None,

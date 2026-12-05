@@ -40,7 +40,7 @@ headless form of joining a community and working with its repositories.
 | --- | --- |
 | `-p, --profile <NAME>` | Config profile to use (default: `default`). Accepted before or after the subcommand. |
 | `--unlock-code-file <PATH>` | Read the unlock passphrase from the first line of `PATH`, or from standard input when `PATH` is `-`. Keeps the passphrase out of the process list. |
-| `-u, --unlock-code <CODE>` | **Deprecated.** Use `--unlock-code-file`. The passphrase is visible to other local users in the process list (`ps`, `/proc`). Cannot be combined with `--unlock-code-file`. |
+| `-u, --unlock-code <CODE>` | **Removed.** Refused with an error: a passphrase on the command line is visible to other local users in the process list (`ps`, `/proc`). Use `--unlock-code-file`. |
 | `--monochrome` | Draw without colour, keeping roles apart with bold and underline. Same as setting `NO_COLOR`. |
 | `--invitation <FILE>` | A Verifiable Invitation Credential (VIC) JSON file to present when joining a community. Checked before anything else runs. |
 | `-h, --help` | Print help. |

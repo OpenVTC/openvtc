@@ -597,6 +597,17 @@ pub struct SecuredConfig {
     #[zeroize(skip)]
     pub protected_key: Option<SecretString>,
 
+    /// Set once the protected blob has been read under `protected_key`.
+    ///
+    /// From then on every save writes the blob under that key, so the pre-D12
+    /// and pre-0.1.4 seeds have no legitimate blob left to open, and the load
+    /// stops trying them (SEC-4254, OVT-B001/B002). Kept here, in the sealed
+    /// tier, so whoever can rewrite the plaintext file cannot clear it.
+    /// Absent (false) on configs written before this field existed; the next
+    /// load that opens the blob under the stored key sets it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_seeds_retired: bool,
+
     /// Key information containing path info
     /// key is the DID VerificationMethod ID
     ///
@@ -619,6 +630,7 @@ impl From<&Config> for SecuredConfig {
                 bip32_seed: Some(seed.clone()),
                 credential_bundle: None,
                 protected_key: cfg.protected_key.clone(),
+                legacy_seeds_retired: cfg.legacy_seeds_retired,
                 vta_url: None,
                 vta_did: None,
                 mediator_did: None,
@@ -638,6 +650,7 @@ impl From<&Config> for SecuredConfig {
                     bip32_seed: None,
                     credential_bundle: Some(credential_bundle.clone()),
                     protected_key: cfg.protected_key.clone(),
+                    legacy_seeds_retired: cfg.legacy_seeds_retired,
                     vta_url: if vta_url.is_empty() {
                         None
                     } else {
@@ -1421,6 +1434,7 @@ mod tests {
             bip32_seed: None,
             credential_bundle: Some(SecretString::new("bundle".into())),
             protected_key: None,
+            legacy_seeds_retired: false,
             vta_url: None,
             vta_did: Some("did:example:vta".into()),
             mediator_did: None,
@@ -1547,6 +1561,7 @@ mod tests {
             bip32_seed: None,
             credential_bundle: None,
             protected_key: None,
+            legacy_seeds_retired: false,
             vta_url: None,
             vta_did: None,
             mediator_did: None,
@@ -1804,6 +1819,7 @@ mod tests {
         // proving the seed value never leaks through formatting.
         let config = SecuredConfig {
             protected_key: None,
+            legacy_seeds_retired: false,
             bip32_seed: Some(SecretString::new("super-secret-seed-value".into())),
             credential_bundle: None,
             vta_url: None,
@@ -1882,6 +1898,7 @@ mod protected_key_tests {
             bip32_seed: None,
             credential_bundle: Some(SecretString::new("bundle".into())),
             protected_key: None,
+            legacy_seeds_retired: false,
             vta_url: None,
             vta_did: None,
             mediator_did: None,
@@ -1904,6 +1921,7 @@ mod protected_key_tests {
             bip32_seed: None,
             credential_bundle: Some(SecretString::new("bundle".into())),
             protected_key: Some(key),
+            legacy_seeds_retired: false,
             vta_url: None,
             vta_did: None,
             mediator_did: None,

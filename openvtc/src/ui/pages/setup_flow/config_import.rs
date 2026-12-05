@@ -10,7 +10,7 @@ use crate::{
     ui::pages::setup_flow::{SetupFlow, render_setup_header},
 };
 use crossterm::event::{Event, KeyCode, KeyEvent};
-use openvtc_core::config::{MIN_PASSPHRASE_LENGTH, validate_passphrase};
+use openvtc_core::config::passphrase_weakness;
 use ratatui::{
     Frame,
     layout::{
@@ -102,10 +102,12 @@ impl ConfigImport {
                     // Blank is allowed (the backup may carry no unlock code);
                     // a short code is not, as it could never be used to unlock.
                     let new_code = state.config_import.new_unlock_passphrase.value();
-                    if !new_code.is_empty() && validate_passphrase(new_code).is_err() {
-                        state.config_import.error_msg = Some(format!(
-                            "The new unlock code must be at least {MIN_PASSPHRASE_LENGTH} characters."
-                        ));
+                    if let Some(reason) = (!new_code.is_empty())
+                        .then(|| passphrase_weakness(new_code))
+                        .flatten()
+                    {
+                        state.config_import.error_msg =
+                            Some(format!("The new unlock code is too weak. {reason}"));
                         state.config_import.active_input = 2;
                         return;
                     }
