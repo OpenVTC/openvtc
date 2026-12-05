@@ -153,6 +153,24 @@ fn membership_key(c: &CommunityRecord) -> String {
     )
 }
 
+/// Whether `key_name` (a verification-method id, `{did}#…`) belongs to the
+/// relationship DID of a relationship that is not over.
+fn key_in_live_relationship(private: &ProtectedConfig, key_name: &str) -> bool {
+    use crate::relationships::RelationshipState;
+    let Some((did, _)) = key_name.split_once('#') else {
+        return false;
+    };
+    private.relationships.relationships.values().any(|rel| {
+        rel.our_did.as_str() == did
+            && matches!(
+                rel.state,
+                RelationshipState::Established
+                    | RelationshipState::RequestSent
+                    | RelationshipState::RequestAccepted
+            )
+    })
+}
+
 pub(crate) fn simple_key(kind: RecordKind, id: &str) -> String {
     format!("{}{}", kind.prefix(), h(id))
 }
@@ -479,10 +497,28 @@ pub fn apply(parts: &mut SyncParts<'_>, key: &str, value: Option<&Value>) -> Res
                 }
                 parts.key_info.insert(name.to_string(), info);
             }
-            None => parts.key_info.retain(|name, info| {
-                !matches!(info.path, KeySourceMaterial::VtaManaged { .. })
-                    || simple_key(kind, name) != key
-            }),
+            None => {
+                // A tombstone must not strand a live relationship: its R-DID's
+                // keys are what its VRCs are signed with, and losing the
+                // reference blocks issuance until repaired (SEC-4254,
+                // OVT-B011). Refused, the record is deferred and tried again
+                // on a later sync — by when the relationship's own removal,
+                // if one is coming, has been applied.
+                if let Some(name) = parts.key_info.iter().find_map(|(name, info)| {
+                    (matches!(info.path, KeySourceMaterial::VtaManaged { .. })
+                        && simple_key(kind, name) == key
+                        && key_in_live_relationship(parts.private, name))
+                    .then_some(name)
+                }) {
+                    return Err(format!(
+                        "key reference {name} is still used by a live relationship; kept"
+                    ));
+                }
+                parts.key_info.retain(|name, info| {
+                    !matches!(info.path, KeySourceMaterial::VtaManaged { .. })
+                        || simple_key(kind, name) != key
+                });
+            }
         },
         RecordKind::Vetting => {
             let mut book: VettingBook = match value {

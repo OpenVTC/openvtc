@@ -190,9 +190,7 @@ pub async fn run(
                 {
                     return;
                 }
-                let mine = all
-                    .iter()
-                    .find(|d| d.is_self(self_id.as_deref(), self_did.as_deref()));
+                let mine = devices::find_self(&all, self_id.as_deref(), self_did.as_deref());
 
                 // Recover our own id from the listing when registration did not
                 // hand it to us, so the loop names us the same way a first launch

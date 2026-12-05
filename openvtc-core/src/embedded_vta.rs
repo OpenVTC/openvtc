@@ -347,6 +347,11 @@ pub struct MoveRecord {
     pub backup_path: PathBuf,
     /// SHA-256 (hex) of that file, so the user can check what they hand over.
     pub backup_sha256: String,
+    /// The hosted copy has answered as this VTA, though the user has not yet
+    /// switched to it. Undo is refused from here: resuming the local VTA would
+    /// leave two live copies of one identity.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hosted_reached: bool,
 }
 
 /// What OpenVTC should do with `profile`'s VTA at load.
@@ -434,6 +439,7 @@ pub async fn export_and_retire_at(
         exported_at,
         backup_path,
         backup_sha256: hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&bytes)),
+        hosted_reached: false,
     };
     write_marker(root, &record)?;
 
@@ -456,12 +462,32 @@ pub fn undo_move(profile: &str) -> Result<(), OpenVTCError> {
 pub fn undo_move_at(root: &Path) -> Result<(), OpenVTCError> {
     match read_marker(root)? {
         None => Ok(()),
-        Some(r) if r.phase == MovePhase::Retired => std::fs::remove_file(root.join(MOVE_MARKER))
-            .map_err(|e| OpenVTCError::Config(format!("remove the move marker: {e}"))),
+        Some(r) if r.phase == MovePhase::Retired && !r.hosted_reached => {
+            std::fs::remove_file(root.join(MOVE_MARKER))
+                .map_err(|e| OpenVTCError::Config(format!("remove the move marker: {e}")))
+        }
         Some(_) => Err(OpenVTCError::Config(
             "the hosted VTA has already taken over; the local one cannot be resumed".into(),
         )),
     }
+}
+
+/// Record that the hosted copy answered as this VTA, so the move can no longer
+/// be undone — even across a restart before the user confirms the switch.
+/// Returns the updated record.
+pub fn mark_hosted_reached(profile: &str) -> Result<MoveRecord, OpenVTCError> {
+    mark_hosted_reached_at(&root_for(profile)?)
+}
+
+/// [`mark_hosted_reached`] for the VTA at `root`.
+pub fn mark_hosted_reached_at(root: &Path) -> Result<MoveRecord, OpenVTCError> {
+    let mut record =
+        read_marker(root)?.ok_or_else(|| OpenVTCError::Config("no move is in progress".into()))?;
+    if !record.hosted_reached {
+        record.hosted_reached = true;
+        write_marker(root, &record)?;
+    }
+    Ok(record)
 }
 
 /// The hosted copy answered: mark the move cut over and archive the local VTA
@@ -534,6 +560,104 @@ pub async fn probe_hosted(
         )));
     }
     Ok(client)
+}
+
+/// Whether the VTA's own DID document vouches for a REST address the user typed
+/// for the hosted VTA.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostedRestUrl {
+    /// The DID document advertises exactly this address.
+    Advertised,
+    /// The DID document advertises no REST address, so nothing but the user
+    /// vouches for this one: the REST login does not authenticate the server as
+    /// the VTA's DID, so the switch must be confirmed knowing that.
+    Unadvertised,
+}
+
+/// Check the shape of a REST address typed for the hosted VTA before anything
+/// is sent to it: `https`, a host, no credentials, and a public destination
+/// under the egress guard (`affinidi-net-guard`). Returns it normalised (no
+/// trailing `/`).
+///
+/// # Errors
+///
+/// A URL that does not parse, is not `https`, or names a loopback, private,
+/// link-local or metadata host.
+pub fn vet_hosted_rest_url_shape(url: &str) -> Result<String, OpenVTCError> {
+    let trimmed = url.trim().trim_end_matches('/');
+    let parsed = url::Url::parse(trimmed)
+        .map_err(|_| OpenVTCError::Config(format!("{trimmed} is not a URL")))?;
+    if parsed.scheme() != "https" {
+        return Err(OpenVTCError::Config(format!(
+            "the hosted VTA's REST address must use https, not {}",
+            parsed.scheme()
+        )));
+    }
+    if parsed.host_str().is_none_or(str::is_empty) {
+        return Err(OpenVTCError::Config(
+            "the hosted VTA's REST address names no host".into(),
+        ));
+    }
+    affinidi_net_guard::EgressPolicy::public_internet()
+        .vet_url(&parsed)
+        .map_err(|e| {
+            OpenVTCError::Config(format!(
+                "the hosted VTA's REST address is not on a public host ({e})"
+            ))
+        })?;
+    Ok(trimmed.to_string())
+}
+
+/// Compare a vetted REST address with the one the VTA's DID document
+/// advertises, if any. A document that names a *different* address is
+/// authoritative: the typed one is refused rather than trusted over it.
+///
+/// # Errors
+///
+/// When the document advertises another REST address.
+pub fn compare_with_advertised(
+    typed: &str,
+    advertised: Option<&str>,
+) -> Result<HostedRestUrl, OpenVTCError> {
+    match advertised.map(|a| a.trim().trim_end_matches('/')) {
+        None | Some("") => Ok(HostedRestUrl::Unadvertised),
+        Some(a) if a.eq_ignore_ascii_case(typed) => Ok(HostedRestUrl::Advertised),
+        Some(a) => Err(OpenVTCError::Config(format!(
+            "your VTA's DID document advertises {a} as its REST address, not {typed}; \
+             use that one, or leave the address empty to connect through the mediator"
+        ))),
+    }
+}
+
+/// [`vet_hosted_rest_url_shape`], then [`compare_with_advertised`] against the
+/// VTA's resolved DID document. Fails closed when the document cannot be
+/// resolved. Returns the normalised address and whether the document vouches
+/// for it.
+///
+/// # Errors
+///
+/// See the two checks; and a DID that does not resolve.
+pub async fn vet_hosted_rest_url(
+    vta_did: &str,
+    url: &str,
+) -> Result<(String, HostedRestUrl), OpenVTCError> {
+    let typed = vet_hosted_rest_url_shape(url)?;
+    let endpoint = vta_sdk::session::resolve_vta_endpoint(vta_did)
+        .await
+        .map_err(|e| {
+            OpenVTCError::Config(format!(
+                "could not read your VTA's DID document to check the REST address: {e}"
+            ))
+        })?;
+    // Only an address the document itself names counts; a REST-only answer
+    // may be synthesised from the DID string rather than advertised.
+    let advertised = match endpoint {
+        vta_sdk::session::VtaEndpoint::DIDComm { rest_url, .. }
+        | vta_sdk::session::VtaEndpoint::Tsp { rest_url, .. } => rest_url,
+        _ => None,
+    };
+    let verdict = compare_with_advertised(&typed, advertised.as_deref())?;
+    Ok((typed, verdict))
 }
 
 /// A [`SetupUi`] that hands each progress line to OpenVTC instead of stderr,
@@ -718,6 +842,36 @@ pub fn hosted_url(domain: &str, prefix: Option<&str>, name: &str) -> Result<Stri
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_hosted_rest_url_must_be_public_https() {
+        use super::vet_hosted_rest_url_shape as vet;
+        assert_eq!(
+            vet("https://vta.example.com/").unwrap(),
+            "https://vta.example.com"
+        );
+        assert!(vet("http://vta.example.com").is_err(), "plaintext");
+        assert!(vet("https://127.0.0.1:8100").is_err(), "loopback");
+        assert!(vet("https://10.0.0.5").is_err(), "private");
+        assert!(vet("https://169.254.169.254").is_err(), "metadata");
+        assert!(
+            vet("https://user:pw@vta.example.com").is_err(),
+            "credentials"
+        );
+        assert!(vet("not a url").is_err());
+    }
+
+    #[test]
+    fn an_advertised_rest_address_wins_over_a_typed_one() {
+        use super::{HostedRestUrl, compare_with_advertised as cmp};
+        let typed = "https://vta.example.com";
+        assert_eq!(cmp(typed, None).unwrap(), HostedRestUrl::Unadvertised);
+        assert_eq!(
+            cmp(typed, Some("https://vta.example.com/")).unwrap(),
+            HostedRestUrl::Advertised
+        );
+        assert!(cmp(typed, Some("https://other.example.net")).is_err());
+    }
+
     use super::*;
 
     #[test]
@@ -829,10 +983,16 @@ mod tests {
         assert!(read_marker(&qs.root).unwrap().is_none());
         adopt(start(&p.config_path, 0).await.expect("restart after undo")).await;
 
-        // Move again, and cut over: the local VTA is archived.
+        // Move again; once the hosted copy has answered, undo is refused.
         export_and_retire_at(&qs.root, "default", &p.vta_did, password, &out)
             .await
             .expect("export again");
+        assert!(mark_hosted_reached_at(&qs.root).unwrap().hosted_reached);
+        assert!(
+            undo_move_at(&qs.root).is_err(),
+            "a move whose hosted copy answered cannot be undone"
+        );
+        // Cut over: the local VTA is archived.
         let archive = complete_move_at(&qs.root).expect("cut over");
         assert!(!qs.root.exists(), "nothing is left to start");
         let archived = read_marker(&archive)

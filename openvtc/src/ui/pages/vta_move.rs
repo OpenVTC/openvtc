@@ -145,6 +145,14 @@ impl Component for VtaMovePage {
                     rest_url: (!url.is_empty()).then_some(url),
                 });
             }
+            KeyCode::Char('o')
+                if self.state.verified.is_some()
+                    && key
+                        .modifiers
+                        .contains(crossterm::event::KeyModifiers::CONTROL) =>
+            {
+                self.send(VtaMoveAction::Confirm);
+            }
             KeyCode::Char('u')
                 if self.exported()
                     && key
@@ -280,6 +288,11 @@ impl ComponentRender<()> for VtaMovePage {
                 lines.push(Line::default());
                 if self.state.ended.is_some() {
                     lines.push(keys(&[("[ENTER]", "quit, then reopen OpenVTC")]));
+                } else if self.state.verified.is_some() {
+                    lines.push(keys(&[
+                        ("[CTRL-O]", "switch to the verified hosted VTA"),
+                        ("[ENTER]", "check again"),
+                    ]));
                 } else {
                     lines.push(keys(&[
                         ("[ENTER]", "check for the hosted VTA"),

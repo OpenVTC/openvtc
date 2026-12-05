@@ -262,9 +262,12 @@ impl Runtime {
         let listener_install =
             didcomm::spawn_install_listeners(didcomm_service.clone(), listener_specs);
 
-        // Process-lifetime LRU of inbound message IDs. Backstop for replay
+        // Bounded LRU of inbound message IDs. Backstop for replay
         // and mediator-pickup duplicates beyond what the TDK already filters.
-        let mut seen_messages = openvtc_core::messaging::SeenMessages::new();
+        // Restored from the protected config so the cache spans restarts
+        // (OVT-B009); written back in `end_of_iteration`.
+        let mut seen_messages =
+            openvtc_core::messaging::SeenMessages::restore(&config.private.seen_message_ids);
         // Replies awaited by thread (see the `pending_replies` field).
         let mut pending_replies = openvtc_core::pending_replies::PendingReplies::default();
 
@@ -656,6 +659,12 @@ impl Runtime {
     /// asked for it, keep the working-community selection valid, and broadcast
     /// the state. `Some` when the join flow ended the application.
     async fn end_of_iteration(&mut self) -> Option<Interrupted> {
+        // Persist the inbound replay cache when an arm changed it, so a replay
+        // after a restart is still refused (SEC-4254, OVT-B009).
+        if let Some(ids) = self.seen_messages.take_changes() {
+            self.config.private.seen_message_ids = ids;
+            self.save.mark_dirty();
+        }
         // Enter the join flow: from the Communities panel, or back from waiting
         // on a community's requirements. Here rather than in an arm so every
         // way in is handled the same.

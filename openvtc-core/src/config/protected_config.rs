@@ -297,6 +297,12 @@ pub struct ProtectedConfig {
     #[serde(default, skip_serializing_if = "SeenDocuments::is_empty")]
     pub seen_documents: SeenDocuments,
 
+    /// Digests of inbound DIDComm message IDs already handled, each kept for
+    /// the replay window, so a message re-sent after a restart is still
+    /// dropped as a replay (SEC-4254, OVT-B009; [`crate::messaging::SeenMessages`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seen_message_ids: Vec<crate::messaging::SeenMessageId>,
+
     /// Inbound messages from communities we belong to that were set aside for
     /// an off-loop check and not yet applied. The mediator deleted them on
     /// delivery, so without this a removal notice or credential still queued
@@ -399,6 +405,7 @@ impl Default for ProtectedConfig {
             agent_names_unverified: std::collections::BTreeSet::new(),
             vetting: VettingBook::default(),
             seen_documents: SeenDocuments::default(),
+            seen_message_ids: Vec::new(),
             deferred_inbound: Vec::new(),
             vta_sync: SyncState::default(),
             witnessings: Witnessings::default(),

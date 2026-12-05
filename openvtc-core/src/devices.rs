@@ -109,15 +109,23 @@ impl DeviceRecord {
             .map(|dt| dt.with_timezone(&chrono::Utc))
     }
 
-    /// Whether this row is this install, by either identifier we might hold.
+    /// Whether this row could be this install, by the identifiers we hold.
+    ///
+    /// Once we know our own device id, only that id identifies us: the
+    /// `consumerDid` a listing reports is server-supplied, and trusting it as
+    /// well would let a second binding that names our DID hide from the
+    /// presence warning (SEC-4254, OVT-B006). The DID is the fallback only for
+    /// an install that never learned its id. To pick *the* row that is this
+    /// install out of a listing, use [`find_self`], which also refuses an
+    /// ambiguous DID match.
     ///
     /// A `None` on our side never matches: not knowing our DID must not make
     /// every row ours and silence the warning entirely. Likewise a row carrying
     /// no `consumerDid` is not ours on that basis alone.
     #[must_use]
     pub fn is_self(&self, self_device_id: Option<&str>, self_did: Option<&str>) -> bool {
-        if self_device_id.is_some_and(|id| id == self.device_id) {
-            return true;
+        if let Some(id) = self_device_id {
+            return id == self.device_id;
         }
         match (self.consumer_did.as_deref(), self_did) {
             (Some(owner), Some(ours)) => owner == ours,
@@ -367,6 +375,9 @@ fn parse_binding(response: &serde_json::Value) -> Option<DeviceRecord> {
 /// launch on, the id was `None`, nothing was excluded, and this install reported
 /// *itself* as another instance — naming its own host and profile, with no second
 /// process anywhere.
+///
+/// At most **one** row is excluded as this install (see [`find_self`]): a second
+/// row that names our DID is shown, never silently dropped (SEC-4254, OVT-B006).
 #[must_use]
 pub fn live_siblings(
     devices: &[DeviceRecord],
@@ -374,12 +385,35 @@ pub fn live_siblings(
     self_did: Option<&str>,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Vec<DeviceRecord> {
+    let me = find_self(devices, self_device_id, self_did).map(|d| d.device_id.as_str());
     devices
         .iter()
-        .filter(|d| !d.is_self(self_device_id, self_did))
+        .filter(|d| Some(d.device_id.as_str()) != me)
         .filter(|d| d.is_live_at(now))
         .cloned()
         .collect()
+}
+
+/// The one row in `devices` that is this install, if it can be told apart.
+///
+/// By device id when we know it. Otherwise by `consumerDid`, but only when
+/// exactly one row names our DID: a binding belongs to one ACL entry, so two
+/// rows claiming our DID is an anomaly to surface, not a reason to hide both
+/// (SEC-4254, OVT-B006).
+#[must_use]
+pub fn find_self<'a>(
+    devices: &'a [DeviceRecord],
+    self_device_id: Option<&str>,
+    self_did: Option<&str>,
+) -> Option<&'a DeviceRecord> {
+    let mut matches = devices
+        .iter()
+        .filter(|d| d.is_self(self_device_id, self_did));
+    let first = matches.next()?;
+    if self_device_id.is_none() && matches.next().is_some() {
+        return None;
+    }
+    Some(first)
 }
 
 /// One line naming the live siblings, for the activity log and the status bar.
@@ -693,6 +727,39 @@ mod tests {
         let row = record("dev-1", Some(now));
         assert!(row.is_self(Some("dev-1"), None));
         assert!(!row.is_self(None, Some("did:key:zSelf")));
+    }
+
+    /// OVT-B006: a known device id is the only thing that makes a row ours, so
+    /// a second binding the listing attributes to our DID is still reported.
+    #[test]
+    fn a_known_id_is_not_overridden_by_a_matching_did() {
+        let now = Utc::now();
+        let mut mine = record("dev-1", Some(now));
+        mine.consumer_did = Some("did:key:zSelf".to_string());
+        let mut rogue = record("dev-2", Some(now));
+        rogue.consumer_did = Some("did:key:zSelf".to_string());
+
+        let siblings = live_siblings(&[mine, rogue], Some("dev-1"), Some("did:key:zSelf"), now);
+        assert_eq!(siblings.len(), 1);
+        assert_eq!(siblings[0].device_id, "dev-2");
+    }
+
+    /// OVT-B006: without a device id, two rows naming our DID cannot both be
+    /// us, and neither is silently dropped.
+    #[test]
+    fn an_ambiguous_did_match_hides_nothing() {
+        let now = Utc::now();
+        let mut a = record("dev-1", Some(now));
+        a.consumer_did = Some("did:key:zSelf".to_string());
+        let mut b = record("dev-2", Some(now));
+        b.consumer_did = Some("did:key:zSelf".to_string());
+
+        let rows = [a, b];
+        assert!(find_self(&rows, None, Some("did:key:zSelf")).is_none());
+        assert_eq!(
+            live_siblings(&rows, None, Some("did:key:zSelf"), now).len(),
+            2
+        );
     }
 
     #[test]
