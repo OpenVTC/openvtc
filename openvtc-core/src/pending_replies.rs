@@ -23,6 +23,7 @@
 //! | [`ReplyKind::Renewal`]        | 600 s  | 64      | the UUID, `urn:uuid:` optional  | exact         |
 //! | [`ReplyKind::CommunityProfile`] | 600 s | 256    | the thread id exactly           | exact         |
 //! | [`ReplyKind::ElectionAnswer`] | 120 s  | 64      | `urn:uuid:` prefix optional     | same DID ([`vta_sdk::did_scid::same_reference`]) |
+//! | [`ReplyKind::PersonhoodChallenge`] | 600 s | 64  | the UUID, `urn:uuid:` optional  | exact         |
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -39,6 +40,10 @@ pub enum ReplyKind {
     /// A `vtc/elections/*` request to a community this persona may hold no
     /// membership with ([`crate::elections`]).
     ElectionAnswer,
+    /// `vtc/members/personhood/challenge/0.1` ([`crate::personhood::request_challenge`]).
+    /// The challenge seeds the signed assertion the member sends next, so a
+    /// challenge is taken only from the community it was asked of (SEC-4254).
+    PersonhoodChallenge,
 }
 
 impl ReplyKind {
@@ -46,7 +51,9 @@ impl ReplyKind {
     #[must_use]
     pub const fn ttl(self) -> Duration {
         match self {
-            ReplyKind::Renewal | ReplyKind::CommunityProfile => Duration::from_secs(600),
+            ReplyKind::Renewal | ReplyKind::CommunityProfile | ReplyKind::PersonhoodChallenge => {
+                Duration::from_secs(600)
+            }
             ReplyKind::ElectionAnswer => Duration::from_secs(120),
         }
     }
@@ -56,7 +63,7 @@ impl ReplyKind {
     #[must_use]
     pub const fn capacity(self) -> usize {
         match self {
-            ReplyKind::Renewal | ReplyKind::ElectionAnswer => 64,
+            ReplyKind::Renewal | ReplyKind::ElectionAnswer | ReplyKind::PersonhoodChallenge => 64,
             ReplyKind::CommunityProfile => 256,
         }
     }
@@ -71,7 +78,9 @@ impl ReplyKind {
     fn key(self, thid: &str) -> Option<String> {
         let bare = || thid.strip_prefix("urn:uuid:").unwrap_or(thid);
         match self {
-            ReplyKind::Renewal => Uuid::parse_str(bare()).ok().map(|id| id.to_string()),
+            ReplyKind::Renewal | ReplyKind::PersonhoodChallenge => {
+                Uuid::parse_str(bare()).ok().map(|id| id.to_string())
+            }
             ReplyKind::CommunityProfile => Some(thid.to_string()),
             ReplyKind::ElectionAnswer => Some(bare().to_string()),
         }
@@ -82,7 +91,9 @@ impl ReplyKind {
     /// through (VTI-KEY-163), so it is compared by DID.
     fn same_community(self, recorded: &str, from: &str) -> bool {
         match self {
-            ReplyKind::Renewal | ReplyKind::CommunityProfile => recorded == from,
+            ReplyKind::Renewal | ReplyKind::CommunityProfile | ReplyKind::PersonhoodChallenge => {
+                recorded == from
+            }
             ReplyKind::ElectionAnswer => vta_sdk::did_scid::same_reference(recorded, from),
         }
     }
@@ -101,6 +112,12 @@ pub enum Purpose {
     CommunityProfile,
     /// An election request.
     ElectionAnswer,
+    /// A personhood challenge `member_did` asked for.
+    PersonhoodChallenge {
+        /// The persona DID the challenge was asked for (and so the only one
+        /// its answer may be addressed to).
+        member_did: String,
+    },
 }
 
 impl Purpose {
@@ -111,6 +128,7 @@ impl Purpose {
             Purpose::Renewal { .. } => ReplyKind::Renewal,
             Purpose::CommunityProfile => ReplyKind::CommunityProfile,
             Purpose::ElectionAnswer => ReplyKind::ElectionAnswer,
+            Purpose::PersonhoodChallenge { .. } => ReplyKind::PersonhoodChallenge,
         }
     }
 }
