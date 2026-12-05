@@ -362,6 +362,10 @@ pub(crate) enum DispatchOutcome {
     /// otherwise leave its domain busy forever) and a generic failure status is
     /// surfaced. Carries the domain to release + label.
     Panicked(DispatchDomain),
+    /// A spawned dispatch job outlived [`DISPATCH_WATCHDOG`] and was aborted.
+    /// Synthesised by [`spawn_dispatch`] so a stalled network call releases its
+    /// domain and the user sees that it timed out (OVT-B013).
+    TimedOut(DispatchDomain),
     /// A vetting send finished (or failed, and was undone).
     Vetting(crate::state_handler::vetting_actions::VettingOutcome),
     /// A hidden-vetting job at the VTA finished. What it built still has to be sent, which
@@ -436,7 +440,7 @@ impl DispatchOutcome {
             DispatchOutcome::DeviceGrantSweep(_) => DispatchDomain::DeviceGrantSweep,
             DispatchOutcome::Witness(_) => DispatchDomain::Witness,
             DispatchOutcome::Join(_) => DispatchDomain::Join,
-            DispatchOutcome::Panicked(domain) => *domain,
+            DispatchOutcome::Panicked(domain) | DispatchOutcome::TimedOut(domain) => *domain,
             DispatchOutcome::Unclaimed(inner) => inner.domain(),
         }
     }
@@ -493,12 +497,48 @@ fn spawn_dispatch<F>(
 ) where
     F: std::future::Future<Output = DispatchOutcome> + Send + 'static,
 {
+    spawn_dispatch_with_watchdog(tx, domain, claimed, DISPATCH_WATCHDOG, fut);
+}
+
+/// Ceiling on how long one background dispatch may hold its domain.
+///
+/// Every network call a job makes has its own finite timeout (R1.2), so a job
+/// normally finishes well inside this. The watchdog is the backstop for the
+/// case where it does not — a peer that accepts a request and never answers on
+/// a path whose timeout is missing or too generous — so a stalled call cannot
+/// hold a domain's single slot indefinitely (OVT-B013). Generous on purpose:
+/// the longest legitimate job (a persona mint, several VTA round-trips) is a
+/// fraction of it, and aborting a healthy job would be worse than the stall.
+pub(crate) const DISPATCH_WATCHDOG: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// [`spawn_dispatch`] with an explicit watchdog, so tests need not wait five
+/// minutes. A job still running at `watchdog` is aborted and reported as
+/// [`DispatchOutcome::TimedOut`], which frees its domain like any outcome.
+fn spawn_dispatch_with_watchdog<F>(
+    tx: tokio::sync::mpsc::UnboundedSender<DispatchOutcome>,
+    domain: DispatchDomain,
+    claimed: bool,
+    watchdog: std::time::Duration,
+    fut: F,
+) where
+    F: std::future::Future<Output = DispatchOutcome> + Send + 'static,
+{
     tokio::spawn(async move {
-        let outcome = match tokio::spawn(fut).await {
-            Ok(outcome) => outcome,
-            Err(e) => {
+        let mut handle = tokio::spawn(fut);
+        let outcome = match tokio::time::timeout(watchdog, &mut handle).await {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(e)) => {
                 tracing::error!(domain = ?domain, error = %e, "dispatch job panicked/cancelled");
                 DispatchOutcome::Panicked(domain)
+            }
+            Err(_) => {
+                handle.abort();
+                tracing::warn!(
+                    domain = ?domain,
+                    secs = watchdog.as_secs(),
+                    "dispatch job exceeded its watchdog; aborted and its domain released"
+                );
+                DispatchOutcome::TimedOut(domain)
             }
         };
         let outcome = if claimed {
@@ -660,6 +700,7 @@ pub(crate) fn apply_outcome(
         return AfterApply::Nothing;
     }
 
+    let timed_out = matches!(outcome, DispatchOutcome::TimedOut(_));
     match outcome {
         DispatchOutcome::MediatorReconnect(result) => match result {
             ReconnectOutcome::Connected => {
@@ -819,11 +860,20 @@ pub(crate) fn apply_outcome(
         DispatchOutcome::Progress(_) => unreachable!("progress returns before this match"),
         // Unwrapped above; `spawn_dispatch` never nests one in another.
         DispatchOutcome::Unclaimed(_) => unreachable!("unwrapped before this match"),
-        DispatchOutcome::Panicked(domain) => {
-            // The job panicked and produced no real outcome. Surface a generic
-            // failure so the user isn't left staring at a stuck "in progress"; the
-            // busy-flag is cleared below (via `domain()`), freeing the domain.
-            let msg = format!("{} failed (internal error)", domain.label());
+        DispatchOutcome::Panicked(domain) | DispatchOutcome::TimedOut(domain) => {
+            // The job panicked, or stalled past the watchdog, and produced no
+            // real outcome. Surface a failure so the user isn't left staring at
+            // a stuck "in progress"; the busy-flag is cleared below (via
+            // `domain()`), freeing the domain.
+            let msg = if timed_out {
+                format!(
+                    "{} timed out after {}s with no answer — try again",
+                    domain.label(),
+                    DISPATCH_WATCHDOG.as_secs()
+                )
+            } else {
+                format!("{} failed (internal error)", domain.label())
+            };
             if domain == DispatchDomain::GitWorkspace {
                 crate::state_handler::repos_workspace::job_lost(state, &msg);
             }
@@ -1064,6 +1114,67 @@ mod tests {
             outcome,
             DispatchOutcome::Panicked(DispatchDomain::Inbox)
         ));
+    }
+
+    /// A job that never finishes is aborted at the watchdog and reported as
+    /// timed out for its own domain, and applying that frees the domain with a
+    /// visible "timed out" line (OVT-B013).
+    #[tokio::test]
+    async fn a_stalled_job_is_aborted_at_the_watchdog_and_frees_its_domain() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<DispatchOutcome>();
+        let (dropped_tx, dropped_rx) = tokio::sync::oneshot::channel::<()>();
+        struct OnDrop(Option<tokio::sync::oneshot::Sender<()>>);
+        impl Drop for OnDrop {
+            fn drop(&mut self) {
+                if let Some(tx) = self.0.take() {
+                    let _ = tx.send(());
+                }
+            }
+        }
+        let guard = OnDrop(Some(dropped_tx));
+        spawn_dispatch_with_watchdog(
+            tx,
+            DispatchDomain::Community,
+            true,
+            std::time::Duration::from_millis(50),
+            async move {
+                let _guard = guard;
+                std::future::pending::<()>().await;
+                DispatchOutcome::Panicked(DispatchDomain::Community)
+            },
+        );
+        let outcome = rx.recv().await.expect("an outcome must be delivered");
+        assert!(matches!(
+            outcome,
+            DispatchOutcome::TimedOut(DispatchDomain::Community)
+        ));
+        tokio::time::timeout(std::time::Duration::from_secs(5), dropped_rx)
+            .await
+            .expect("the stalled job must be aborted")
+            .expect("the job's future was dropped");
+
+        let mut in_flight = InFlight::default();
+        assert!(in_flight.try_begin(DispatchDomain::Community));
+        let mut state = State::default();
+        let mut config = test_config();
+        let mut save = SaveScheduler::new("test");
+        apply_outcome(
+            &mut state,
+            &mut config,
+            &mut save,
+            &mut in_flight,
+            &mut openvtc_core::pending_replies::PendingReplies::default(),
+            outcome,
+        );
+        assert!(!in_flight.is_busy(DispatchDomain::Community));
+        assert!(
+            state
+                .main_page
+                .activity_log
+                .iter()
+                .any(|e| e.summary.contains("timed out")),
+            "the timeout must be visible"
+        );
     }
 
     /// A test job: holds `domain`, and answers with a `Panicked` outcome for it

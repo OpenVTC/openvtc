@@ -107,6 +107,12 @@ pub(crate) fn format_lifecycle_log(
     event: &didcomm::LifecycleLog,
 ) -> LifecycleLine {
     use didcomm::LifecycleLog;
+    use openvtc_core::display::sanitize_display;
+
+    /// Upper bound on the transport error text carried into a log line.
+    const MAX_LIFECYCLE_ERROR_CHARS: usize = 512;
+    /// Upper bound on a listener id echoed verbatim into the detail.
+    const MAX_LIFECYCLE_ID_CHARS: usize = 512;
 
     /// `'name' (did:webvh:Qm…)` — the parenthetical only when a name was
     /// actually substituted, so an unnamed listener is not printed twice.
@@ -122,7 +128,8 @@ pub(crate) fn format_lifecycle_log(
 
     fn detail_for(config: &openvtc_core::config::Config, listener_id: &str) -> String {
         format!(
-            "listener id: {listener_id}\ndisplayed as: {}",
+            "listener id: {}\ndisplayed as: {}",
+            sanitize_display(listener_id, MAX_LIFECYCLE_ID_CHARS),
             resolve_did_to_display(config, listener_id)
         )
     }
@@ -137,7 +144,14 @@ pub(crate) fn format_lifecycle_log(
             // line never renders both as a bare "disconnected". Saying which
             // one it was is the difference between "the peer closed the socket"
             // and "we lost it and do not know why" (VTI R6.4).
-            let reason = match error {
+            // The transport error text is peer-influenced (a mediator or the
+            // transport layer chooses it), so control characters, escape
+            // sequences and bidi overrides are stripped and its length bounded
+            // before it reaches the activity log or the debug log (OVT-B014).
+            let error = error
+                .as_deref()
+                .map(|e| sanitize_display(e, MAX_LIFECYCLE_ERROR_CHARS));
+            let reason = match &error {
                 Some(e) => format!(": {e}"),
                 None => " (no transport error reported)".to_string(),
             };
@@ -149,7 +163,7 @@ pub(crate) fn format_lifecycle_log(
                     "Listener {} is still disconnected{reason}",
                     who(config, listener_id)
                 ),
-                detail: Some(match error {
+                detail: Some(match &error {
                     Some(e) => format!("{}\nerror: {e}", detail_for(config, listener_id)),
                     None => format!(
                         "{}\nerror: none reported — the connection closed without a transport \
@@ -4159,6 +4173,44 @@ mod tests {
             "{:?}",
             line.detail
         );
+    }
+
+    /// Transport error text is peer-influenced: escape sequences, control
+    /// characters and bidi overrides must not reach the activity log, and an
+    /// oversized error is cut down (OVT-B014).
+    #[test]
+    fn a_transport_error_is_sanitized_before_it_is_logged() {
+        const DID: &str = "did:webvh:QmScidEEEEEEEEEEEEEEEEEEEEEEEE:example.com:noisy";
+        let config = crate::state_handler::dispatch_util::test_config();
+        let hostile = format!(
+            "closed\x1b[2J\x1b[31m\nFAKE: Listener ok\r\u{202E}gnirts{}",
+            "x".repeat(5000)
+        );
+
+        let line = format_lifecycle_log(
+            &config,
+            &didcomm::LifecycleLog::Disconnected {
+                listener_id: DID.to_string(),
+                error: Some(hostile),
+            },
+        );
+        let detail = line.detail.expect("detail");
+        for text in [&line.summary, &detail] {
+            assert!(!text.contains('\x1b'), "{text:?}");
+            assert!(!text.contains('\r'), "{text:?}");
+            assert!(!text.contains('\u{202E}'), "{text:?}");
+        }
+        assert!(!line.summary.contains('\n'), "{:?}", line.summary);
+        assert!(
+            line.summary.contains("closedFAKE: Listener ok"),
+            "{}",
+            line.summary
+        );
+        assert!(
+            line.summary.chars().count() < 1000,
+            "error text must be bounded"
+        );
+        assert!(detail.chars().count() < 1500, "error text must be bounded");
     }
 
     /// The routine reconnect gets one calm line. As a disconnect *plus* a

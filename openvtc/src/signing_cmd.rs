@@ -116,7 +116,7 @@ async fn sign(
     ));
 
     step("Setting up did-git-sign for the persona…");
-    let profile_name = repos_workspace::set_up_identity(
+    let set_up = repos_workspace::set_up_identity(
         &signer,
         &endpoint,
         client,
@@ -126,6 +126,10 @@ async fn sign(
     )
     .await
     .map_err(|e| anyhow!(e))?;
+    if let Some(warning) = &set_up.warning {
+        warn(warning);
+    }
+    let profile_name = set_up.profile;
 
     match blocking(git_signing::binary_status).await? {
         BinaryStatus::Found { .. } => {}
