@@ -619,6 +619,81 @@ pub(crate) async fn blocking<T: Send + 'static>(
         .map_err(|e| format!("the job stopped unexpectedly: {e}"))
 }
 
+/// did-git-sign's identity for a persona, once [`set_up_identity`] is done.
+pub(crate) struct IdentitySetUp {
+    /// The did-git-sign profile name.
+    pub(crate) profile: String,
+    /// Something the user has to know about although set-up succeeded: a
+    /// replaced credential the VTA would not revoke, which can still sign.
+    pub(crate) warning: Option<String>,
+}
+
+impl IdentitySetUp {
+    /// `done`, with the warning appended the way the Repos panel shows one.
+    pub(crate) fn with_warning(&self, done: String) -> String {
+        match &self.warning {
+            Some(w) => format!("{done} ▲ {w}"),
+            None => done,
+        }
+    }
+}
+
+/// How many times a signing-credential revocation is tried before it is
+/// reported as failed. Each try is bounded by the VTA timeout.
+const REVOKE_ATTEMPTS: u32 = 3;
+/// Delay before the second revocation try; doubled for each one after.
+const REVOKE_BACKOFF: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Run `op` up to `attempts` times, waiting `backoff` (doubling) between
+/// tries, and return the first success or the last error.
+async fn with_retries<T, E, Fut>(
+    attempts: u32,
+    backoff: std::time::Duration,
+    mut op: impl FnMut() -> Fut,
+) -> Result<T, E>
+where
+    Fut: std::future::Future<Output = Result<T, E>>,
+{
+    let mut delay = backoff;
+    let mut tried = 1;
+    loop {
+        match op().await {
+            Ok(v) => return Ok(v),
+            Err(e) if tried >= attempts => return Err(e),
+            Err(_) => {
+                tokio::time::sleep(delay).await;
+                delay = delay.saturating_mul(2);
+                tried += 1;
+            }
+        }
+    }
+}
+
+/// Revoke `credential_did`'s access at the VTA, retrying a refusal or a
+/// timeout, so one dropped request does not leave a signing key live
+/// (OVT-B015).
+async fn revoke_with_retries(
+    client: &VtaClient,
+    credential_did: &str,
+    own_did: &str,
+) -> Result<(), String> {
+    with_retries(REVOKE_ATTEMPTS, REVOKE_BACKOFF, || {
+        git_signing::revoke_signer(client, credential_did, own_did)
+    })
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// What the user is told when a replaced credential could not be revoked.
+fn unrevoked_warning(credential_did: &str, error: &str) -> String {
+    format!(
+        "the previous did-git-sign credential ({credential_did}) could not be revoked at your \
+         VTA after {REVOKE_ATTEMPTS} tries ({error}). It can still sign for this persona until \
+         its access entry is removed at the VTA."
+    )
+}
+
 /// Make sure did-git-sign holds a working identity for this persona, and
 /// return its profile name. `repair` also re-proves a stored credential
 /// against the VTA and rewrites the hooks.
@@ -629,7 +704,7 @@ pub(crate) async fn set_up_identity(
     top_context_id: &str,
     own_did: &str,
     repair: bool,
-) -> Result<String, String> {
+) -> Result<IdentitySetUp, String> {
     let did = signer.did_key_id.clone();
     let status: IdentityStatus = blocking({
         let did = did.clone();
@@ -656,6 +731,10 @@ pub(crate) async fn set_up_identity(
             .map_err(|e| e.to_string())?;
         return status
             .profile
+            .map(|profile| IdentitySetUp {
+                profile,
+                warning: None,
+            })
             .ok_or_else(|| "did-git-sign's profile went missing".into());
     }
     // A new credential: granted, proven, then stored.
@@ -679,18 +758,30 @@ pub(crate) async fn set_up_identity(
         Ok(i) => i,
         Err(e) => {
             // Stored nowhere, so take the grant back.
-            if let Err(r) = git_signing::revoke_signer(client, &new_did, own_did).await {
+            if let Err(r) = revoke_with_retries(client, &new_did, own_did).await {
                 tracing::warn!("couldn't revoke an unstored signer grant: {r}");
+                return Err(format!(
+                    "{e} ▲ the credential granted for it ({new_did}) could not be revoked at \
+                     your VTA ({r}); remove its access entry there."
+                ));
             }
             return Err(e);
         }
     };
-    if let Some(old) = &installed.replaced_credential
-        && let Err(e) = git_signing::revoke_signer(client, old, own_did).await
-    {
-        tracing::warn!("couldn't revoke did-git-sign's previous credential: {e}");
-    }
-    Ok(installed.profile)
+    let warning = match &installed.replaced_credential {
+        Some(old) => match revoke_with_retries(client, old, own_did).await {
+            Ok(()) => None,
+            Err(e) => {
+                tracing::warn!("couldn't revoke did-git-sign's previous credential: {e}");
+                Some(unrevoked_warning(old, &e))
+            }
+        },
+        None => None,
+    };
+    Ok(IdentitySetUp {
+        profile: installed.profile,
+        warning,
+    })
 }
 
 /// Why signing cannot be enabled until the binary is installed.
@@ -822,11 +913,12 @@ impl WorkspaceJob {
                     .and_then(|r| r)
                     .map(|()| "This checkout no longer signs with did-git-sign.".to_string())
             }
-            Work::SetUp => self.set_up(true).await.map(|profile| {
-                format!(
-                    "did-git-sign is set up for this persona (profile '{profile}'). Press e on a \
-                     checkout to sign there."
-                )
+            Work::SetUp => self.set_up(true).await.map(|set_up| {
+                set_up.with_warning(format!(
+                    "did-git-sign is set up for this persona (profile '{}'). Press e on a \
+                     checkout to sign there.",
+                    set_up.profile
+                ))
             }),
             Work::Remove => self.remove().await,
             Work::Use { coords, path } => match self.adopt(coords, path).await {
@@ -880,7 +972,7 @@ impl WorkspaceJob {
         self.signer.as_ref().map_err(Clone::clone)
     }
 
-    async fn set_up(&self, repair: bool) -> Result<String, String> {
+    async fn set_up(&self, repair: bool) -> Result<IdentitySetUp, String> {
         let endpoint = self
             .endpoint
             .as_ref()
@@ -898,7 +990,8 @@ impl WorkspaceJob {
 
     /// Set up if needed, then `did-git-sign enable` in the checkout.
     async fn sign(&self, path: &std::path::Path) -> Result<String, String> {
-        let profile = self.set_up(false).await?;
+        let set_up = self.set_up(false).await?;
+        let profile = set_up.profile.clone();
         if !matches!(
             blocking(git_signing::binary_status).await?,
             git_signing::BinaryStatus::Found { .. }
@@ -910,7 +1003,7 @@ impl WorkspaceJob {
         blocking(move || git_signing::enable_in(&path, &p))
             .await
             .and_then(|r| r)?;
-        Ok(format!("Commits here are signed as '{profile}'."))
+        Ok(set_up.with_warning(format!("Commits here are signed as '{profile}'.")))
     }
 
     async fn clone_and_sign(
@@ -1586,6 +1679,55 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
+
+    /// A revocation that keeps failing is tried `REVOKE_ATTEMPTS` times and
+    /// then reported, not dropped after one try (OVT-B015).
+    #[tokio::test]
+    async fn a_failing_revocation_is_retried_then_reported() {
+        let tries = std::sync::atomic::AtomicU32::new(0);
+        let result: Result<(), String> =
+            with_retries(REVOKE_ATTEMPTS, std::time::Duration::from_millis(1), || {
+                tries.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                async { Err("refused".to_string()) }
+            })
+            .await;
+        assert_eq!(result, Err("refused".to_string()));
+        assert_eq!(
+            tries.load(std::sync::atomic::Ordering::SeqCst),
+            REVOKE_ATTEMPTS
+        );
+    }
+
+    /// A revocation that succeeds on a later try counts as done.
+    #[tokio::test]
+    async fn a_revocation_that_recovers_is_done() {
+        let tries = std::sync::atomic::AtomicU32::new(0);
+        let result: Result<u32, String> =
+            with_retries(REVOKE_ATTEMPTS, std::time::Duration::from_millis(1), || {
+                let n = tries.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                async move {
+                    if n < 2 {
+                        Err("timeout".to_string())
+                    } else {
+                        Ok(n)
+                    }
+                }
+            })
+            .await;
+        assert_eq!(result, Ok(2));
+    }
+
+    /// The set-up message carries the unrevoked-credential warning.
+    #[test]
+    fn an_unrevoked_credential_is_said_in_the_result() {
+        let set_up = IdentitySetUp {
+            profile: "p".into(),
+            warning: Some(unrevoked_warning("did:key:z6Mkold", "the VTA refused")),
+        };
+        let done = set_up.with_warning("Commits here are signed as 'p'.".into());
+        assert!(done.contains("did:key:z6Mkold"), "{done}");
+        assert!(done.contains("can still sign"), "{done}");
+    }
     use crate::state_handler::main_page::repos::Workspace;
     use openvtc_core::git_workspace::{CheckoutFacts, CloneProtocol};
 
