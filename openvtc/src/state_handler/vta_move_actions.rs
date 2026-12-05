@@ -34,6 +34,9 @@ pub enum VtaMoveAction {
         target_did: String,
         password: SecretString,
     },
+    /// Switch the account to the hosted VTA the last check verified. A
+    /// separate, explicit step: a check alone never moves the trust anchor.
+    Confirm,
     /// Cancel the move before cutover and resume the local VTA.
     Undo,
     /// Leave the page without starting a move.
@@ -52,6 +55,7 @@ impl std::fmt::Debug for VtaMoveAction {
                 .debug_struct("DirectImport")
                 .field("target_did", target_did)
                 .finish_non_exhaustive(),
+            Self::Confirm => f.write_str("Confirm"),
             Self::Undo => f.write_str("Undo"),
             Self::Close => f.write_str("Close"),
         }
@@ -80,6 +84,19 @@ pub struct VtaMoveState {
     /// What happened, newest last; `Err` lines are failures.
     pub log: Vec<Result<String, String>>,
     pub ended: Option<MoveEnd>,
+    /// The hosted VTA the last check verified, waiting for the user to confirm
+    /// the switch ([`VtaMoveAction::Confirm`]).
+    pub verified: Option<VerifiedHost>,
+}
+
+/// A hosted VTA that answered as this VTA, not yet switched to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedHost {
+    /// Its REST address; empty when it is reached through the mediator.
+    pub rest_url: String,
+    /// The REST address is the user's alone: the VTA's DID document does not
+    /// advertise it, and a REST login does not authenticate the server.
+    pub unadvertised_rest: bool,
 }
 
 /// After load: if the embedded VTA is mid-move, fill the move page so the
@@ -149,6 +166,27 @@ pub(crate) async fn handle(
             password,
         } => {
             direct_import(state, config, state_tx, target_did, password).await;
+        }
+        VtaMoveAction::Confirm => {
+            if state.vta_move.ended.is_some() {
+                return;
+            }
+            if let Some(host) = state.vta_move.verified.take() {
+                cut_over(state, config, profile, &host.rest_url);
+            }
+        }
+        VtaMoveAction::Undo
+            if state
+                .vta_move
+                .record
+                .as_ref()
+                .is_some_and(|r| r.hosted_reached) =>
+        {
+            state.vta_move.log.push(Err(
+                "The hosted VTA has already answered as your VTA, so the move can no longer \
+                 be undone. Press Ctrl-O to switch to it."
+                    .into(),
+            ));
         }
         VtaMoveAction::Undo => match embedded_vta::undo_move(profile) {
             Ok(()) => {
@@ -226,10 +264,30 @@ async fn check(
     else {
         return;
     };
+    // A new check replaces whatever an earlier one verified.
+    state.vta_move.verified = None;
     say(state, state_tx, "Looking for your hosted VTA…");
     let rest_url = rest_url
         .map(|u| u.trim().trim_end_matches('/').to_string())
         .filter(|u| !u.is_empty());
+    // The address becomes the account's VTA endpoint, so it is vetted before
+    // anything is sent to it: public https under the egress guard, and not
+    // contradicted by the VTA's own DID document (SEC-4254).
+    let mut unadvertised_rest = false;
+    let rest_url = match rest_url {
+        Some(url) => match embedded_vta::vet_hosted_rest_url(vta_did, &url).await {
+            Ok((url, verdict)) => {
+                unadvertised_rest = verdict == embedded_vta::HostedRestUrl::Unadvertised;
+                Some(url)
+            }
+            Err(e) => {
+                state.vta_move.busy = false;
+                state.vta_move.log.push(Err(e.to_string()));
+                return;
+            }
+        },
+        None => None,
+    };
     let probed = embedded_vta::probe_hosted(
         vta_did,
         credential_did,
@@ -249,7 +307,39 @@ async fn check(
         }
     };
     client.shutdown().await;
-    cut_over(state, config, profile, rest_url.as_deref().unwrap_or(""));
+    // From here the move cannot be undone, even across a restart: the
+    // hosted copy is live, and resuming the local one would make two.
+    match embedded_vta::mark_hosted_reached(profile) {
+        Ok(record) => state.vta_move.record = Some(record),
+        Err(e) => {
+            state.vta_move.log.push(Err(format!(
+                "Couldn't record that the hosted VTA answered: {e}"
+            )));
+            return;
+        }
+    }
+    // Verified, not switched: moving the account's trust anchor is the user's
+    // explicit next step.
+    let rest_url = rest_url.unwrap_or_default();
+    let target = if rest_url.is_empty() {
+        "through its mediator".to_string()
+    } else {
+        format!("at {rest_url}")
+    };
+    state.vta_move.log.push(Ok(format!(
+        "Your hosted VTA answered {target} as your VTA, restored from this backup. \
+         Press Ctrl-O to switch OpenVTC to it."
+    )));
+    if unadvertised_rest {
+        state.vta_move.log.push(Err(format!(
+            "{rest_url} is not listed in your VTA's DID document. Switch only if the \
+             hosted VTA's operator gave you this address."
+        )));
+    }
+    state.vta_move.verified = Some(VerifiedHost {
+        rest_url,
+        unadvertised_rest,
+    });
 }
 
 /// The hosted copy answered: repoint the account and did-git-sign, archive the

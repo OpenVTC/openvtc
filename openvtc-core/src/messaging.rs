@@ -62,44 +62,129 @@ pub fn build_didcomm_message(
     Ok(builder.finalize())
 }
 
-/// Bounded LRU of recently-seen message IDs used to deduplicate replays.
-/// 1024 entries is comfortable for an active operator without bloating
-/// memory; entries are O(36) bytes each (UUID).
+/// How long an inbound message ID is remembered: the replay window plus the
+/// clock-skew allowance, so a message is refused as a replay for as long as
+/// [`check_message_age`] would still accept it as fresh.
+pub const SEEN_MESSAGE_TTL_SECS: u64 = MAX_MESSAGE_AGE_SECS + MAX_FUTURE_SKEW_SECS;
+
+/// One remembered inbound message ID, as persisted in the protected config.
+///
+/// The ID is stored as a digest, not verbatim: the persisted size is fixed
+/// whatever a sender puts in its `id`, and the config does not keep a list of
+/// the IDs it has received.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SeenMessageId {
+    /// Hex SHA-256 (first 16 bytes) of the message ID.
+    pub digest: String,
+    /// Unix seconds after which the entry may be forgotten.
+    pub until: u64,
+}
+
+/// Bounded, TTL-bounded cache of recently-seen inbound message IDs, used to
+/// drop replays.
+///
+/// Persisted across restarts (SEC-4254, OVT-B009): the runtime restores it from
+/// [`crate::config::protected_config::ProtectedConfig::seen_message_ids`] and
+/// writes it back through [`SeenMessages::take_changes`], so a message
+/// re-sent after a restart — including one with no `created_time`, which the
+/// age gate cannot judge — is still refused for [`SEEN_MESSAGE_TTL_SECS`].
+/// At most `cap` (1024 by default) entries; the oldest go first.
 pub struct SeenMessages {
     cap: usize,
-    order: VecDeque<String>,
+    /// (digest, until), oldest first.
+    order: VecDeque<(String, u64)>,
     set: HashSet<String>,
+    changed: bool,
+}
+
+fn seen_digest(id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let d = Sha256::digest(id.as_bytes());
+    d[..16].iter().map(|b| format!("{b:02x}")).collect()
 }
 
 impl SeenMessages {
-    /// New LRU with the default 1024-entry capacity.
+    /// New cache with the default 1024-entry capacity.
     pub fn new() -> Self {
         Self::with_capacity(1024)
     }
 
-    /// New LRU holding at most `cap` entries.
+    /// New cache holding at most `cap` entries.
     pub fn with_capacity(cap: usize) -> Self {
         Self {
             cap,
             order: VecDeque::with_capacity(cap),
             set: HashSet::with_capacity(cap),
+            changed: false,
         }
+    }
+
+    /// A default-capacity cache seeded with persisted entries, dropping the
+    /// expired ones (and anything beyond capacity, oldest first).
+    pub fn restore(entries: &[SeenMessageId]) -> Self {
+        Self::restore_at(entries, unix_now())
+    }
+
+    fn restore_at(entries: &[SeenMessageId], now: u64) -> Self {
+        let mut seen = Self::new();
+        let mut live: Vec<&SeenMessageId> = entries.iter().filter(|e| e.until > now).collect();
+        live.sort_by_key(|e| e.until);
+        let skip = live.len().saturating_sub(seen.cap);
+        for e in live.into_iter().skip(skip) {
+            // A digest that is not ours (hand-edited, corrupt) is not
+            // remembered; it would never match anyway.
+            if e.digest.len() == 32 && seen.set.insert(e.digest.clone()) {
+                seen.order.push_back((e.digest.clone(), e.until));
+            }
+        }
+        seen
     }
 
     /// Returns `true` if `id` was already present (i.e. caller should
     /// reject as a replay). Otherwise records `id` and returns `false`.
     pub fn observe(&mut self, id: &str) -> bool {
-        if self.set.contains(id) {
+        self.observe_at(id, unix_now())
+    }
+
+    fn observe_at(&mut self, id: &str, now: u64) -> bool {
+        while let Some((_, until)) = self.order.front()
+            && *until <= now
+        {
+            if let Some((digest, _)) = self.order.pop_front() {
+                self.set.remove(&digest);
+                self.changed = true;
+            }
+        }
+        let digest = seen_digest(id);
+        if self.set.contains(&digest) {
             return true;
         }
-        if self.order.len() == self.cap
-            && let Some(evicted) = self.order.pop_front()
+        if self.order.len() >= self.cap
+            && let Some((evicted, _)) = self.order.pop_front()
         {
             self.set.remove(&evicted);
         }
-        self.order.push_back(id.to_string());
-        self.set.insert(id.to_string());
+        self.set.insert(digest.clone());
+        self.order
+            .push_back((digest, now.saturating_add(SEEN_MESSAGE_TTL_SECS)));
+        self.changed = true;
         false
+    }
+
+    /// The entries to persist, if anything changed since the last call.
+    pub fn take_changes(&mut self) -> Option<Vec<SeenMessageId>> {
+        if !std::mem::take(&mut self.changed) {
+            return None;
+        }
+        Some(
+            self.order
+                .iter()
+                .map(|(digest, until)| SeenMessageId {
+                    digest: digest.clone(),
+                    until: *until,
+                })
+                .collect(),
+        )
     }
 }
 
@@ -1712,6 +1797,42 @@ mod tests {
         assert!(!seen.observe("c"));
         // "a" was evicted — observing again should report unseen.
         assert!(!seen.observe("a"));
+    }
+
+    /// OVT-B009: the cache survives a restart through its persisted form, so
+    /// a replay after a restart is still refused.
+    #[test]
+    fn seen_messages_survive_a_restart() {
+        let mut seen = SeenMessages::with_capacity(4);
+        assert!(!seen.observe_at("a", 1_000));
+        let persisted = seen.take_changes().expect("changed");
+        assert!(
+            seen.take_changes().is_none(),
+            "no change, nothing to persist"
+        );
+        assert_eq!(
+            persisted[0].digest.len(),
+            32,
+            "stored as a digest, not the id"
+        );
+
+        let mut restarted = SeenMessages::restore_at(&persisted, 2_000);
+        assert!(
+            restarted.observe_at("a", 2_000),
+            "replay after restart refused"
+        );
+    }
+
+    /// Entries are forgotten once the replay window has passed, on restore and
+    /// while running, so the persisted set stays bounded in time as well as size.
+    #[test]
+    fn seen_messages_expire_after_the_window() {
+        let mut seen = SeenMessages::with_capacity(4);
+        assert!(!seen.observe_at("a", 1_000));
+        let persisted = seen.take_changes().expect("changed");
+        let later = 1_000 + SEEN_MESSAGE_TTL_SECS;
+        assert!(SeenMessages::restore_at(&persisted, later).order.is_empty());
+        assert!(!seen.observe_at("a", later), "expired entry is forgotten");
     }
 
     #[test]

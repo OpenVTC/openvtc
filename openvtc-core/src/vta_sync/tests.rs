@@ -821,6 +821,56 @@ fn a_witnessing_under_another_key_is_refused() {
     assert!(d.private.witnessings.is_empty());
 }
 
+/// OVT-B011: a tombstone for a key reference a live relationship still signs
+/// with is refused (and so deferred), not applied; once the relationship is
+/// over the same tombstone removes it.
+#[test]
+fn a_key_tombstone_does_not_strand_a_live_relationship() {
+    let ours = "did:peer:2.ours";
+    let name = format!("{ours}#key-1");
+    let mut d = Device::default();
+    d.key_info.insert(
+        name.clone(),
+        KeyInfoConfig {
+            path: KeySourceMaterial::VtaManaged {
+                key_id: "vta-rel-key".to_string(),
+            },
+            create_time: Utc::now(),
+            purpose: KeyTypes::PersonaSigning,
+        },
+    );
+    let p_did = Arc::new("did:key:z6MkTheirPersona".to_string());
+    d.private.relationships.relationships.insert(
+        Arc::clone(&p_did),
+        crate::relationships::Relationship {
+            task_id: Arc::new("rel".to_string()),
+            our_did: Arc::new(ours.to_string()),
+            remote_did: Arc::new("did:key:z6MkTheirs".to_string()),
+            remote_p_did: Arc::clone(&p_did),
+            created: Utc::now(),
+            state: crate::relationships::RelationshipState::Established,
+            our_persona: None,
+            needs_reestablishment: false,
+        },
+    );
+    let key = records::simple_key(RecordKind::Key, &name);
+    {
+        let (mut parts, _) = d.parts();
+        assert!(records::apply(&mut parts, &key, None).is_err());
+    }
+    assert!(
+        d.key_info.contains_key(&name),
+        "kept for the live relationship"
+    );
+
+    d.private.relationships.relationships.clear();
+    {
+        let (mut parts, _) = d.parts();
+        records::apply(&mut parts, &key, None).unwrap();
+    }
+    assert!(!d.key_info.contains_key(&name));
+}
+
 /// A received VRC that a device on an older build filed under the peer's
 /// relationship DID is re-filed under the relationship key when a running
 /// device pulls it, not only at its next launch.
