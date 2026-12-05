@@ -5,12 +5,6 @@
 //!
 //! `#[ignore]`'d like the other MockVta suites: spinning up the VTA is slow.
 //! CI's coverage job runs them via `--include-ignored`.
-//!
-//! TEMP(tdk-0.53): off until VTI publishes `vta-service` / `vta-test-support` with the
-//! `transport-harness` feature again (VTI #3014, merged after vta-service 0.95.0 /
-//! vta-test-support 0.14.0). `MockVta::start_with_transports` exists only under it. When those
-//! releases land, restore the feature on both dev-dependencies and drop this `cfg`.
-#![cfg(any())]
 
 use openvtc_core::config::community_context::ensure_context;
 use openvtc_core::git_signing::{

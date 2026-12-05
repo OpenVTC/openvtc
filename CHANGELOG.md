@@ -37,6 +37,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Dependencies: `vta-sdk` 0.103, `vta-service` 0.96.** `did-git-sign` / `vgi-core` 0.42
+  (the same VGI on `vta-sdk` 0.103), `didwebvh-rs` 0.8.6; in tests `vta-test-support` 0.15,
+  `vta-backup` 0.56, `vti-vetting-pcs` 0.37 and `vti-voting` 0.33. `vta-sdk` 0.103 is breaking
+  only for the VTA's vtaPin verifier, which OpenVTC does not use, but `openvtc-core`'s public
+  API carries `vta-sdk` types, so this is a breaking change for its users. The `git_signing_e2e`
+  suite runs again: the transport harness it needs is back in `vta-service` /
+  `vta-test-support`.
 - **Dependencies: the affinidi TDK 0.53 generation, `vta-sdk` 0.102, `vta-service` 0.95.**
   `affinidi-tdk` 0.53, `affinidi-messaging-sdk` 0.54, `affinidi-data-integrity` 0.10,
   `affinidi-did-resolver-cache-sdk` 0.10, `affinidi-did-web` 0.3, `affinidi-status-list` 0.3,
