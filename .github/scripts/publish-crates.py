@@ -3,19 +3,29 @@
 
     publish-crates.py gate             should this push publish at all?
     publish-crates.py plan             print the publish order and what is pending
-    publish-crates.py next [--no-verify]
-                                       pick the first unpublished crate in order
-                                       and verify-build it (`cargo package`)
+    publish-crates.py verify           verify-build every unpublished crate
+                                       (`cargo package --locked`); runs in a
+                                       job WITHOUT the crates.io OIDC identity
+    publish-crates.py next             pick the first unpublished crate in order
+                                       (no build)
     publish-crates.py upload CRATE     upload it (`cargo publish --no-verify`)
                                        and wait until the index serves it
     publish-crates.py check-all        fail unless every crate is on crates.io
 
-Why split "verify" from "upload": a crates.io Trusted Publishing token lives
-30 minutes, and a cold verify build of the openvtc binary takes a good part
-of that. publish.yml therefore runs `next` (the long build, needing no
-token), then mints a fresh token, then `upload` (seconds). Each crate gets its
-own token, so no release is ever cut short by expiry, and a failed upload is
-simply retried by the next slot with another fresh token.
+Why "verify" is a separate job (SEC-4254 / RL-01): the verify build compiles
+every dependency's build script and proc macro. A job that holds
+`id-token: write` exposes ACTIONS_ID_TOKEN_REQUEST_URL/_TOKEN to every process
+in it, and those mint the crates.io Trusted Publishing token. So publish.yml
+runs `verify` in a job with `contents: read` only, and the publish job (which
+holds `id-token: write` and the `release` environment) runs only `next`,
+the token exchange and `upload` — `cargo publish --no-verify`, which packages
+and uploads but compiles nothing. As a second layer, every cargo child this
+script starts gets an environment with the OIDC request variables removed,
+and the registry token too except for the upload itself.
+
+Each crate still gets its own freshly minted token (a Trusted Publishing token
+lives 30 minutes), and a failed upload is retried by the next slot with
+another fresh token.
 
 Order: derived from `cargo metadata` — a topological sort of the publishable
 workspace members over their normal and build dependencies on each other, with
@@ -60,9 +70,28 @@ def output(**kv):
     print(lines, end="")
 
 
-def cargo(*args, check=True, env=None):
+# Variables a cargo child must never see: the GitHub OIDC request pair mints
+# a crates.io token, so build scripts and proc macros must not be able to read
+# it. Cargo itself never needs them.
+OIDC_VARS = ("ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+
+
+def is_registry_token(key):
+    return key == "CARGO_REGISTRY_TOKEN" or (key.startswith("CARGO_REGISTRIES_") and key.endswith("_TOKEN"))
+
+
+def child_env(registry_token=False):
+    """os.environ minus the OIDC request variables, and minus registry tokens
+    unless this child is the upload that needs one."""
+    return {
+        k: v for k, v in os.environ.items()
+        if k not in OIDC_VARS and (registry_token or not is_registry_token(k))
+    }
+
+
+def cargo(*args, check=True, registry_token=False):
     print(f"$ cargo {' '.join(args)}", flush=True)
-    out = subprocess.run(["cargo", *args], cwd=ROOT, env=env)
+    out = subprocess.run(["cargo", *args], cwd=ROOT, env=child_env(registry_token))
     if check and out.returncode:
         sys.exit(f"cargo {' '.join(args)} failed (exit {out.returncode})")
     return out.returncode
@@ -71,7 +100,7 @@ def cargo(*args, check=True, env=None):
 def metadata():
     out = subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--no-deps"],
-        cwd=ROOT, capture_output=True, text=True, check=True,
+        cwd=ROOT, capture_output=True, text=True, check=True, env=child_env(),
     )
     return json.loads(out.stdout)
 
@@ -198,7 +227,34 @@ def cmd_plan(_args):
     return 0
 
 
-def cmd_next(args):
+def cmd_verify(_args):
+    present = [k for k in OIDC_VARS if k in os.environ]
+    if present:
+        # Defence in depth: the scrubbed child env would hide these anyway, but
+        # a verify build in a job holding `id-token: write` is the misconfig
+        # SEC-4254 removed. Fail loudly rather than build there.
+        sys.exit(
+            f"refusing to verify-build with {', '.join(present)} set: run `verify` in a job "
+            "without `id-token: write` (publish.yml `verify` job)"
+        )
+    todo = pending(publish_order())
+    if not todo:
+        output(crates="")
+        print("nothing left to verify")
+        return 0
+    names = [n for n, _ in todo]
+    print(f"verify: {', '.join(f'{n} {v}' for n, v in todo)}")
+    # One invocation for every pending crate: cargo packages them in
+    # dependency order and resolves an unpublished workspace dependency from a
+    # local overlay of the tarballs it just built, so the dependents are
+    # verified before anything is uploaded. Exactly what `cargo publish`
+    # would build, minus the upload.
+    cargo("package", "--locked", *[a for n in names for a in ("-p", n)])
+    output(crates=" ".join(names))
+    return 0
+
+
+def cmd_next(_args):
     todo = pending(publish_order())
     if not todo:
         output(crate="")
@@ -206,11 +262,6 @@ def cmd_next(args):
         return 0
     name, version = todo[0]
     print(f"next: {name} {version}")
-    if not args.no_verify:
-        # The verify build: the packaged tarball, built in isolation against
-        # registry-resolved dependencies — exactly what `cargo publish` would
-        # build, minus the upload. No token exists yet.
-        cargo("package", "-p", name, "--locked")
     output(crate=name, version=version)
     return 0
 
@@ -227,8 +278,10 @@ def cmd_upload(args):
     if version in versions:
         print(f"{name} {version} is already on crates.io")
         return 0
-    # Verified by `next` moments ago; this is only the upload.
-    rc = cargo("publish", "-p", name, "--locked", "--no-verify", check=False)
+    # Verified by the `verify` job; this is only the upload. `--no-verify`
+    # packages and uploads without compiling anything, so no dependency code
+    # runs in the job that holds the OIDC identity.
+    rc = cargo("publish", "-p", name, "--locked", "--no-verify", check=False, registry_token=True)
     if rc:
         # A previous attempt may have uploaded it and then failed on the wait.
         if version in (published_versions(name) or set()):
@@ -261,9 +314,8 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("gate").set_defaults(fn=cmd_gate)
     sub.add_parser("plan").set_defaults(fn=cmd_plan)
-    p = sub.add_parser("next")
-    p.add_argument("--no-verify", action="store_true", help="pick the crate without building it")
-    p.set_defaults(fn=cmd_next)
+    sub.add_parser("verify").set_defaults(fn=cmd_verify)
+    sub.add_parser("next").set_defaults(fn=cmd_next)
     p = sub.add_parser("upload")
     p.add_argument("crate")
     p.set_defaults(fn=cmd_upload)
