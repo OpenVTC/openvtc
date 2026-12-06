@@ -17,28 +17,33 @@ name: Publish crates
 #     prep PR — is a no-op, and a re-run resumes where a failed one stopped;
 #   * in dependency order (derived from `cargo metadata`, see
 #     .github/scripts/publish-crates.py `plan`), waiting for each crate to
-#     reach the index before its dependents are verified.
+#     reach the index before its dependents are uploaded.
+#
+# Two jobs (SEC-4254 / RL-01). The verify build compiles every dependency's
+# build script and proc macro, and `id-token: write` exposes the OIDC request
+# credential (ACTIONS_ID_TOKEN_REQUEST_URL/_TOKEN, which mints a crates.io
+# token) to every process in its job, not just one step. So:
+#
+#   * `verify` — `contents: read` only, no environment, no OIDC. Runs the gate
+#     and `cargo package --locked` for every pending crate in one go (cargo
+#     resolves an unpublished workspace dependency from a local overlay, so
+#     `openvtc` is verified against the `openvtc-core` being released).
+#   * `publish` — `needs: verify`; the only job with `id-token: write` and the
+#     `release` environment. It compiles nothing: each slot picks the next
+#     crate, mints a fresh token and runs `cargo publish --no-verify`.
 #
 # Trusted Publishing ONLY: there is no CARGO_REGISTRY_TOKEN secret and no
 # fallback to one. A short-lived token is minted per crate by
-# rust-lang/crates-io-auth-action and revoked when the job ends.
-#
-# Token lifetime. A Trusted Publishing token lives 30 minutes, and a cold
-# verify build of the openvtc binary takes a good part of that (VTI's release
-# lost its 30th crate to `403 Invalid authentication token` exactly 30 minutes
-# after the exchange). So the verify build and the upload are separate steps: each slot
-# below (1) picks the next unpublished crate and verify-builds it with
-# `cargo package` — no token exists yet — then (2) mints a fresh token and
-# (3) uploads with `cargo publish --no-verify`, which takes seconds. Every
-# crate gets its own token.
+# rust-lang/crates-io-auth-action and revoked when the job ends. A token lives
+# 30 minutes; with the build moved out of the publish job each upload takes
+# seconds, but every crate still gets its own token.
 #
 # Retries. An upload failure (a registry hiccup, an index that is slow to
 # show the crate) is `continue-on-error`; the next slot finds the same crate
-# still pending, verifies it again (warm, so fast) and retries on a new token.
-# There are more slots than crates for exactly that: two crates, four slots,
-# so each upload gets one retry. Add slots with crates. A verify-build failure is
-# NOT retried — it would fail identically — and stops the job. The final step
-# fails the run unless every crate is on crates.io.
+# still pending and retries on a new token. There are more slots than crates
+# for exactly that: two crates, four slots, so each upload gets one retry. Add
+# slots with crates. A verify failure stops the run before the publish job
+# starts. The final step fails the run unless every crate is on crates.io.
 #
 # A brand-new crate cannot be published this way: a Trusted Publishing token
 # can only publish to a crate that exists and lists this workflow as a trusted
@@ -61,16 +66,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Publish to crates.io
+  verify:
+    name: Verify crates (no publish identity)
     if: startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
-    environment: release
-    timeout-minutes: 240
+    timeout-minutes: 180
+    # Deliberately NO id-token and NO environment: dependency build scripts
+    # and proc macros run here.
     permissions:
-      # OIDC token exchange with crates.io (Trusted Publishing).
-      id-token: write
-      contents: write
+      contents: read
+    outputs:
+      publish: ${{ steps.gate.outputs.publish }}
+      crates: ${{ steps.verify.outputs.crates }}
     env:
       CARGO_TERM_COLOR: always
       # Deliberately without `-D warnings`: CI's clippy holds the code to
@@ -102,10 +109,39 @@ jobs:
         if: steps.gate.outputs.publish == 'true'
         run: python3 .github/scripts/publish-crates.py plan
 
-      # ---- slot 1 -------------------------------------------------------
-      - name: "Slot 1: verify the next crate"
-        id: next1
+      - name: Verify-build every pending crate
+        id: verify
         if: steps.gate.outputs.publish == 'true'
+        run: python3 .github/scripts/publish-crates.py verify
+
+  publish:
+    name: Publish to crates.io
+    needs: verify
+    if: needs.verify.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 90
+    permissions:
+      # OIDC token exchange with crates.io (Trusted Publishing). Nothing in
+      # this job compiles code: uploads are `cargo publish --no-verify`.
+      id-token: write
+      contents: read
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: |
+          # The compiler rust-toolchain.toml pins (cargo is needed to package
+          # and upload; nothing is built).
+          rustup toolchain install --no-self-update
+
+      # ---- slot 1 -------------------------------------------------------
+      - name: "Slot 1: pick the next crate"
+        id: next1
         run: python3 .github/scripts/publish-crates.py next
       - name: "Slot 1: authenticate to crates.io (Trusted Publishing)"
         id: auth1
@@ -120,7 +156,7 @@ jobs:
         run: python3 .github/scripts/publish-crates.py upload "$CRATE"
 
       # ---- slot 2 -------------------------------------------------------
-      - name: "Slot 2: verify the next crate"
+      - name: "Slot 2: pick the next crate"
         id: next2
         if: steps.next1.outputs.crate != ''
         run: python3 .github/scripts/publish-crates.py next
@@ -137,7 +173,7 @@ jobs:
         run: python3 .github/scripts/publish-crates.py upload "$CRATE"
 
       # ---- slot 3 -------------------------------------------------------
-      - name: "Slot 3: verify the next crate"
+      - name: "Slot 3: pick the next crate"
         id: next3
         if: steps.next2.outputs.crate != ''
         run: python3 .github/scripts/publish-crates.py next
@@ -154,7 +190,7 @@ jobs:
         run: python3 .github/scripts/publish-crates.py upload "$CRATE"
 
       # ---- slot 4 -------------------------------------------------------
-      - name: "Slot 4: verify the next crate"
+      - name: "Slot 4: pick the next crate"
         id: next4
         if: steps.next3.outputs.crate != ''
         run: python3 .github/scripts/publish-crates.py next
@@ -171,5 +207,4 @@ jobs:
         run: python3 .github/scripts/publish-crates.py upload "$CRATE"
 
       - name: Every crate is on crates.io
-        if: steps.gate.outputs.publish == 'true'
         run: python3 .github/scripts/publish-crates.py check-all
