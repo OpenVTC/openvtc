@@ -147,9 +147,12 @@ python3 .github/scripts/publish-crates.py plan
 ```
 
 It authenticates with **crates.io Trusted Publishing only** — no registry token
-is stored anywhere. Each crate is verify-built first (`cargo package`), then a
-fresh 30-minute token is minted for its upload alone, so a long release never
-outlives its token; a failed upload is retried with a new token.
+is stored anywhere. Every pending crate is verify-built first (`cargo package
+--locked`) in a separate `verify` job that has no OIDC identity, because
+dependency build scripts run there. Only then does the `publish` job — the one
+job with `id-token: write` and the `release` environment — mint a fresh
+30-minute token per crate and upload it with `cargo publish --no-verify`
+(nothing is compiled in that job); a failed upload is retried with a new token.
 
 **A new crate** cannot be published this way: Trusted Publishing can only
 publish to a crate that already exists and names this workflow as a trusted
@@ -176,8 +179,9 @@ Settings, not files:
 - **Ruleset on `main`:** require a PR, and require `branch rules`.
 - **Ruleset on `nightly`:** block force pushes and deletion; only the
   workflow's identity may update it.
-- **Environment `release`** — `publish.yml` runs in it; restrict it to
-  `release/*` branches. Each crate's Trusted Publisher on crates.io
+- **Environment `release`** — `publish.yml`'s `publish` job runs in it;
+  restrict it to `release/*` branches and require a reviewer, so approval
+  comes after the `verify` job has passed and before any token is minted. Each crate's Trusted Publisher on crates.io
   (`openvtc`, `openvtc-core`) names this repository, `publish.yml` and this
   environment.
 - **`RELEASE_TOKEN`** (required for backports and preps) — a fine-grained PAT
