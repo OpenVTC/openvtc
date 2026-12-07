@@ -272,6 +272,9 @@ impl RemoteKind {
             | E::NoMatchingProtocol { .. }
             | E::UnsupportedTaskType { .. }
             | E::Protocol(_)
+            // A reply (or refusal) the agent should have signed and did not:
+            // nothing it says is believed, so it is never read as a refusal.
+            | E::UnsignedReply(_)
             | E::Serialization(_) => RemoteKind::Contract,
             E::Rejected { code, .. } | E::DidcommRemote { code, .. } => {
                 Self::from_refusal_code(code)
@@ -676,6 +679,10 @@ mod tests {
             (VtaError::Auth("expired".into()), ErrorClass::AuthRejected),
             (VtaError::Forbidden("no".into()), ErrorClass::AuthRejected),
             (VtaError::Protocol("bad shape".into()), ErrorClass::Contract),
+            (
+                VtaError::UnsignedReply("unsigned refusal".into()),
+                ErrorClass::Contract,
+            ),
             (VtaError::NotFound("gone".into()), ErrorClass::NotFound),
             (
                 VtaError::Server {
