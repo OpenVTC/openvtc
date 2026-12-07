@@ -37,6 +37,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Dependencies: `vta-sdk` 0.106, `vta-service` 0.99.** `did-git-sign` / `vgi-core` 0.43
+  (the same VGI on `vta-sdk` 0.106); in tests `vta-test-support` 0.18, `vta-backup` 0.59,
+  `vti-vetting-pcs` 0.40 and `vti-voting` 0.36. `vta-sdk` 0.105+ verifies the agent's
+  signature on refusals as well as results, and refuses an unsigned one
+  (`VtaError::UnsignedReply`, shown as a contract error). `openvtc-core`'s public API carries
+  `vta-sdk` types, so this is a breaking change for its users.
 - **Dependencies: `vta-sdk` 0.103, `vta-service` 0.96.** `did-git-sign` / `vgi-core` 0.42
   (the same VGI on `vta-sdk` 0.103), `didwebvh-rs` 0.8.6; in tests `vta-test-support` 0.15,
   `vta-backup` 0.56, `vti-vetting-pcs` 0.37 and `vti-voting` 0.33. `vta-sdk` 0.103 is breaking
@@ -67,6 +73,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- **The claim-type table no longer falls back to the compiled copy (OVT-B010).** An agent
+  answering `persona/claim-types/list` with "unsupported task" used to make OpenVTC mask
+  values with its own spec 0.1 table instead of the agent's. Before `vta-sdk` 0.105 that
+  refusal was unsigned, so anyone on the path could forge it and silently drop a
+  deployment's own claim types. It is now an error like any other failed read, and the
+  Identity pane only draws from the compiled copy before the agent's table has been read,
+  and says so.
 - **RUSTSEC-2026-0620** (`curve25519-dalek` AVX-512 backend). The 5.x copy moves to the fixed
   5.1.0, and `sha2` moves off the yanked 0.11.2. The 4.1.3 copy under `ed25519-dalek` 2.2 has
   no fixed release and builds that backend only with a nightly toolchain; every build here

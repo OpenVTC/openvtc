@@ -842,6 +842,23 @@ pub fn hosted_url(domain: &str, prefix: Option<&str>, name: &str) -> Result<Stri
 
 #[cfg(test)]
 mod tests {
+    /// Let these tests' VTAs keep their seed in a plaintext file
+    /// (`keyring_service: None`). A hardened VTA refuses that at setup and at
+    /// boot unless `VTA_HARDENED_ALLOW_INSECURE_SEED_BACKEND=1` (vta-service
+    /// 0.99, SEC-4254); a test has no OS keyring to use instead.
+    fn allow_plaintext_seed() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            // SAFETY: test-only, set once before this test starts a VTA, to a
+            // constant value; nothing in this crate's tests writes the variable
+            // or reads it outside `std::env`, which serialises its own access.
+            #[allow(unsafe_code)]
+            unsafe {
+                std::env::set_var("VTA_HARDENED_ALLOW_INSECURE_SEED_BACKEND", "1");
+            }
+        });
+    }
+
     #[test]
     fn a_hosted_rest_url_must_be_public_https() {
         use super::vet_hosted_rest_url_shape as vet;
@@ -945,6 +962,7 @@ mod tests {
     /// move — against a real in-process VTA.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_move_retires_then_undoes_then_archives_the_local_vta() {
+        allow_plaintext_seed();
         let dir = tempfile::tempdir().unwrap();
         let qs = QuickStart {
             root: dir.path().join("vta"),
@@ -1009,6 +1027,7 @@ mod tests {
     /// what OpenVTC does on first run and on every run after.
     #[tokio::test(flavor = "multi_thread")]
     async fn provision_then_restart_on_the_same_port() {
+        allow_plaintext_seed();
         let root = tempfile::tempdir().unwrap();
         let lines = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let sink = ProgressSink(Arc::new({

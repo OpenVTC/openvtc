@@ -5,11 +5,14 @@
 //!
 //! ```sh
 //! OPENVTC_QS_HOST=http://localhost:8634 OPENVTC_QS_TOKEN=inv_… OPENVTC_QS_CLAIM=XXXX-XXXX-XXXX \
-//! VTA_ALLOW_PRIVATE_ENDPOINTS=true \
+//! VTA_ALLOW_PRIVATE_ENDPOINTS=true VTA_HARDENED_ALLOW_INSECURE_SEED_BACKEND=1 \
 //!   cargo test -p openvtc-core --features embedded-vta --test embedded_vta_live -- --ignored --nocapture
 //! ```
 //!
 //! `OPENVTC_QS_MEDIATOR` overrides the suggested mediator.
+//! `VTA_HARDENED_ALLOW_INSECURE_SEED_BACKEND=1` because these VTAs keep their
+//! seed in a plaintext file (`keyring_service: None`), which a hardened VTA
+//! refuses otherwise.
 #![cfg(feature = "embedded-vta")]
 
 use std::sync::Arc;
@@ -216,7 +219,6 @@ async fn move_against_a_live_host() {
             .expect("the backup opens");
         let target = vta_backup::BackupTarget {
             store: &store,
-            storage_key: None,
             environment: vta_sdk::protocols::backup_management::types::BackupEnvironment::Plain,
         };
         vta_backup::ops::stage_import(

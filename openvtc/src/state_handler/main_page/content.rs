@@ -1654,11 +1654,10 @@ pub struct IdentityState {
     /// Whether [`claim_types`](Self::claim_types) is still the compiled copy
     /// this pane started with.
     ///
-    /// Separate from `Registry::is_fallback`, which answers a different
-    /// question: that one says *the agent told us it cannot serve the table*,
-    /// this one says *we have not asked yet*. Collapsing them would make a
-    /// refresh re-read a constant, or make a never-asked pane claim its agent
-    /// is old.
+    /// `Registry::fetch` never returns the compiled copy, so while this is
+    /// false `Registry::is_fallback` is true and vice versa; this is the flag
+    /// the job reads to decide whether to ask (again), so a failed read is
+    /// retried on the next refresh rather than settled for spec 0.1.
     pub claim_types_loaded: bool,
     /// The `did:key` this install authenticates to the agent as, when the
     /// account is agent-managed.
