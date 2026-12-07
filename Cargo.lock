@@ -1126,27 +1126,11 @@ checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
 name = "asn1-rs"
-version = "0.6.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5493c3bedbacf7fd7382c6346bbd66687d12bbaad3a89a2d2c303ee6cf20b048"
-dependencies = [
- "asn1-rs-derive 0.5.1",
- "asn1-rs-impl",
- "displaydoc",
- "nom 7.1.3",
- "num-traits",
- "rusticata-macros",
- "thiserror 1.0.69",
- "time",
-]
-
-[[package]]
-name = "asn1-rs"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b7f43a50ac4fdca5df8e885c21b835997f0a1cdee65494a6847694a98652d9d8"
 dependencies = [
- "asn1-rs-derive 0.6.0",
+ "asn1-rs-derive",
  "asn1-rs-impl",
  "displaydoc",
  "nom 7.1.3",
@@ -1154,18 +1138,6 @@ dependencies = [
  "rusticata-macros",
  "thiserror 2.0.21",
  "time",
-]
-
-[[package]]
-name = "asn1-rs-derive"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "965c2d33e53cb6b267e148a4cb0760bc01f4904c1cd4bb4002a085bb016d1490"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
- "synstructure 0.13.2",
 ]
 
 [[package]]
@@ -1409,12 +1381,6 @@ checksum = "6107fe1be6682a68940da878d9e9f5e90ca5745b3dec9fd1bb393c8777d4f581"
 
 [[package]]
 name = "base64"
-version = "0.21.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d297deb1925b89f2ccc13d7635fa0714f12c87adce1c75356b39ca9b7178567"
-
-[[package]]
-name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
@@ -1430,17 +1396,6 @@ name = "base64ct"
 version = "1.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
-
-[[package]]
-name = "base64urlsafedata"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b08e33815c87d8cadcddb1e74ac307368a3751fbe40c961538afa21a1899f21c"
-dependencies = [
- "base64 0.21.7",
- "pastey 0.1.1",
- "serde",
-]
 
 [[package]]
 name = "bindgen"
@@ -2207,7 +2162,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee3344d349528f449816cfa85e558c439bdca5a6d8a738cfb21e69f0b2b1952f"
 dependencies = [
  "hax-lib",
- "pastey 0.2.3",
+ "pastey",
  "rand 0.10.4",
 ]
 
@@ -2676,7 +2631,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 1.0.109",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -2776,25 +2731,11 @@ dependencies = [
 
 [[package]]
 name = "der-parser"
-version = "9.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5cd0a5c643689626bec213c4d8bd4d96acc8ffdb4ad4bb6bc16abf27d5f4b553"
-dependencies = [
- "asn1-rs 0.6.2",
- "displaydoc",
- "nom 7.1.3",
- "num-bigint 0.4.8",
- "num-traits",
- "rusticata-macros",
-]
-
-[[package]]
-name = "der-parser"
 version = "10.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "07da5016415d5a3c4dd39b11ed26f915f52fc4e0dc197d87908bc916e51bc1a6"
 dependencies = [
- "asn1-rs 0.7.2",
+ "asn1-rs",
  "displaydoc",
  "nom 7.1.3",
  "num-bigint 0.4.8",
@@ -2905,9 +2846,9 @@ dependencies = [
 
 [[package]]
 name = "did-git-sign"
-version = "0.42.0"
+version = "0.43.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c82d7ee0dba1b71f6f741bbf93e1ca1b2ff156f2a999a0743461154caffddb08"
+checksum = "18e20739d39bb89a81e031951be474627e18cb825dacf983756a2f14cc2d54ee"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -3593,21 +3534,6 @@ name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
-
-[[package]]
-name = "foreign-types"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6f339eb8adc052cd2ca78910fda869aefa38d22d5cb648e6485e4d3fc06f3b1"
-dependencies = [
- "foreign-types-shared",
-]
-
-[[package]]
-name = "foreign-types-shared"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00b0228411908ca8685dba7fc2cdd70ec9990a6e753e89b6ac91a84c40fbaf4b"
 
 [[package]]
 name = "form_urlencoded"
@@ -6168,20 +6094,11 @@ dependencies = [
 
 [[package]]
 name = "oid-registry"
-version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a8d8034d9489cdaf79228eb9f6a3b8d7bb32ba00d6645ebd48eef4077ceb5bd9"
-dependencies = [
- "asn1-rs 0.6.2",
-]
-
-[[package]]
-name = "oid-registry"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "12f40cff3dde1b6087cc5d5f5d4d65712f34016a03ed60e9c08dcc392736b5b7"
 dependencies = [
- "asn1-rs 0.7.2",
+ "asn1-rs",
 ]
 
 [[package]]
@@ -6338,31 +6255,6 @@ dependencies = [
  "secrecy",
  "thiserror 2.0.21",
  "x25519-dalek 2.0.1",
-]
-
-[[package]]
-name = "openssl"
-version = "0.10.82"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4de8111e94a56adca7ebfe6c365b6d42f99deb69b74b6becacd4204e2f193aa2"
-dependencies = [
- "bitflags 2.13.2",
- "cfg-if",
- "foreign-types",
- "libc",
- "openssl-macros",
- "openssl-sys",
-]
-
-[[package]]
-name = "openssl-macros"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a948666b637a0f465e8564c73e89d4dde00d72d4d473cc972f390fc3dcee7d9c"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -6745,12 +6637,6 @@ dependencies = [
  "getrandom 0.4.3",
  "phc",
 ]
-
-[[package]]
-name = "pastey"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "35fb2e5f958ec131621fdd531e9fc186ed768cbe395337403ae56c17a74c68ec"
 
 [[package]]
 name = "pastey"
@@ -8340,16 +8226,6 @@ checksum = "a5d440709e79d88e51ac01c4b72fc6cb7314017bb7da9eeff678aa94c10e3ea8"
 dependencies = [
  "serde",
  "serde_core",
-]
-
-[[package]]
-name = "serde_cbor_2"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34aec2709de9078e077090abd848e967abab63c9fb3fdb5d4799ad359d8d482c"
-dependencies = [
- "half",
- "serde",
 ]
 
 [[package]]
@@ -9970,7 +9846,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "865319162dc3d0032e1e40ed11bd49d5b78e8ef576740589fd6823e2e9977423"
 dependencies = [
  "axum",
- "pastey 0.2.3",
+ "pastey",
  "tower-layer",
  "tower-service",
  "utoipa",
@@ -10092,9 +9968,9 @@ dependencies = [
 
 [[package]]
 name = "vgi-core"
-version = "0.42.0"
+version = "0.43.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4c36c62555eed8a19497d3f56ff199f2753ada112ae16d68a8882706f3502822"
+checksum = "bb524574696cdc1543588203a3279e2d1c3fa6f3bec9267e5990bd13fa4d0366"
 dependencies = [
  "affinidi-did-common",
  "anyhow",
@@ -10138,9 +10014,9 @@ dependencies = [
 
 [[package]]
 name = "vta-audit"
-version = "0.51.0"
+version = "0.54.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "56967a31c8208249974665ff0383c79d067528c2bef6ccd9e034977625de6f02"
+checksum = "b9a93b42a715c542d4a3301369cf5c9dcf8fbb54229e8117ef8dbead04eb6b8c"
 dependencies = [
  "async-trait",
  "chrono",
@@ -10158,9 +10034,9 @@ dependencies = [
 
 [[package]]
 name = "vta-backup"
-version = "0.56.0"
+version = "0.59.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c00303db38006654f3063d5b8b5575fa0231b469e0c956bce17c44b9e5078a88"
+checksum = "164e8148d1fcb0e31d5f354fbc0b727c3a3dee531d59b372a81d6c28a8f655a5"
 dependencies = [
  "aes-gcm 0.11.1",
  "argon2 0.6.0",
@@ -10186,9 +10062,9 @@ dependencies = [
 
 [[package]]
 name = "vta-config"
-version = "0.56.0"
+version = "0.59.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6dbc996300b60e96907f00f0d72322b9c139db52b03ba38c014deab7578529e8"
+checksum = "e25268f50486a6d6bfef46392a44c3d55b6f085f67dec16ecedeaa7519db25f7"
 dependencies = [
  "affinidi-crypto",
  "ipnetwork",
@@ -10201,14 +10077,15 @@ dependencies = [
  "tracing",
  "vta-sdk",
  "vti-common",
+ "vti-passkey",
  "vti-secrets",
 ]
 
 [[package]]
 name = "vta-external"
-version = "0.40.0"
+version = "0.43.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f3c17f77e04204cd309e57c41815395300eb0d6fdc34c5ef74e6ea1f5f5ee87"
+checksum = "0060799aa0864136f4a4bbe71390ac9082f82e8c7748eb717c5ba0da8e241b69"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -10231,9 +10108,9 @@ dependencies = [
 
 [[package]]
 name = "vta-keys"
-version = "0.57.0"
+version = "0.60.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b68a11680fea364ed9ff01ae46aaf41fd8c7ce4b80ac4700c7cf72484ae2d331"
+checksum = "0abb8c033aa3f720c61b2e890a29787a7ac60a8be2830c9cbe72a50eb90aaed8"
 dependencies = [
  "aes-gcm 0.11.1",
  "affinidi-crypto",
@@ -10265,18 +10142,18 @@ dependencies = [
 
 [[package]]
 name = "vta-keyspaces"
-version = "0.53.0"
+version = "0.56.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5957061bc9fa62504ad0df3c87d5b3e079021d093e1879d2b4dcc873ed644682"
+checksum = "d0311516098e4982715a846dc89fc50f898e22de98f582aa6fb6b1ccd9e570fb"
 dependencies = [
  "vti-common",
 ]
 
 [[package]]
 name = "vta-persona"
-version = "0.57.0"
+version = "0.60.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dab4c973c17904d2ee3b46f345ac2398d2b466d95d8607c184c1b5742fc390e6"
+checksum = "7d6ea333a84086bfda00142471dce1135fe66f47336e74407114b23a5743058b"
 dependencies = [
  "async-trait",
  "chrono",
@@ -10293,9 +10170,9 @@ dependencies = [
 
 [[package]]
 name = "vta-policy"
-version = "0.52.0"
+version = "0.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a5549f48eaba5308f32758af3f72aa05e9c9b20f367d76dd3a2449d0a3010d6"
+checksum = "9f07ebe4437c4bbac97dc4815b9409123522dd8e5dd95bc30cf614b4223b4821"
 dependencies = [
  "serde",
  "serde_json",
@@ -10307,9 +10184,9 @@ dependencies = [
 
 [[package]]
 name = "vta-sdk"
-version = "0.103.0"
+version = "0.106.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6fdde96ab4a488c2c048e7e75528f1925e6e6e8ca286e0dc70e6c5a064c095c"
+checksum = "13e450cb3d174595c972fa34aa428636e1250cc3f4e4967ecafff895699a7ef4"
 dependencies = [
  "affinidi-crypto",
  "affinidi-data-integrity",
@@ -10358,15 +10235,15 @@ dependencies = [
  "vta-signing",
  "vti-specs",
  "windows-native-keyring-store",
- "x509-parser 0.18.1",
+ "x509-parser",
  "zeroize",
 ]
 
 [[package]]
 name = "vta-service"
-version = "0.96.0"
+version = "0.99.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6cc3d5b6863f609094f5e22bb34ec3880447c43faf8c5651054c3fec2b2206e2"
+checksum = "eb11f2bf5e78bb8a1159e0e4f046a8ca1015fc5b063a7511e17718fd878d33d4"
 dependencies = [
  "aes-gcm 0.11.1",
  "affinidi-crypto",
@@ -10417,6 +10294,7 @@ dependencies = [
  "serde_json",
  "serde_json_canonicalizer",
  "sha2 0.11.3",
+ "subtle",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -10449,6 +10327,7 @@ dependencies = [
  "vta-vault",
  "vta-webvh",
  "vti-common",
+ "vti-passkey",
  "vti-rooms",
  "vti-rooms-dtg",
  "vti-secrets",
@@ -10457,8 +10336,6 @@ dependencies = [
  "vti-vetting-pcs",
  "vti-voting",
  "vti-webauthn",
- "webauthn-rs",
- "webauthn-rs-proto",
  "x25519-dalek 3.0.0",
  "yasna",
  "zeroize",
@@ -10482,9 +10359,9 @@ dependencies = [
 
 [[package]]
 name = "vta-support"
-version = "0.54.0"
+version = "0.57.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e0bf09de67f333988dc604a4e6c78657c3040c33bbaa0235e3358fef7f105c9"
+checksum = "3e83fd9c96fcf24a446cd3b4138b2e7eef1d01c27c80f19227a75098426fbd9c"
 dependencies = [
  "aes-gcm 0.11.1",
  "base64 0.23.1",
@@ -10508,9 +10385,9 @@ dependencies = [
 
 [[package]]
 name = "vta-sweepers"
-version = "0.52.0"
+version = "0.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3a1ef262a3e0481fbbfb2ce2b38c6feaef9696c9c254b009164c14f443aab522"
+checksum = "d025c6cf1bea517f0f9d654ae7ee06a4b1bd03027266ca43246ebf6bce3f525e"
 dependencies = [
  "chrono",
  "serde_json",
@@ -10522,9 +10399,9 @@ dependencies = [
 
 [[package]]
 name = "vta-test-support"
-version = "0.15.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad91cc44b198647f7a084fc509011ac5a08cc1402ea26a9f266f3c207e54bd2c"
+checksum = "027de5628a8bd44676971191b068f80351e6c948520d83024f6b41c76b7e0cba"
 dependencies = [
  "affinidi-did-resolver-cache-sdk",
  "affinidi-messaging-core",
@@ -10551,9 +10428,9 @@ dependencies = [
 
 [[package]]
 name = "vta-vault"
-version = "0.55.0"
+version = "0.58.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "133690660339d3ab6443a449d95270f0b029dee9751179494759aa44c8a25de1"
+checksum = "1bf6b22bb7f41fddd4b660da2b6782daa96291fcc85afc3fb929786714a91c35"
 dependencies = [
  "affinidi-crypto",
  "affinidi-data-integrity",
@@ -10577,14 +10454,14 @@ dependencies = [
  "uuid",
  "vta-sdk",
  "vti-common",
- "x509-parser 0.18.1",
+ "x509-parser",
 ]
 
 [[package]]
 name = "vta-webvh"
-version = "0.53.0"
+version = "0.56.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8e86351ac62bbeb3e5c425679e521b62ee026eb1e8be9980a15988a1300ff04"
+checksum = "3cdba8965946d78a475935424c8ec093b7f410e7a7b66c73763ba93d9d14dfce"
 dependencies = [
  "serde",
  "serde_json",
@@ -10594,9 +10471,9 @@ dependencies = [
 
 [[package]]
 name = "vti-common"
-version = "0.79.0"
+version = "0.82.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5231a57351262bafe43b1489d8e030ce542c7946a93365269ae2a14a7fe1de4"
+checksum = "3cf650e03fb1e2b928009b8c618310243b7a7ddee7d08d42b064ddf22aa2b69a"
 dependencies = [
  "aes-gcm 0.11.1",
  "affinidi-did-resolver-cache-sdk",
@@ -10620,6 +10497,7 @@ dependencies = [
  "http-body-util",
  "ipnetwork",
  "jsonwebtoken",
+ "libc",
  "log",
  "metrics",
  "multibase",
@@ -10637,20 +10515,40 @@ dependencies = [
  "tracing",
  "trust-tasks-capability-client",
  "trust-tasks-rs",
- "url",
  "utoipa",
  "utoipa-axum",
  "uuid",
  "vta-sdk",
- "webauthn-rs",
  "zeroize",
 ]
 
 [[package]]
-name = "vti-rooms"
-version = "0.50.0"
+name = "vti-passkey"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c9ad861c6d996c64ed8893e9d95cfeb270af54118ded55893a9fe971bb9c38d7"
+checksum = "0a1622e973b9418b03f05ba28870f2483a7a88a5a11c32ffe086db0586b2d006"
+dependencies = [
+ "axum",
+ "hex",
+ "rand 0.10.4",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+ "vta-sdk",
+ "vti-common",
+ "vti-webauthn",
+]
+
+[[package]]
+name = "vti-rooms"
+version = "0.53.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a07c138fda28cac2b87b4eed1c370ba7c9b93c6cc73fa40d397424317d2b386"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -10681,9 +10579,9 @@ dependencies = [
 
 [[package]]
 name = "vti-rooms-dtg"
-version = "0.52.0"
+version = "0.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5bc873c0e9d920cb1d28cfb46a99f78a1f208c5ab6abab5bbcc990660265e3c"
+checksum = "f3df022453d6dbdac36cf1e6932146b24ffa4bd31308c2c79ee01a15c19047bc"
 dependencies = [
  "affinidi-data-integrity",
  "affinidi-secrets-resolver",
@@ -10699,9 +10597,9 @@ dependencies = [
 
 [[package]]
 name = "vti-secrets"
-version = "0.52.0"
+version = "0.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e2b0d77e9c4ddf0921ecf80157bef2c6ae2676a24cbb30e8224b1b3cf1cbefe"
+checksum = "877e3334227f480971841a5aa06c149dd84a3e3c4750152ad6c6c752195426ff"
 dependencies = [
  "aes-gcm 0.11.1",
  "argon2 0.6.0",
@@ -10719,9 +10617,9 @@ dependencies = [
 
 [[package]]
 name = "vti-specs"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f9c6ee3b4e1049f95e2bfcad844ddc39c8506db184413969b08eb92511d11b6"
+checksum = "18874d7afdb7a0efd3f0d231547ae0f891297ec3ed38798787d9f6fe439f970a"
 dependencies = [
  "trust-tasks-rs",
  "vti-specs-core",
@@ -10734,9 +10632,9 @@ dependencies = [
 
 [[package]]
 name = "vti-specs-core"
-version = "0.9.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "811946699a2a28aa35cdc7473db9c8fc6a0ec87cc422951d213fc6c77bd3408a"
+checksum = "3c891a551569b51152292b4d79451dfde90cf2e10a1aa829526727ea0f65c31d"
 dependencies = [
  "trust-tasks-build",
  "trust-tasks-rs",
@@ -10744,9 +10642,9 @@ dependencies = [
 
 [[package]]
 name = "vti-specs-hcp"
-version = "0.4.1"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe3bf3529e7d98775e1dfed2ed8e8134e9febf25b7d7ec683c7bcb320b19b5be"
+checksum = "865c4529fabc771e9d13e23f88a99b5129e77e4f3b36eda85af50ebc16ba2309"
 dependencies = [
  "trust-tasks-build",
  "trust-tasks-rs",
@@ -10754,9 +10652,9 @@ dependencies = [
 
 [[package]]
 name = "vti-specs-rooms"
-version = "0.13.1"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7c7aed2ad1c03e821887ad16bbfcbf4c25fd23deab7a6b1e03a6f980b882a0f0"
+checksum = "a3e42c65ccffa95bdf6de1221fdf5372731c92516dfe281dbb58f25ba7949d23"
 dependencies = [
  "trust-tasks-build",
  "trust-tasks-rs",
@@ -10764,9 +10662,9 @@ dependencies = [
 
 [[package]]
 name = "vti-specs-vta"
-version = "0.17.0"
+version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b86adcc333ca92e587266a4be6d214a9985ad77a90164c54d480a713cd149876"
+checksum = "d6a23615cd91773dfeffd45baae56e0446d1338da0068f2c571c206a266370dd"
 dependencies = [
  "trust-tasks-build",
  "trust-tasks-rs",
@@ -10794,9 +10692,9 @@ dependencies = [
 
 [[package]]
 name = "vti-trust-task-server"
-version = "0.25.0"
+version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "27e6b32bf5ea567cbd1aec8f31d358cdcf8693f40333de0b460d1c5944b4406c"
+checksum = "1d21846ccfad91165ee959ebaa552e6a2eae451810c53e9176778b177544fcd1"
 dependencies = [
  "async-trait",
  "axum",
@@ -10817,9 +10715,9 @@ dependencies = [
 
 [[package]]
 name = "vti-vetting-pcs"
-version = "0.37.0"
+version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97c06d476671948a2d6f0cb53be6ddff3f971da00994b3c78e97aafdc1a2832d"
+checksum = "27a2561751ce15e995aadb4202e4f82c38e248aab56833f72cab8a0a5d49cc8b"
 dependencies = [
  "ark-serialize",
  "chrono",
@@ -10839,9 +10737,9 @@ dependencies = [
 
 [[package]]
 name = "vti-voting"
-version = "0.33.0"
+version = "0.36.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d798d134320bba4287d539d6aebeb7b6476f5090a5bed07bbe82cce69dc2d79"
+checksum = "a1f44c9c7574842c1bd21cfbc20f0772d8b855f42f6eb7ccc7aaa9c8ac55479e"
 dependencies = [
  "ark-serialize",
  "chacha20poly1305 0.11.0",
@@ -10864,13 +10762,15 @@ dependencies = [
 
 [[package]]
 name = "vti-webauthn"
-version = "0.3.2"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e45c75a4a0782ecd6a2e7a6d1c737217afde889ee308e15da0e5d40f9f91364f"
+checksum = "61845d9bbd2d006a795ae6f0bafef0cc88c9d7516d80bcf507f678f0ca6491c0"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
  "base64 0.23.1",
+ "ciborium",
+ "curve25519-dalek 5.1.0",
  "multibase",
  "p256 0.14.0",
  "serde",
@@ -10878,8 +10778,11 @@ dependencies = [
  "serde_json_canonicalizer",
  "sha2 0.11.3",
  "thiserror 2.0.21",
+ "tracing",
  "unsigned-varint",
  "url",
+ "uuid",
+ "x509-parser",
 ]
 
 [[package]]
@@ -11079,74 +10982,6 @@ dependencies = [
  "js-sys",
  "serde",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "webauthn-attestation-ca"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6475c0bbd1a3f04afaa3e98880408c5be61680c5e6bd3c6f8c250990d5d3e18e"
-dependencies = [
- "base64urlsafedata",
- "openssl",
- "openssl-sys",
- "serde",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "webauthn-rs"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c548915e0e92ee946bbf2aecf01ea21bef53d974b0793cc6732ba81a03fc422"
-dependencies = [
- "base64urlsafedata",
- "serde",
- "tracing",
- "url",
- "uuid",
- "webauthn-rs-core",
-]
-
-[[package]]
-name = "webauthn-rs-core"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "296d2d501feb715d80b8e186fb88bab1073bca17f460303a1013d17b673bea6a"
-dependencies = [
- "base64 0.21.7",
- "base64urlsafedata",
- "der-parser 9.0.0",
- "hex",
- "nom 7.1.3",
- "openssl",
- "openssl-sys",
- "rand 0.9.5",
- "rand_chacha 0.9.0",
- "serde",
- "serde_cbor_2",
- "serde_json",
- "thiserror 1.0.69",
- "tracing",
- "url",
- "uuid",
- "webauthn-attestation-ca",
- "webauthn-rs-proto",
- "x509-parser 0.16.0",
-]
-
-[[package]]
-name = "webauthn-rs-proto"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c37393beac9c1ed1ca6dbb30b1e01783fb316ab3a45d90ecd48c99052dd7ef1e"
-dependencies = [
- "base64 0.21.7",
- "base64urlsafedata",
- "serde",
- "serde_json",
- "url",
 ]
 
 [[package]]
@@ -11678,34 +11513,17 @@ dependencies = [
 
 [[package]]
 name = "x509-parser"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fcbc162f30700d6f3f82a24bf7cc62ffe7caea42c0b2cba8bf7f3ae50cf51f69"
-dependencies = [
- "asn1-rs 0.6.2",
- "data-encoding",
- "der-parser 9.0.0",
- "lazy_static",
- "nom 7.1.3",
- "oid-registry 0.7.1",
- "rusticata-macros",
- "thiserror 1.0.69",
- "time",
-]
-
-[[package]]
-name = "x509-parser"
 version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d43b0f71ce057da06bc0851b23ee24f3f86190b07203dd8f567d0b706a185202"
 dependencies = [
- "asn1-rs 0.7.2",
+ "asn1-rs",
  "aws-lc-rs",
  "data-encoding",
- "der-parser 10.0.0",
+ "der-parser",
  "lazy_static",
  "nom 7.1.3",
- "oid-registry 0.8.1",
+ "oid-registry",
  "rusticata-macros",
  "thiserror 2.0.21",
  "time",
