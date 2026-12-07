@@ -513,10 +513,10 @@ fn render_personas(state: &IdentityState, lines: &mut Vec<Line<'static>>) {
 /// Two different sentences, and they are not variants of one:
 ///
 /// - **The table is this build's, not the agent's.** Every mask on the screen
-///   below was decided by a compiled copy of spec 0.1 because the agent does
-///   not serve `persona/claim-types/list`. It is very likely right, and it
-///   cannot know about anything the deployment declared for itself — so the
-///   line says where the answers came from rather than claiming a fault.
+///   below was decided by a compiled copy of spec 0.1 because the agent's own
+///   table has not been read. It cannot know about anything the deployment
+///   declared for itself — so the line says where the answers came from. (A
+///   failed read is an error on the pane, never this line: OVT-B010.)
 /// - **The agent refused part of its own configuration.** This one is a fault,
 ///   and it is invisible without saying so: a refused row resolves exactly as
 ///   it would with no configuration at all, so an operator's intended
@@ -531,8 +531,8 @@ fn push_registry_notes(state: &IdentityState, lines: &mut Vec<Line<'static>>) {
         lines.push(
             Line::from(
                 " Masking here follows this build's own copy of the claim-type table: your \
-                 agent is older than this client and does not serve one. Anything your \
-                 deployment added to it is not reflected below.",
+                 agent's table has not been read yet. Anything your deployment added to it \
+                 is not reflected below.",
             )
             .fg(COLOR_DARK_GRAY),
         );

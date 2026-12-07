@@ -1,5 +1,5 @@
 //! What a claim type says about showing its own value — **read from the agent**,
-//! with a compiled copy kept only for an agent too old to serve one.
+//! with a compiled copy kept only to draw with before that read has come back.
 //!
 //! Source of truth on the wire: `persona/claim-types/list/1.0`, served since
 //! VTI #1315. The reasoning behind the table itself lives beside it in
@@ -22,15 +22,26 @@
 //!
 //! # The compiled copy that remains
 //!
-//! [`Registry::vendored`] is spec 0.1, and it is reached in exactly one case:
-//! the agent answered `persona/claim-types/list` with
-//! `VtaError::UnsupportedTaskType`, meaning it is older than this client. Every
-//! other failure — the network, the ACL, a malformed body — is returned as an
-//! error, because a fallback that also covers "we could not ask" is a fallback
-//! that hides an outage behind a plausible screen. [`Registry::is_fallback`]
-//! says which one the caller got, and the pane says so too: a masking decision
-//! taken from a table the holder's own agent did not supply is worth one line
-//! of screen.
+//! [`Registry::vendored`] is spec 0.1. [`Registry::fetch`] never returns it:
+//! every failure to read the agent's table — the network, the ACL, a malformed
+//! body, and an agent answering `VtaError::UnsupportedTaskType` — is returned
+//! as an error, because a fallback that also covers "we could not ask" is a
+//! fallback that hides an outage behind a plausible screen.
+//!
+//! An `UnsupportedTaskType` used to select the compiled copy instead (an agent
+//! older than VTI #1315). That was a substitution an attacker on the path could
+//! choose: a refusal is a reply like any other, and before vta-sdk 0.105 one
+//! carried no signature, so a forged one silently swapped a deployment's own
+//! table — extension types included — for spec 0.1 (OVT-B010). Refusals are
+//! signed now, but a holder whose masking table is not their agent's should be
+//! told so by an error, not by a quieter screen; every agent this client can
+//! talk to serves the task.
+//!
+//! What remains is the table a session holds *before* its first read has come
+//! back ([`Registry::default`]), so a first frame has something to draw with.
+//! [`Registry::is_fallback`] marks it, and the pane says so: a masking
+//! decision taken from a table the holder's own agent did not supply is worth
+//! one line of screen.
 //!
 //! # This is not a security control, and it must not be described as one
 //!
@@ -63,7 +74,6 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 use vta_sdk::client::VtaClient;
-use vta_sdk::error::VtaError;
 use vta_sdk::trust_tasks;
 
 use crate::errors::OpenVTCError;
@@ -377,7 +387,9 @@ pub struct Registry {
     /// Version of the core registry the agent implements — the version of
     /// `claim-types.json`, not of the task.
     pub registry_version: String,
-    /// True when this is [`Registry::vendored`] rather than the agent's answer.
+    /// True when this is [`Registry::vendored`] rather than the agent's answer —
+    /// that is, the agent's table has not been read. [`Registry::fetch`] never
+    /// returns a table with this set.
     pub is_fallback: bool,
     /// What the deployment declared and the agent refused.
     pub unapplied: UnappliedReport,
@@ -390,8 +402,8 @@ pub struct Registry {
 
 impl Default for Registry {
     /// The compiled copy. A [`Registry`] is only ever *default* before the
-    /// first read has come back, and drawing from spec 0.1 in that window
-    /// gives the answer an agent too old to serve the registry gets anyway.
+    /// first read has come back; it is flagged
+    /// [`is_fallback`](Registry::is_fallback) so the screen can say so.
     fn default() -> Self {
         Self::vendored()
     }
@@ -400,29 +412,26 @@ impl Default for Registry {
 impl Registry {
     /// Read the agent's claim-type registry.
     ///
-    /// Returns [`vendored`](Registry::vendored) — flagged
-    /// [`is_fallback`](Registry::is_fallback) — only when the agent says it
-    /// does not serve the task, which means it predates VTI #1315. Every other
-    /// failure is an error: a fallback that also covered "we could not ask"
-    /// would draw a plausible screen over an outage, and the holder would have
-    /// no way to tell a masking decision their agent made from one this binary
-    /// invented (VTI R6.4).
+    /// Every failure is an error, `VtaError::UnsupportedTaskType` included:
+    /// this never falls back to [`vendored`](Registry::vendored). A fallback
+    /// that covered "we could not ask" would draw a plausible screen over an
+    /// outage, and one keyed on a refusal let whoever could produce that
+    /// refusal replace the deployment's table with spec 0.1 (OVT-B010). Either
+    /// way the holder could not tell a masking decision their agent made from
+    /// one this binary invented (VTI R6.4).
     pub async fn fetch(client: &VtaClient) -> Result<Self, OpenVTCError> {
         // The payload is empty by schema, and the agent gates the task as
         // reachable by any authenticated caller precisely so the holder's own
         // tooling — which has no trust context to name — can read it.
-        match client
+        client
             .dispatch_trust_task(
                 trust_tasks::TASK_PERSONA_CLAIM_TYPES_LIST_1_0,
                 serde_json::json!({}),
                 REGISTRY_TIMEOUT,
             )
             .await
-        {
-            Ok(value) => Ok(Self::from_wire(&value)),
-            Err(VtaError::UnsupportedTaskType { .. }) => Ok(Self::vendored()),
-            Err(e) => Err(OpenVTCError::vta("persona claim-types list failed", &e)),
-        }
+            .map(|value| Self::from_wire(&value))
+            .map_err(|e| OpenVTCError::vta("persona claim-types list failed", &e))
     }
 
     /// Parse a served response.
@@ -575,8 +584,8 @@ impl Registry {
         None
     }
 
-    /// Spec 0.1, compiled in — the answer for an agent that predates
-    /// `persona/claim-types/list`, and nothing else. See the module header.
+    /// Spec 0.1, compiled in — the table a session draws with before the
+    /// agent's own has been read, and nothing else. See the module header.
     #[must_use]
     pub fn vendored() -> Self {
         // `claim-types.json`'s order, so the two diff against each other by eye.
