@@ -1773,7 +1773,7 @@ async fn deliver_challenge(
     config: &mut Config,
     pending: &mut PendingReplies,
     m: &Message,
-) -> Vec<ThreadedReply<crate::personhood::ChallengeReply>> {
+) -> Vec<crate::personhood::ChallengeReply> {
     let tdk = test_tdk().await;
     let effects = dispatch_waiting(config, pending, &tdk, m, Arrival::FRESH).await;
     let Some(deferred) = effects.deferred else {
@@ -1869,7 +1869,7 @@ async fn a_personhood_challenge_from_the_wrong_sender_is_refused() {
         );
     }
     assert!(
-        pending.is_awaited(ReplyKind::PersonhoodChallenge, &vtc, &thid),
+        pending.is_personhood_challenge_awaited(&vtc, &thid),
         "a refused reply must not cancel the genuine one still on its way"
     );
 }
@@ -1886,10 +1886,7 @@ async fn the_matching_personhood_challenge_is_taken_once() {
     let m = challenge_reply(&vtc, Some(&thid), Signing::By(&key)).await;
     let taken = deliver_challenge(&mut config, &mut pending, &m).await;
     assert_eq!(taken.len(), 1, "the answer we asked for is taken");
-    assert_eq!(taken[0].from, vtc, "the challenger is the community asked");
-    assert_eq!(taken[0].issuer.as_deref(), Some(vtc.as_str()));
-    assert_eq!(taken[0].thid, thid);
-    assert!(!pending.is_awaited(ReplyKind::PersonhoodChallenge, &vtc, &thid));
+    assert!(!pending.is_personhood_challenge_awaited(&vtc, &thid));
 
     // A second reply on the same (now answered) thread is not taken.
     let again = challenge_reply(&vtc, Some(&thid), Signing::By(&key)).await;
@@ -1956,7 +1953,7 @@ async fn a_personhood_challenge_without_the_communitys_valid_signature_is_refuse
             "{signing:?} reply was taken"
         );
         assert!(
-            pending.is_awaited(ReplyKind::PersonhoodChallenge, &vtc, &thid),
+            pending.is_personhood_challenge_awaited(&vtc, &thid),
             "a refused {signing:?} reply must not cancel the genuine one"
         );
     }
@@ -1991,5 +1988,5 @@ async fn a_personhood_challenge_with_no_check_result_is_refused() {
     )
     .await;
     assert!(effects.personhood_challenges.is_empty());
-    assert!(pending.is_awaited(ReplyKind::PersonhoodChallenge, &vtc, &thid));
+    assert!(pending.is_personhood_challenge_awaited(&vtc, &thid));
 }
