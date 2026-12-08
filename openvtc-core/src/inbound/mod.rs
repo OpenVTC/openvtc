@@ -943,18 +943,20 @@ async fn process_inbound(
         }
     };
 
-    // Drop messages whose ID we've already seen this session. The TDK
-    // already guards against unpack-level duplicates, but the LRU is a
-    // belt-and-braces defense for mediator pickup retries and replay
-    // attempts.
-    if fresh && seen.observe(&message.id) {
+    // Drop messages whose ID we've already seen from this sender within the
+    // replay window. The TDK already guards against unpack-level duplicates,
+    // but this is a belt-and-braces defense for mediator pickup retries and
+    // replay attempts. Keyed by the authenticated sender, so one sender's
+    // messages can neither push another's out of the cache nor burn the IDs
+    // another will use (SEC-4254).
+    if fresh && seen.observe(&from_did, &message.id) {
         debug!(id = %message.id, typ = %message.typ, "dropping replayed message ID");
         return Ok(false);
     }
     // A restored message is remembered too, so the mediator redelivering it
     // is dropped as a replay.
     if restored {
-        seen.observe(&message.id);
+        seen.observe(&from_did, &message.id);
     }
 
     // The persona this message was addressed to — the DID any auto-reply must be
