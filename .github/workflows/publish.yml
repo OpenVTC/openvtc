@@ -128,6 +128,13 @@ jobs:
       contents: read
     env:
       CARGO_TERM_COLOR: always
+      # Backstop for `--no-verify` (SEC-4254): no compiler in this job. If
+      # anything here ever tried to build — a dropped `--no-verify`, a cargo
+      # that changes what `publish` does — it fails at `rustc -vV` instead of
+      # running dependency build scripts next to the OIDC identity. Packaging
+      # and uploading need no compiler (checked with `cargo publish
+      # --no-verify --dry-run`).
+      RUSTC: /bin/false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
