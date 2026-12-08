@@ -10,10 +10,20 @@ name: Backport
 # the hunk; the patch's changelog is generated from commit subjects.
 #
 # pull_request_target, so it runs with this repository's token even for a PR
-# from a fork. It checks out no PR code to run: the action only cherry-picks
-# the commits a maintainer already merged. The PR is opened with RELEASE_TOKEN
+# from a fork. It checks out no PR code to run: the checkout is the base
+# branch (pull_request_target's ref), there is no `run:` step, and the action
+# only cherry-picks, as git objects, the commits a maintainer already merged
+# (the job runs for a merged PR only). The PR is opened with RELEASE_TOKEN
 # because one opened with GITHUB_TOKEN triggers no workflows, and the backport
 # needs CI to merge (RELEASES.md).
+#
+# RELEASE_TOKEN (contents write) reaches the third-party action's step only
+# (SEC-4254): the checkout uses the default token and leaves no credential in
+# .git/config (`persist-credentials: false`). The action pushes its branch with
+# plain `git push` from that checkout, so the step hands git the token through
+# a credential helper defined in the step's environment (GIT_CONFIG_*), which
+# reads it from the step's environment when git asks: nothing is written to
+# disk, and the helper exists only while that step runs.
 on:
   pull_request_target:
     types: [closed, labeled]
@@ -33,10 +43,22 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+      # The base branch, never the PR head; no credential left in .git/config.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+          persist-credentials: false
       - uses: korthout/backport-action@ad272ff24e4a8593bf18a951a154ae6af93b26b8 # v5.0.0
+        env:
+          BACKPORT_GIT_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+          # Git reads these as config for this step's processes only: the
+          # first entry clears any helper configured on the runner, the second
+          # answers `get` with the token above, and ignores `store`/`erase`.
+          GIT_CONFIG_COUNT: "2"
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ""
+          GIT_CONFIG_KEY_1: credential.helper
+          GIT_CONFIG_VALUE_1: >-
+            !f() { test "$1" = get && echo username=x-access-token && echo "password=$BACKPORT_GIT_TOKEN"; }; f
         with:
           github_token: ${{ secrets.RELEASE_TOKEN || github.token }}
           label_pattern: '^backport (release/\d+\.\d+)$'
