@@ -23,7 +23,12 @@
 //! | [`ReplyKind::Renewal`]        | 600 s  | 64      | the UUID, `urn:uuid:` optional  | exact         |
 //! | [`ReplyKind::CommunityProfile`] | 600 s | 256    | the thread id exactly           | exact         |
 //! | [`ReplyKind::ElectionAnswer`] | 120 s  | 64      | `urn:uuid:` prefix optional     | same DID ([`vta_sdk::did_scid::same_reference`]) |
-//! | [`ReplyKind::PersonhoodChallenge`] | 600 s | 64  | the UUID, `urn:uuid:` optional  | exact         |
+//! | personhood challenge          | 600 s  | 64      | the UUID, `urn:uuid:` optional  | exact         |
+//!
+//! A personhood challenge request (SEC-4254 / OVT-D01) is recorded through
+//! its own methods ([`PendingReplies::record_personhood_challenge`] and
+//! siblings) rather than as a [`ReplyKind`]: on a release branch a new variant
+//! of the public enums would be a breaking change.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -40,10 +45,6 @@ pub enum ReplyKind {
     /// A `vtc/elections/*` request to a community this persona may hold no
     /// membership with ([`crate::elections`]).
     ElectionAnswer,
-    /// `vtc/members/personhood/challenge/0.1` ([`crate::personhood::request_challenge`]).
-    /// The challenge seeds the signed assertion the member sends next, so a
-    /// challenge is taken only from the community it was asked of (SEC-4254).
-    PersonhoodChallenge,
 }
 
 impl ReplyKind {
@@ -51,9 +52,7 @@ impl ReplyKind {
     #[must_use]
     pub const fn ttl(self) -> Duration {
         match self {
-            ReplyKind::Renewal | ReplyKind::CommunityProfile | ReplyKind::PersonhoodChallenge => {
-                Duration::from_secs(600)
-            }
+            ReplyKind::Renewal | ReplyKind::CommunityProfile => Duration::from_secs(600),
             ReplyKind::ElectionAnswer => Duration::from_secs(120),
         }
     }
@@ -63,7 +62,7 @@ impl ReplyKind {
     #[must_use]
     pub const fn capacity(self) -> usize {
         match self {
-            ReplyKind::Renewal | ReplyKind::ElectionAnswer | ReplyKind::PersonhoodChallenge => 64,
+            ReplyKind::Renewal | ReplyKind::ElectionAnswer => 64,
             ReplyKind::CommunityProfile => 256,
         }
     }
@@ -78,9 +77,7 @@ impl ReplyKind {
     fn key(self, thid: &str) -> Option<String> {
         let bare = || thid.strip_prefix("urn:uuid:").unwrap_or(thid);
         match self {
-            ReplyKind::Renewal | ReplyKind::PersonhoodChallenge => {
-                Uuid::parse_str(bare()).ok().map(|id| id.to_string())
-            }
+            ReplyKind::Renewal => Uuid::parse_str(bare()).ok().map(|id| id.to_string()),
             ReplyKind::CommunityProfile => Some(thid.to_string()),
             ReplyKind::ElectionAnswer => Some(bare().to_string()),
         }
@@ -91,9 +88,7 @@ impl ReplyKind {
     /// through (VTI-KEY-163), so it is compared by DID.
     fn same_community(self, recorded: &str, from: &str) -> bool {
         match self {
-            ReplyKind::Renewal | ReplyKind::CommunityProfile | ReplyKind::PersonhoodChallenge => {
-                recorded == from
-            }
+            ReplyKind::Renewal | ReplyKind::CommunityProfile => recorded == from,
             ReplyKind::ElectionAnswer => vta_sdk::did_scid::same_reference(recorded, from),
         }
     }
@@ -112,12 +107,6 @@ pub enum Purpose {
     CommunityProfile,
     /// An election request.
     ElectionAnswer,
-    /// A personhood challenge `member_did` asked for.
-    PersonhoodChallenge {
-        /// The persona DID the challenge was asked for (and so the only one
-        /// its answer may be addressed to).
-        member_did: String,
-    },
 }
 
 impl Purpose {
@@ -128,9 +117,35 @@ impl Purpose {
             Purpose::Renewal { .. } => ReplyKind::Renewal,
             Purpose::CommunityProfile => ReplyKind::CommunityProfile,
             Purpose::ElectionAnswer => ReplyKind::ElectionAnswer,
-            Purpose::PersonhoodChallenge { .. } => ReplyKind::PersonhoodChallenge,
         }
     }
+}
+
+/// How long a personhood challenge request waits for its answer.
+const CHALLENGE_TTL: Duration = Duration::from_secs(600);
+/// The most personhood challenge requests outstanding at once.
+const CHALLENGE_CAPACITY: usize = 64;
+
+/// A personhood challenge we asked for: of which community, for which persona.
+#[derive(Debug)]
+struct ChallengeEntry {
+    community: String,
+    member_did: String,
+    at: Instant,
+}
+
+impl ChallengeEntry {
+    fn live(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.at) < CHALLENGE_TTL
+    }
+}
+
+/// A challenge request is sent with its document id as the DIDComm message id
+/// (`urn:uuid:<id>`), and the community may thread on either form, so it is
+/// keyed by the UUID, as a renewal is.
+fn challenge_key(thid: &str) -> Option<String> {
+    let bare = thid.strip_prefix("urn:uuid:").unwrap_or(thid);
+    Uuid::parse_str(bare).ok().map(|id| id.to_string())
 }
 
 #[derive(Debug)]
@@ -151,6 +166,8 @@ impl Entry {
 #[derive(Debug, Default)]
 pub struct PendingReplies {
     entries: HashMap<(ReplyKind, String), Entry>,
+    /// Personhood challenge requests, by UUID (SEC-4254 / OVT-D01).
+    challenges: HashMap<String, ChallengeEntry>,
 }
 
 impl PendingReplies {
@@ -240,23 +257,158 @@ impl PendingReplies {
         (entry.live(kind, now) && kind.same_community(&entry.community, community)).then_some(key)
     }
 
+    /// Record that the persona `member_did` asked `community` for a
+    /// personhood challenge threaded on `thid`, so its answer is admitted
+    /// (SEC-4254 / OVT-D01). Done before the send. Returns whether it was
+    /// recorded: not for a thread that is not a UUID, nor past
+    /// 64 outstanding.
+    pub fn record_personhood_challenge(
+        &mut self,
+        thid: &str,
+        community: &str,
+        member_did: &str,
+    ) -> bool {
+        self.record_personhood_challenge_at(thid, community, member_did, Instant::now())
+    }
+
+    fn record_personhood_challenge_at(
+        &mut self,
+        thid: &str,
+        community: &str,
+        member_did: &str,
+        now: Instant,
+    ) -> bool {
+        let Some(key) = challenge_key(thid) else {
+            return false;
+        };
+        self.challenges.retain(|_, e| e.live(now));
+        if self.challenges.len() >= CHALLENGE_CAPACITY {
+            return false;
+        }
+        self.challenges.insert(
+            key,
+            ChallengeEntry {
+                community: community.to_string(),
+                member_did: member_did.to_string(),
+                at: now,
+            },
+        );
+        true
+    }
+
+    /// Whether `thid` answers a personhood challenge request sent to
+    /// `community`, still waited for. Does not consume it, like
+    /// [`is_awaited`](Self::is_awaited).
+    #[must_use]
+    pub fn is_personhood_challenge_awaited(&self, community: &str, thid: &str) -> bool {
+        self.live_challenge(community, thid, Instant::now())
+            .is_some()
+    }
+
+    /// Take the personhood challenge request `thid` answers, if it was sent to
+    /// `community` and is still waited for, and return the persona DID that
+    /// asked. Consumes it. An answer from any other community leaves it
+    /// waiting.
+    pub fn take_personhood_challenge(&mut self, community: &str, thid: &str) -> Option<String> {
+        self.take_personhood_challenge_at(community, thid, Instant::now())
+    }
+
+    fn take_personhood_challenge_at(
+        &mut self,
+        community: &str,
+        thid: &str,
+        now: Instant,
+    ) -> Option<String> {
+        let key = self.live_challenge(community, thid, now)?;
+        self.challenges.remove(&key).map(|e| e.member_did)
+    }
+
+    /// Stop waiting on the personhood challenge request `thid`: its send failed.
+    pub fn forget_personhood_challenge(&mut self, thid: &str) {
+        if let Some(key) = challenge_key(thid) {
+            self.challenges.remove(&key);
+        }
+    }
+
+    fn live_challenge(&self, community: &str, thid: &str, now: Instant) -> Option<String> {
+        let key = challenge_key(thid)?;
+        let entry = self.challenges.get(&key)?;
+        (entry.live(now) && entry.community == community).then_some(key)
+    }
+
     /// How many requests are waited on (expired ones included until the next
     /// [`record`](Self::record) prunes them).
     #[must_use]
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.entries.len() + self.challenges.len()
     }
 
     /// Whether nothing is waited on.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.is_empty() && self.challenges.is_empty()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A personhood challenge answer is taken only from the community asked,
+    /// only once, on either form of the thread id, and hands back the persona
+    /// that asked (SEC-4254 / OVT-D01).
+    #[test]
+    fn a_personhood_challenge_is_bound_to_the_request_it_answers() {
+        let mut t = PendingReplies::new();
+        let id = Uuid::new_v4();
+        assert!(!t.record_personhood_challenge("not-a-uuid", VTC, MEMBER));
+        assert!(t.record_personhood_challenge(&id.to_string(), VTC, MEMBER));
+        assert!(!t.is_personhood_challenge_awaited("did:example:other", &id.to_string()));
+        assert!(t.is_personhood_challenge_awaited(VTC, &format!("urn:uuid:{id}")));
+        assert!(
+            t.take_personhood_challenge("did:example:other", &id.to_string())
+                .is_none()
+        );
+        assert_eq!(
+            t.take_personhood_challenge(VTC, &id.to_string()).as_deref(),
+            Some(MEMBER)
+        );
+        assert!(
+            t.take_personhood_challenge(VTC, &id.to_string()).is_none(),
+            "answered once"
+        );
+    }
+
+    /// A challenge request expires, is capped, and is forgotten on request;
+    /// none of it touches the other kinds.
+    #[test]
+    fn a_personhood_challenge_expires_caps_and_forgets() {
+        let mut t = PendingReplies::new();
+        let now = Instant::now();
+        let id = Uuid::new_v4().to_string();
+        assert!(t.record_personhood_challenge_at(&id, VTC, MEMBER, now));
+        assert!(
+            t.take_personhood_challenge_at(VTC, &id, now + CHALLENGE_TTL)
+                .is_none(),
+            "expired"
+        );
+        let mut t = PendingReplies::new();
+        for _ in 0..CHALLENGE_CAPACITY {
+            assert!(t.record_personhood_challenge_at(
+                &Uuid::new_v4().to_string(),
+                VTC,
+                MEMBER,
+                now
+            ));
+        }
+        assert!(!t.record_personhood_challenge_at(&id, VTC, MEMBER, now));
+        assert!(t.record(&Uuid::new_v4().to_string(), VTC, renewal()));
+        let mut t = PendingReplies::new();
+        assert!(t.record_personhood_challenge(&id, VTC, MEMBER));
+        t.forget_personhood_challenge(&format!("urn:uuid:{id}"));
+        assert!(!t.is_personhood_challenge_awaited(VTC, &id));
+        assert!(t.is_empty());
+    }
 
     const VTC: &str = "did:webvh:QmVtc:vtc.example";
     const MEMBER: &str = "did:example:member";

@@ -171,8 +171,8 @@ pub struct InboundEffects {
     /// Personhood challenges the community answered with. Display state with a
     /// ten-minute life — never persisted. Each answers a challenge request of
     /// ours, threads on it, and comes from the community it was asked of
-    /// (SEC-4254): `from` is that community.
-    pub personhood_challenges: Vec<ThreadedReply<crate::personhood::ChallengeReply>>,
+    /// (SEC-4254): the message's transport-authenticated sender.
+    pub personhood_challenges: Vec<crate::personhood::ChallengeReply>,
     /// Communities' answers to questions we put to them — a directory page, a
     /// stored profile, a resent grant, a manifest — for whoever is waiting.
     pub vetting_answers: Vec<crate::vetting::queries::CommunityAnswer>,
@@ -601,9 +601,8 @@ fn verification_job(
         // queued for that check on a challenge thread of ours from the
         // community asked (SEC-4254 / OVT-D01; `personhood_challenge`).
         Family::PersonhoodChallengeResponse => {
-            let awaited = challenge_thread(message).is_some_and(|thid| {
-                pending.is_awaited(ReplyKind::PersonhoodChallenge, from_did, &thid)
-            });
+            let awaited = challenge_thread(message)
+                .is_some_and(|thid| pending.is_personhood_challenge_awaited(from_did, &thid));
             if awaited { member_operational() } else { None }
         }
         Family::Notification
@@ -2343,7 +2342,7 @@ fn community_profile_response(config: &mut Config, cx: &mut Cx<'_>) -> Result<bo
 /// A challenge seeds the signed presentation the member sends next, to the
 /// party that sent the challenge. So it is taken only as the answer to a
 /// challenge request of ours (SEC-4254 / OVT-D01): threading on a request
-/// recorded in [`PendingReplies`] ([`ReplyKind::PersonhoodChallenge`]), from
+/// recorded in [`PendingReplies`] ([`PendingReplies::record_personhood_challenge`]), from
 /// the community that request went to, addressed to the persona that asked,
 /// and from a community that persona holds an Active membership with — and
 /// only as that community's signed operational document
@@ -2382,10 +2381,7 @@ fn personhood_challenge(
         }
         // Checked, not consumed, until the reply parses: an unusable reply on
         // the right thread must not cancel the genuine one still on its way.
-        if !cx
-            .pending
-            .is_awaited(ReplyKind::PersonhoodChallenge, &from_did, &thid)
-        {
+        if !cx.pending.is_personhood_challenge_awaited(&from_did, &thid) {
             warn!(vtc = %from_did, "personhood challenge reply we did not ask for — ignored");
             return Ok(false);
         }
@@ -2402,12 +2398,9 @@ fn personhood_challenge(
         };
         match crate::personhood::parse_challenge_reply(&message.body) {
             Ok(reply) => {
-                match cx
-                    .pending
-                    .take(ReplyKind::PersonhoodChallenge, &from_did, &thid)
-                {
+                match cx.pending.take_personhood_challenge(&from_did, &thid) {
                     // The signed recipient, too, is the persona that asked.
-                    Some(crate::pending_replies::Purpose::PersonhoodChallenge { member_did })
+                    Some(member_did)
                         if member_did == cx.recipient_did && member_did == verified.recipient() => {
                     }
                     _ => {
@@ -2424,12 +2417,7 @@ fn personhood_challenge(
                     "personhood challenge received",
                 );
                 commit_community_document(config, verified);
-                personhood_challenges.push(ThreadedReply {
-                    from: from_did.to_string(),
-                    issuer: Some(from_did.to_string()),
-                    thid,
-                    reply,
-                });
+                personhood_challenges.push(reply);
             }
             // Includes the match-code disagreement, which is a real finding
             // rather than a malformed message: it means this client and the

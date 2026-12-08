@@ -218,13 +218,27 @@ pub fn record_challenge_request(
     vtc_did: &str,
     member_did: &str,
 ) -> bool {
-    pending.record(
-        &request_id.to_string(),
-        vtc_did,
-        crate::pending_replies::Purpose::PersonhoodChallenge {
-            member_did: member_did.to_string(),
-        },
-    )
+    pending.record_personhood_challenge(&request_id.to_string(), vtc_did, member_did)
+}
+
+/// Ask the community for a personhood challenge
+/// (`vtc/members/personhood/challenge/0.1`) under a fresh request id, and
+/// return it.
+///
+/// Kept for compatibility within this release line. The reply to a request
+/// made this way is refused unless the caller records the returned id
+/// ([`record_challenge_request`]) before the reply arrives, which this
+/// cannot guarantee: use [`request_challenge_with_id`], recording first.
+///
+/// # Errors
+///
+/// As [`request_challenge_with_id`].
+pub async fn request_challenge(
+    route: &Route<'_>,
+    signer: &Secret,
+    subject_did: &str,
+) -> Result<Uuid, OpenVTCError> {
+    request_challenge_with_id(route, signer, subject_did, Uuid::new_v4()).await
 }
 
 /// Ask the community for a personhood challenge
@@ -252,7 +266,7 @@ pub fn record_challenge_request(
 /// `proofPurpose: authentication` — `vtc/members/personhood/challenge/0.1`
 /// declares `proof` REQUIRED — the same key and purpose
 /// [`assert_personhood`] signs the presentation with.
-pub async fn request_challenge(
+pub async fn request_challenge_with_id(
     route: &Route<'_>,
     signer: &Secret,
     subject_did: &str,
@@ -274,7 +288,7 @@ pub async fn request_challenge(
 }
 
 /// Build the signed `vtc/members/personhood/challenge/0.1` document —
-/// split out from [`request_challenge`] so the signing can be tested
+/// split out from [`request_challenge_with_id`] so the signing can be tested
 /// without a live [`Route`].
 async fn build_challenge_request(
     member_did: &str,

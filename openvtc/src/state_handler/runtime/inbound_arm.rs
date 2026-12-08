@@ -199,16 +199,18 @@ impl Runtime {
                 // persisted, and unconditionally — a reply that
                 // arrived is a reply the member should see whether
                 // or not the message also changed the config.
-                for threaded in personhood_challenges {
+                for reply in personhood_challenges {
                     // Core admitted it only as the answer to a challenge
                     // request of ours, signed by the community asked, for
                     // the persona that asked (SEC-4254 / OVT-D01): an
                     // unsolicited reply never gets here, so it cannot
                     // replace a live challenge or become the target of the
                     // assertion. The challenger is the community that
-                    // request went to, which is also `threaded.from`.
-                    let reply = threaded.reply;
-                    let vtc_did = threaded.from;
+                    // request went to: the transport-authenticated sender,
+                    // which core admitted it from.
+                    let Some(vtc_did) = authenticated.clone() else {
+                        continue;
+                    };
                     // The challenge belongs to the persona it was
                     // addressed to. Without one we cannot sign for
                     // it, so there is nothing to offer the member —

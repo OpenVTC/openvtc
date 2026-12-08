@@ -210,7 +210,7 @@ impl CommunityJob {
                 // The member asks for their own. An administrator minting one
                 // for somebody else is a community-side action, not something
                 // this client offers.
-                openvtc_core::personhood::request_challenge(
+                openvtc_core::personhood::request_challenge_with_id(
                     &route,
                     document_signer,
                     &self.member_did,
@@ -314,7 +314,7 @@ impl CommunityOutcome {
         if self.error.is_some()
             && let Some(id) = self.challenge_request
         {
-            pending_replies.forget(ReplyKind::PersonhoodChallenge, &id.to_string());
+            pending_replies.forget_personhood_challenge(&id.to_string());
         }
         // Set through a local rather than a long-lived `&mut` into `state`:
         // two of the arms also want to log, which needs `main_page` again.
@@ -699,7 +699,7 @@ mod tests {
                 &mut pending,
             );
             assert_eq!(
-                pending.is_awaited(ReplyKind::PersonhoodChallenge, &vtc, &id.to_string()),
+                pending.is_personhood_challenge_awaited(&vtc, &id.to_string()),
                 awaited,
                 "error: {error:?}"
             );
