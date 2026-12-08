@@ -72,10 +72,15 @@ crate is no longer part of this workspace.
 |---|---|---|---|---|---|
 | ≤ 0.6 | — | — | — | `0.6.0` | released from `main` by hand |
 | 0.7 | `release/0.7` | 2026-11-05 | 2026-11-05 | `0.7.0` | end of life (2026-11-25) |
-| 0.8 | `release/0.8` | 2026-11-24 | 2026-11-24 | `0.8.0` | supported (N-1) |
-| 0.9 | `release/0.9` | 2026-11-25 | 2026-11-25 | `0.9.0` | supported (N) |
+| 0.8 | `release/0.8` | 2026-11-24 | 2026-11-24 | `0.8.0` | end of life (2026-12-08) |
+| 0.9 | `release/0.9` | 2026-11-25 | 2026-11-25 | `0.9.0` | end of life (2026-12-08) |
 
 ## Support
+
+0.8 and 0.9 were ended early on 2026-12-08 instead of taking the SEC-4254
+backports (the publish-pipeline split, #651, and OVT-D01, #647): their release
+branches still carry the old publish workflow. Until the next release is cut,
+no line is supported; upgrade to it when it ships.
 
 The newest two GA releases (N and N-1) are supported. When a release goes GA,
 the release before N-1 reaches end of life. "Supported" means fixes for
