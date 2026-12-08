@@ -6,7 +6,7 @@
 //! I/O orchestration. The TUI's `process_inbound_message` orchestrator
 //! imports and calls them.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -67,108 +67,280 @@ pub fn build_didcomm_message(
 /// [`check_message_age`] would still accept it as fresh.
 pub const SEEN_MESSAGE_TTL_SECS: u64 = MAX_MESSAGE_AGE_SECS + MAX_FUTURE_SKEW_SECS;
 
+/// How many message IDs are remembered per sender. A sender that sends more
+/// inside the replay window forgets its own oldest; it cannot push out anyone
+/// else's.
+pub const SEEN_PER_SENDER_CAP: usize = 1024;
+
+/// How many message IDs are remembered in all. Reached only when many senders
+/// are busy at once; then expired entries go first, and after them the oldest
+/// entry of whichever sender holds the most.
+pub const SEEN_TOTAL_CAP: usize = 8192;
+
 /// One remembered inbound message ID, as persisted in the protected config.
 ///
 /// The ID is stored as a digest, not verbatim: the persisted size is fixed
 /// whatever a sender puts in its `id`, and the config does not keep a list of
-/// the IDs it has received.
+/// the IDs it has received or of who sent them.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SeenMessageId {
-    /// Hex SHA-256 (first 16 bytes) of the message ID.
+    /// Hex SHA-256 (first 16 bytes) of the sender and the message ID
+    /// together; for an entry written before entries were kept per sender
+    /// (`sender` absent), of the message ID alone.
     pub digest: String,
     /// Unix seconds after which the entry may be forgotten.
     pub until: u64,
+    /// Hex SHA-256 (first 16 bytes) of the authenticated sender's DID. Absent
+    /// on entries written before entries were kept per sender.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender: Option<String>,
 }
 
 /// Bounded, TTL-bounded cache of recently-seen inbound message IDs, used to
 /// drop replays.
+///
+/// Keyed by (authenticated sender, message ID) and bounded per sender
+/// (SEC-4254): a sender's IDs can only push out that sender's own older IDs,
+/// so an authenticated party flooding us with fresh IDs cannot make us forget
+/// someone else's message and accept its replay, and an ID one sender uses
+/// does not mark the same ID from another sender as a replay. At most
+/// [`SEEN_PER_SENDER_CAP`] entries per sender and [`SEEN_TOTAL_CAP`] in all;
+/// expired entries are always dropped before a live one is evicted.
 ///
 /// Persisted across restarts (SEC-4254, OVT-B009): the runtime restores it from
 /// [`crate::config::protected_config::ProtectedConfig::seen_message_ids`] and
 /// writes it back through [`SeenMessages::take_changes`], so a message
 /// re-sent after a restart — including one with no `created_time`, which the
 /// age gate cannot judge — is still refused for [`SEEN_MESSAGE_TTL_SECS`].
-/// At most `cap` (1024 by default) entries; the oldest go first.
+/// Entries persisted before the per-sender keying (ID digest only) are kept
+/// until they expire and still refuse that ID from anyone.
 pub struct SeenMessages {
-    cap: usize,
-    /// (digest, until), oldest first.
-    order: VecDeque<(String, u64)>,
-    set: HashSet<String>,
+    per_sender_cap: usize,
+    total_cap: usize,
+    /// Sender digest → (entry digest, until), oldest first.
+    senders: HashMap<String, VecDeque<(String, u64)>>,
+    /// Every entry digest held in `senders`.
+    keys: HashSet<String>,
+    /// Entries across all of `senders`.
+    len: usize,
+    /// No entry in `senders` expires before this (a lower bound).
+    next_expiry: u64,
+    /// Entries restored from before the per-sender keying: (ID digest,
+    /// until), oldest first. Never added to.
+    legacy: VecDeque<(String, u64)>,
+    legacy_keys: HashSet<String>,
     changed: bool,
 }
 
+fn hex16(bytes: &[u8]) -> String {
+    bytes[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The pre-per-sender digest: of the message ID alone.
 fn seen_digest(id: &str) -> String {
     use sha2::{Digest, Sha256};
-    let d = Sha256::digest(id.as_bytes());
-    d[..16].iter().map(|b| format!("{b:02x}")).collect()
+    hex16(&Sha256::digest(id.as_bytes()))
+}
+
+fn sender_digest(sender: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex16(&Sha256::digest(sender.as_bytes()))
+}
+
+/// Digest of (sender, ID), length-prefixed so no two pairs collide by
+/// concatenation.
+fn entry_digest(sender: &str, id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update((sender.len() as u64).to_be_bytes());
+    h.update(sender.as_bytes());
+    h.update(id.as_bytes());
+    hex16(&h.finalize())
+}
+
+fn is_digest(s: &str) -> bool {
+    s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 impl SeenMessages {
-    /// New cache with the default 1024-entry capacity.
+    /// New cache with the default limits ([`SEEN_PER_SENDER_CAP`],
+    /// [`SEEN_TOTAL_CAP`]).
     pub fn new() -> Self {
-        Self::with_capacity(1024)
+        Self::with_limits(SEEN_PER_SENDER_CAP, SEEN_TOTAL_CAP)
     }
 
-    /// New cache holding at most `cap` entries.
-    pub fn with_capacity(cap: usize) -> Self {
+    /// New cache holding at most `per_sender` entries for any one sender and
+    /// `total` in all (each at least 1).
+    pub fn with_limits(per_sender: usize, total: usize) -> Self {
         Self {
-            cap,
-            order: VecDeque::with_capacity(cap),
-            set: HashSet::with_capacity(cap),
+            per_sender_cap: per_sender.max(1),
+            total_cap: total.max(1),
+            senders: HashMap::new(),
+            keys: HashSet::new(),
+            len: 0,
+            next_expiry: u64::MAX,
+            legacy: VecDeque::new(),
+            legacy_keys: HashSet::new(),
             changed: false,
         }
     }
 
-    /// A default-capacity cache seeded with persisted entries, dropping the
-    /// expired ones (and anything beyond capacity, oldest first).
+    /// A default-limits cache seeded with persisted entries, dropping the
+    /// expired ones (and, past the limits, the oldest).
     pub fn restore(entries: &[SeenMessageId]) -> Self {
         Self::restore_at(entries, unix_now())
     }
 
     fn restore_at(entries: &[SeenMessageId], now: u64) -> Self {
-        let mut seen = Self::new();
+        Self::restore_with(Self::new(), entries, now)
+    }
+
+    fn restore_with(mut seen: Self, entries: &[SeenMessageId], now: u64) -> Self {
         let mut live: Vec<&SeenMessageId> = entries.iter().filter(|e| e.until > now).collect();
         live.sort_by_key(|e| e.until);
-        let skip = live.len().saturating_sub(seen.cap);
-        for e in live.into_iter().skip(skip) {
-            // A digest that is not ours (hand-edited, corrupt) is not
-            // remembered; it would never match anyway.
-            if e.digest.len() == 32 && seen.set.insert(e.digest.clone()) {
-                seen.order.push_back((e.digest.clone(), e.until));
+        // A digest that is not ours (hand-edited, corrupt) is not remembered;
+        // it would never match anyway.
+        for e in live.into_iter().filter(|e| is_digest(&e.digest)) {
+            match &e.sender {
+                Some(sender) if is_digest(sender) => {
+                    if !seen.keys.contains(&e.digest) {
+                        seen.insert(sender.clone(), e.digest.clone(), e.until);
+                    }
+                }
+                Some(_) => {}
+                None => {
+                    if seen.legacy_keys.insert(e.digest.clone()) {
+                        seen.legacy.push_back((e.digest.clone(), e.until));
+                    }
+                }
             }
         }
+        // The old cache held at most this many; keep the newest.
+        while seen.legacy.len() > SEEN_PER_SENDER_CAP {
+            if let Some((d, _)) = seen.legacy.pop_front() {
+                seen.legacy_keys.remove(&d);
+            }
+        }
+        seen.changed = false;
         seen
     }
 
-    /// Returns `true` if `id` was already present (i.e. caller should
-    /// reject as a replay). Otherwise records `id` and returns `false`.
-    pub fn observe(&mut self, id: &str) -> bool {
-        self.observe_at(id, unix_now())
+    /// Returns `true` if `id` from `sender` (the transport-authenticated
+    /// sender) was already seen, i.e. the caller should reject it as a
+    /// replay. Otherwise records it and returns `false`.
+    pub fn observe(&mut self, sender: &str, id: &str) -> bool {
+        self.observe_at(sender, id, unix_now())
     }
 
-    fn observe_at(&mut self, id: &str, now: u64) -> bool {
-        while let Some((_, until)) = self.order.front()
+    fn observe_at(&mut self, sender: &str, id: &str, now: u64) -> bool {
+        self.purge_expired(now);
+        if !self.legacy_keys.is_empty() && self.legacy_keys.contains(&seen_digest(id)) {
+            return true;
+        }
+        let digest = entry_digest(sender, id);
+        if self.keys.contains(&digest) {
+            return true;
+        }
+        self.insert(
+            sender_digest(sender),
+            digest,
+            now.saturating_add(SEEN_MESSAGE_TTL_SECS),
+        );
+        false
+    }
+
+    /// Record a new entry, making room within the limits first.
+    fn insert(&mut self, sender: String, digest: String, until: u64) {
+        let bucket = self.senders.entry(sender.clone()).or_default();
+        // A sender at its own limit forgets its own oldest.
+        while bucket.len() >= self.per_sender_cap {
+            match bucket.pop_front() {
+                Some((old, _)) => {
+                    self.keys.remove(&old);
+                    self.len -= 1;
+                }
+                None => break,
+            }
+        }
+        bucket.push_back((digest.clone(), until));
+        self.keys.insert(digest);
+        self.len += 1;
+        self.next_expiry = self.next_expiry.min(until);
+        self.changed = true;
+        // Over the total only once nothing expired is left to drop (expired
+        // entries went in `purge_expired`): evict from the busiest sender.
+        while self.len > self.total_cap {
+            if !self.evict_from_busiest(&sender) {
+                break;
+            }
+        }
+    }
+
+    /// Drop the oldest entry of the sender holding the most (ties: the one
+    /// whose oldest entry is oldest), never the entry `just_added` has just
+    /// recorded. `false` when there is nothing to drop.
+    fn evict_from_busiest(&mut self, just_added: &str) -> bool {
+        let Some(busiest) = self
+            .senders
+            .iter()
+            .filter(|(k, b)| b.len() > usize::from(k.as_str() == just_added))
+            .max_by(|(_, a), (_, b)| {
+                a.len().cmp(&b.len()).then_with(|| {
+                    // Older front first: reverse the `until` order.
+                    let fa = a.front().map_or(u64::MAX, |e| e.1);
+                    let fb = b.front().map_or(u64::MAX, |e| e.1);
+                    fb.cmp(&fa)
+                })
+            })
+            .map(|(k, _)| k.clone())
+        else {
+            return false;
+        };
+        let Some(bucket) = self.senders.get_mut(&busiest) else {
+            return false;
+        };
+        let Some((old, _)) = bucket.pop_front() else {
+            return false;
+        };
+        if bucket.is_empty() {
+            self.senders.remove(&busiest);
+        }
+        self.keys.remove(&old);
+        self.len -= 1;
+        true
+    }
+
+    /// Forget every entry whose window has passed.
+    fn purge_expired(&mut self, now: u64) {
+        while let Some((_, until)) = self.legacy.front()
             && *until <= now
         {
-            if let Some((digest, _)) = self.order.pop_front() {
-                self.set.remove(&digest);
+            if let Some((digest, _)) = self.legacy.pop_front() {
+                self.legacy_keys.remove(&digest);
                 self.changed = true;
             }
         }
-        let digest = seen_digest(id);
-        if self.set.contains(&digest) {
-            return true;
+        if now < self.next_expiry {
+            return;
         }
-        if self.order.len() >= self.cap
-            && let Some((evicted, _)) = self.order.pop_front()
-        {
-            self.set.remove(&evicted);
-        }
-        self.set.insert(digest.clone());
-        self.order
-            .push_back((digest, now.saturating_add(SEEN_MESSAGE_TTL_SECS)));
-        self.changed = true;
-        false
+        let mut next = u64::MAX;
+        let (keys, len, changed) = (&mut self.keys, &mut self.len, &mut self.changed);
+        self.senders.retain(|_, bucket| {
+            while let Some((_, until)) = bucket.front()
+                && *until <= now
+            {
+                if let Some((digest, _)) = bucket.pop_front() {
+                    keys.remove(&digest);
+                    *len -= 1;
+                    *changed = true;
+                }
+            }
+            if let Some((_, until)) = bucket.front() {
+                next = next.min(*until);
+            }
+            !bucket.is_empty()
+        });
+        self.next_expiry = next;
     }
 
     /// The entries to persist, if anything changed since the last call.
@@ -176,15 +348,24 @@ impl SeenMessages {
         if !std::mem::take(&mut self.changed) {
             return None;
         }
-        Some(
-            self.order
-                .iter()
-                .map(|(digest, until)| SeenMessageId {
+        let mut out: Vec<SeenMessageId> = self
+            .legacy
+            .iter()
+            .map(|(digest, until)| SeenMessageId {
+                digest: digest.clone(),
+                until: *until,
+                sender: None,
+            })
+            .chain(self.senders.iter().flat_map(|(sender, bucket)| {
+                bucket.iter().map(move |(digest, until)| SeenMessageId {
                     digest: digest.clone(),
                     until: *until,
+                    sender: Some(sender.clone()),
                 })
-                .collect(),
-        )
+            }))
+            .collect();
+        out.sort_by(|a, b| a.until.cmp(&b.until).then_with(|| a.digest.cmp(&b.digest)));
+        Some(out)
     }
 }
 
@@ -1773,38 +1954,105 @@ mod tests {
         m
     }
 
+    const ALICE: &str = "did:example:alice";
+    const MALLORY: &str = "did:example:mallory";
+
     #[test]
     fn seen_messages_marks_first_observation_unseen() {
-        let mut seen = SeenMessages::with_capacity(4);
-        assert!(!seen.observe("a"));
+        let mut seen = SeenMessages::with_limits(4, 16);
+        assert!(!seen.observe(ALICE, "a"));
     }
 
     #[test]
     fn seen_messages_detects_replay() {
-        let mut seen = SeenMessages::with_capacity(4);
-        assert!(!seen.observe("a"));
-        assert!(seen.observe("a"));
+        let mut seen = SeenMessages::with_limits(4, 16);
+        assert!(!seen.observe(ALICE, "a"));
+        assert!(seen.observe(ALICE, "a"));
     }
 
+    /// SEC-4254: the same id from another sender is a different message, so
+    /// one sender cannot burn an id another sender will use.
     #[test]
-    fn seen_messages_evicts_oldest_at_capacity() {
-        let mut seen = SeenMessages::with_capacity(2);
-        assert!(!seen.observe("a"));
-        assert!(!seen.observe("b"));
-        // "b" still in cache.
-        assert!(seen.observe("b"));
-        // "c" pushes "a" out.
-        assert!(!seen.observe("c"));
-        // "a" was evicted — observing again should report unseen.
-        assert!(!seen.observe("a"));
+    fn seen_messages_are_keyed_by_sender() {
+        let mut seen = SeenMessages::with_limits(4, 16);
+        assert!(!seen.observe(MALLORY, "a"));
+        assert!(
+            !seen.observe(ALICE, "a"),
+            "Alice's message is not Mallory's"
+        );
+        assert!(seen.observe(ALICE, "a"));
+        assert!(seen.observe(MALLORY, "a"));
+    }
+
+    /// A sender over its own limit forgets its own oldest id.
+    #[test]
+    fn seen_messages_evict_a_senders_own_oldest_at_its_limit() {
+        let mut seen = SeenMessages::with_limits(2, 16);
+        assert!(!seen.observe(ALICE, "a"));
+        assert!(!seen.observe(ALICE, "b"));
+        assert!(seen.observe(ALICE, "b"));
+        // "c" pushes Alice's "a" out.
+        assert!(!seen.observe(ALICE, "c"));
+        assert!(!seen.observe(ALICE, "a"), "Alice's oldest was forgotten");
+    }
+
+    /// SEC-4254: an authenticated sender flooding fresh ids cannot make us
+    /// forget another sender's message and accept its replay — neither at
+    /// its own limit nor at the total one.
+    #[test]
+    fn a_flooding_sender_cannot_evict_another_senders_ids() {
+        // Per-sender limit.
+        let mut seen = SeenMessages::with_limits(4, 1_000);
+        assert!(!seen.observe(ALICE, "genuine"));
+        for i in 0..500 {
+            assert!(!seen.observe(MALLORY, &format!("f{i}")));
+        }
+        assert!(seen.observe(ALICE, "genuine"), "replay still refused");
+
+        // Total limit: Mallory is always the busiest sender, so it is
+        // Mallory's entries that go.
+        let mut seen = SeenMessages::with_limits(64, 8);
+        assert!(!seen.observe(ALICE, "one"));
+        assert!(!seen.observe(ALICE, "two"));
+        for i in 0..500 {
+            assert!(!seen.observe(MALLORY, &format!("f{i}")));
+        }
+        assert!(seen.len <= 8, "bounded in total: {}", seen.len);
+        assert!(seen.observe(ALICE, "one"), "replay still refused");
+        assert!(seen.observe(ALICE, "two"), "replay still refused");
+    }
+
+    /// SEC-4254: at the total limit, expired entries go before any live one.
+    #[test]
+    fn expired_entries_are_evicted_before_live_ones() {
+        let t0 = 1_000;
+        let mut seen = SeenMessages::with_limits(8, 4);
+        // Alice's entry will have expired by `later`...
+        assert!(!seen.observe_at(ALICE, "old", t0));
+        // ...Mallory's three will not.
+        let soon = t0 + SEEN_MESSAGE_TTL_SECS - 1;
+        for id in ["m1", "m2", "m3"] {
+            assert!(!seen.observe_at(MALLORY, id, soon));
+        }
+        // At the limit: the new entry makes room by dropping the expired one,
+        // not by evicting a live one.
+        let later = t0 + SEEN_MESSAGE_TTL_SECS;
+        assert!(!seen.observe_at("did:example:bob", "new", later));
+        for id in ["m1", "m2", "m3"] {
+            assert!(seen.observe_at(MALLORY, id, later), "{id} still live");
+        }
+        assert!(
+            !seen.observe_at(ALICE, "old", later + 1),
+            "the expired entry is forgotten"
+        );
     }
 
     /// OVT-B009: the cache survives a restart through its persisted form, so
-    /// a replay after a restart is still refused.
+    /// a replay after a restart is still refused — by sender.
     #[test]
     fn seen_messages_survive_a_restart() {
-        let mut seen = SeenMessages::with_capacity(4);
-        assert!(!seen.observe_at("a", 1_000));
+        let mut seen = SeenMessages::with_limits(4, 16);
+        assert!(!seen.observe_at(ALICE, "a", 1_000));
         let persisted = seen.take_changes().expect("changed");
         assert!(
             seen.take_changes().is_none(),
@@ -1815,11 +2063,59 @@ mod tests {
             32,
             "stored as a digest, not the id"
         );
+        let sender = persisted[0].sender.as_deref().expect("per-sender entry");
+        assert_eq!(sender.len(), 32, "the sender is stored as a digest too");
+        assert!(!sender.contains("alice"));
 
         let mut restarted = SeenMessages::restore_at(&persisted, 2_000);
         assert!(
-            restarted.observe_at("a", 2_000),
+            restarted.observe_at(ALICE, "a", 2_000),
             "replay after restart refused"
+        );
+        assert!(!restarted.observe_at(MALLORY, "a", 2_000));
+    }
+
+    /// Entries persisted before the per-sender keying (an id digest only)
+    /// still refuse that id, from anyone, until they expire.
+    #[test]
+    fn entries_from_before_per_sender_keying_still_refuse_replays() {
+        let legacy = [SeenMessageId {
+            digest: seen_digest("a"),
+            until: 5_000,
+            sender: None,
+        }];
+        let mut seen = SeenMessages::restore_at(&legacy, 1_000);
+        assert!(seen.observe_at(ALICE, "a", 1_000));
+        assert!(seen.observe_at(MALLORY, "a", 1_000));
+        assert!(!seen.observe_at(ALICE, "b", 1_000));
+        // Written back as it was, beside the new entry.
+        let persisted = seen.take_changes().expect("changed");
+        assert!(
+            persisted
+                .iter()
+                .any(|e| e.sender.is_none() && e.digest == seen_digest("a"))
+        );
+        // Gone once its window has passed.
+        assert!(!seen.observe_at(ALICE, "a", 5_000));
+        let persisted = seen.take_changes().expect("changed");
+        assert!(persisted.iter().all(|e| e.sender.is_some()));
+    }
+
+    /// Persisted entries over the limits are cut back, keeping the newest.
+    #[test]
+    fn a_restore_keeps_within_the_limits() {
+        let mut big = SeenMessages::with_limits(10_000, 10_000);
+        for i in 0..(SEEN_PER_SENDER_CAP + 10) {
+            big.observe_at(MALLORY, &format!("m{i}"), 1_000 + i as u64);
+        }
+        let persisted = big.take_changes().expect("changed");
+        let restored = SeenMessages::restore_at(&persisted, 1_000);
+        assert_eq!(restored.len, SEEN_PER_SENDER_CAP);
+        let mut restored = restored;
+        assert!(restored.observe_at(MALLORY, &format!("m{}", SEEN_PER_SENDER_CAP + 9), 1_000));
+        assert!(
+            !restored.observe_at(MALLORY, "m0", 1_000),
+            "the oldest went"
         );
     }
 
@@ -1827,12 +2123,15 @@ mod tests {
     /// while running, so the persisted set stays bounded in time as well as size.
     #[test]
     fn seen_messages_expire_after_the_window() {
-        let mut seen = SeenMessages::with_capacity(4);
-        assert!(!seen.observe_at("a", 1_000));
+        let mut seen = SeenMessages::with_limits(4, 16);
+        assert!(!seen.observe_at(ALICE, "a", 1_000));
         let persisted = seen.take_changes().expect("changed");
         let later = 1_000 + SEEN_MESSAGE_TTL_SECS;
-        assert!(SeenMessages::restore_at(&persisted, later).order.is_empty());
-        assert!(!seen.observe_at("a", later), "expired entry is forgotten");
+        assert_eq!(SeenMessages::restore_at(&persisted, later).len, 0);
+        assert!(
+            !seen.observe_at(ALICE, "a", later),
+            "expired entry is forgotten"
+        );
     }
 
     #[test]
