@@ -1116,6 +1116,43 @@ mod tests {
         ));
     }
 
+    /// Work a job runs through `run_to_completion` — the did-git-sign
+    /// credential rotation, whose last step revokes the credential it
+    /// replaced — finishes even when the watchdog aborts the job waiting on
+    /// it (SEC-4254): the old credential is still revoked.
+    #[tokio::test]
+    async fn work_run_to_completion_outlives_a_watchdog_abort() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<DispatchOutcome>();
+        let (revoked_tx, revoked_rx) = tokio::sync::oneshot::channel::<()>();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        spawn_dispatch_with_watchdog(
+            tx,
+            DispatchDomain::GitWorkspace,
+            true,
+            std::time::Duration::from_millis(50),
+            async move {
+                // Still "installing" when the watchdog fires; "revokes" only
+                // once released, after the job has been aborted.
+                let rotation = async move {
+                    let _ = release_rx.await;
+                    let _ = revoked_tx.send(());
+                };
+                let _ = crate::state_handler::repos_workspace::run_to_completion(rotation).await;
+                DispatchOutcome::Panicked(DispatchDomain::GitWorkspace)
+            },
+        );
+        let outcome = rx.recv().await.expect("an outcome must be delivered");
+        assert!(matches!(
+            outcome,
+            DispatchOutcome::TimedOut(DispatchDomain::GitWorkspace)
+        ));
+        release_tx.send(()).expect("the rotation is still running");
+        tokio::time::timeout(std::time::Duration::from_secs(5), revoked_rx)
+            .await
+            .expect("the rotation must finish after the abort")
+            .expect("the revocation ran");
+    }
+
     /// A job that never finishes is aborted at the watchdog and reported as
     /// timed out for its own domain, and applying that frees the domain with a
     /// visible "timed out" line (OVT-B013).

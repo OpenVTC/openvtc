@@ -742,6 +742,46 @@ pub(crate) async fn set_up_identity(
         "openvtc has no session with its VTA right now, so it cannot grant did-git-sign a \
          credential — try again once it reconnects",
     )?;
+    // From the grant on, the rotation runs to its end even if this job does
+    // not: the dispatch watchdog aborts a job that outlives it (OVT-B013), and
+    // a Clone job can spend most of that on the clone. Aborted between
+    // installing the new credential and revoking the one it replaced, the old
+    // credential would stay able to sign with nobody told; aborted between the
+    // grant and the install, a grant would be left behind (SEC-4254). A
+    // spawned task is not cancelled when the job awaiting it is, and every
+    // step in it is bounded by its own timeout.
+    run_to_completion(rotate_credential(
+        client.clone(),
+        signer.clone(),
+        endpoint.clone(),
+        top_context_id.to_string(),
+        own_did.to_string(),
+    ))
+    .await?
+}
+
+/// Run `fut` on a task of its own and wait for it. Dropping the waiter — a
+/// job aborted at the dispatch watchdog — stops the wait, not the work.
+pub(crate) async fn run_to_completion<T: Send + 'static>(
+    fut: impl std::future::Future<Output = T> + Send + 'static,
+) -> Result<T, String> {
+    tokio::spawn(fut)
+        .await
+        .map_err(|e| format!("the job stopped unexpectedly: {e}"))
+}
+
+/// Grant did-git-sign a new credential, prove and store it, then revoke the
+/// credential it replaced. Owns everything it uses, so it can run detached
+/// ([`run_to_completion`]).
+async fn rotate_credential(
+    client: VtaClient,
+    signer: PersonaSigner,
+    endpoint: VtaEndpoint,
+    top_context_id: String,
+    own_did: String,
+) -> Result<IdentitySetUp, String> {
+    let (client, signer, endpoint) = (&client, &signer, &endpoint);
+    let (top_context_id, own_did) = (top_context_id.as_str(), own_did.as_str());
     let cred = SignerCredential::generate().map_err(|e| e.to_string())?;
     git_signing::grant_signer(client, &cred, signer, endpoint, top_context_id)
         .await
