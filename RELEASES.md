@@ -153,7 +153,8 @@ is stored anywhere. Every pending crate is verify-built first (`cargo package
 dependency build scripts run there. Only then does the `publish` job — the one
 job with `id-token: write` and the `release` environment — mint a fresh
 30-minute token per crate and upload it with `cargo publish --no-verify`
-(nothing is compiled in that job); a failed upload is retried with a new token.
+(nothing is compiled in that job, and its `RUSTC=/bin/false` makes any attempt
+to compile fail); a failed upload is retried with a new token.
 
 **A new crate** cannot be published this way: Trusted Publishing can only
 publish to a crate that already exists and names this workflow as a trusted
