@@ -323,14 +323,8 @@ async fn ask(
         openvtc_core::config::KeyBackend::Bip32 { .. } => None,
     };
     // Listen first, so a fast answer is not stored unread at the mediator.
-    let (service, mut event_rx) = headless::start_messaging(config, vta.as_ref()).await;
+    let (service, tdk, mut event_rx) = headless::start_messaging(config, tdk, vta.as_ref()).await;
     let result = async {
-        // Outbound TSP must share the listener's relationship store.
-        let tdk = service
-            .tsp_store()
-            .adopt_into(tdk.clone())
-            .await
-            .unwrap_or_else(|_| tdk.clone());
         progress("Connecting to the mediator…");
         headless::connect_persona(&service, config, &tdk, target.persona, CONNECT_WINDOW).await?;
 
