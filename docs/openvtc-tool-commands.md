@@ -162,6 +162,7 @@ openvtc community join <COMMUNITY_DID> [options]
 | --- | --- |
 | `--persona <NAME>` | Join as this persona: its DID, label or agent name. |
 | `--new-persona <NAME>` | Create a new persona with this label and join as it. |
+| `--persona-path <PATH>` | With `--new-persona`: the persona's `did:webvh` path, e.g. `alice`, instead of one the hosting server assigns. |
 | `--accept-directory <DIGEST>` | Accept the community's member-directory statement with this digest. The statement and digest are printed when the community needs it. |
 | `--wait <DURATION>` | How long to wait for the verdict, e.g. `90s`, `30m`, `2h` (default `30m`). |
 
