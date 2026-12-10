@@ -31,6 +31,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`openvtc community join` hears the community's answer over TSP.** The command sent the
+  join request with one TSP relationship store and listened with another, so the verdict and
+  the membership credential were discarded and the join stayed Pending after an administrator
+  admitted it. The sender and the listeners now share one store, as in the TUI. A join left
+  Pending by this recovers when the command is run again with `--persona`.
+
 - **First-time setup no longer stops at "This Trust Context is already in use"**
   ([#632](https://github.com/OpenVTC/openvtc/issues/632)). The context probe counted every
   DID in the context, including the `did:key` admin identity setup had just rotated into

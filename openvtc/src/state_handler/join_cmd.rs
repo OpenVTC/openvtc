@@ -116,7 +116,7 @@ pub async fn run(args: &ArgMatches, deferred: DeferredLoad, vic: Option<Value>) 
     if tdk.atm.is_none() {
         bail!("messaging is unavailable, so the join request cannot be sent");
     }
-    let (messaging, mut events) = headless::start_messaging(&config, Some(&admin)).await;
+    let (messaging, tdk, mut events) = headless::start_messaging(&config, &tdk, Some(&admin)).await;
 
     let job = Job {
         tdk: &tdk,
@@ -735,6 +735,8 @@ impl Job<'_> {
             "stored {}, already held {}, failed {}, unverified {}",
             report.stored, report.already_held, report.failed, report.unverified
         ));
+        // A verdict can end the wait before the dirty signal is drained.
+        config.private.tsp_relationships = self.messaging.tsp_store().snapshot().await;
         save(config, self.profile)?;
         println!("membership: Active in {vtc_did} as {persona_did}");
         Ok(())
@@ -801,6 +803,45 @@ fn note_verdict(message: &Message) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The join sends with the TDK `start_messaging` returns: it records TSP
+    /// relationships where the listeners read them; the one given does not.
+    #[tokio::test]
+    async fn join_sender_shares_the_listeners_relationship_store() {
+        use affinidi_tdk::common::profiles::TDKProfile;
+        use affinidi_tdk::messaging::profiles::ATMProfile;
+        use affinidi_tdk::messaging::protocols::tsp::{ControlMessage, RelationshipState};
+
+        use crate::state_handler::dispatch_util::{test_config, test_tdk};
+
+        const US: &str = "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK";
+        const THEM: &str = "did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH";
+        const MEDIATOR: &str = "did:key:z6Mkf5rGMoatrSj1f4CyvuHBeXJELe9RPdzo2PKGNCKVtZxP";
+        let given = test_tdk().await;
+        let (messaging, returned, _events) =
+            headless::start_messaging(&test_config(), &given, None).await;
+
+        for (tdk, expected) in [
+            (&given, RelationshipState::None),
+            (&returned, RelationshipState::InviteReceived),
+        ] {
+            let atm = tdk.atm.clone().expect("atm");
+            let profile = TDKProfile::new("p", US, Some(MEDIATOR), vec![]);
+            let profile = ATMProfile::from_tdk_profile(&atm, &profile)
+                .await
+                .expect("profile");
+            atm.tsp()
+                .record_incoming_control(
+                    &std::sync::Arc::new(profile),
+                    THEM,
+                    &ControlMessage::invite(),
+                )
+                .await
+                .expect("record");
+            assert_eq!(messaging.tsp_store().state_for(US, THEM).await, expected);
+        }
+        messaging.shutdown().await;
+    }
 
     #[test]
     fn join_command_parses() {
