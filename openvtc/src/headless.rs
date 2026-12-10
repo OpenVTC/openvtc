@@ -97,15 +97,20 @@ pub async fn load_account(
 }
 
 /// A messaging runtime with no listeners yet, holding the account's TSP
-/// relationships. Shut it down with [`Messaging::shutdown`] — before `vta`, which
-/// releases the collection claims its persona sockets were connected under.
+/// relationships, and `tdk` sending under those same relationships. Shut it
+/// down with [`Messaging::shutdown`] — before `vta`, which releases the
+/// collection claims its persona sockets were connected under.
+///
+/// Send with the returned TDK: a peer's TSP replies are readable only when the
+/// sending ATM and the listeners record into one relationship store.
 ///
 /// `vta` is the session those claims are made at (VTI-NTF-083): a persona whose
 /// keys the VTA holds connects only once it grants one.
 pub async fn start_messaging(
     config: &Config,
+    tdk: &TDK,
     vta: Option<&vta_sdk::client::VtaClient>,
-) -> (Messaging, UnboundedReceiver<DIDCommEvent>) {
+) -> (Messaging, TDK, UnboundedReceiver<DIDCommEvent>) {
     let (event_tx, events) = unbounded_channel();
     // Shut down explicitly; the token is never cancelled.
     let messaging =
@@ -115,7 +120,16 @@ pub async fn start_messaging(
         .tsp_store()
         .hydrate(&config.private.tsp_relationships)
         .await;
-    (messaging, events)
+    let tdk = match messaging.tsp_store().adopt_into(tdk.clone()).await {
+        Ok(adopted) => adopted,
+        Err(e) => {
+            warn(format!(
+                "replies over TSP may go unread: the relationship store is not shared ({e})"
+            ));
+            tdk.clone()
+        }
+    };
+    (messaging, tdk, events)
 }
 
 /// Bring the persona's mediator socket up, so its replies are streamed.
