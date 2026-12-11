@@ -53,7 +53,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::git_workspace::{CloneProtocol, RepoCoords};
+use crate::git_workspace::{CloneFrontend, CloneProtocol, RepoCoords};
 
 /// The longest a `gh` call may run (R1.2). `gh auth status` checks every
 /// account's token against the forge, so it is a network call.
@@ -209,12 +209,14 @@ impl ForgeCredential {
     ///
     /// # Errors
     ///
-    /// A sentence naming what is missing.
-    pub fn check(&self, host: &str) -> Result<(), String> {
+    /// A sentence naming what is missing, and what to do about it in `frontend`.
+    pub fn check(&self, host: &str, frontend: CloneFrontend) -> Result<(), String> {
         match self {
             ForgeCredential::GitDefault => Ok(()),
             ForgeCredential::SshKey { path } => validate_key_path(path).map(|_| ()),
-            ForgeCredential::GhAccount { login, .. } => gh_check_account(host, login, GH_TIMEOUT),
+            ForgeCredential::GhAccount { login, .. } => {
+                gh_check_account(host, login, GH_TIMEOUT, frontend)
+            }
         }
     }
 }
@@ -811,6 +813,7 @@ pub fn gh_fork_for_push(
             &String::from_utf8_lossy(&out.stderr),
             &coords.host,
             login,
+            CloneFrontend::Tui,
         ));
     }
     let token = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -860,16 +863,25 @@ pub fn gh_fork_for_push(
 }
 
 /// Explain a failed `gh auth token --user`.
-fn explain_gh_token_failure(stderr: &str, host: &str, login: &str) -> String {
+fn explain_gh_token_failure(
+    stderr: &str,
+    host: &str,
+    login: &str,
+    frontend: CloneFrontend,
+) -> String {
     if stderr.contains("unknown flag") {
         return "this gh cannot choose between accounts; update gh to 2.40 or later, or use an \
                 SSH key for this repository."
             .into();
     }
     if stderr.contains("no oauth token") || stderr.contains("not logged") {
+        let other = match frontend {
+            CloneFrontend::Tui => ", or choose another account (f)",
+            CloneFrontend::Headless => "",
+        };
         return format!(
             "gh has no account {login} logged in on {host}. Log it in with `gh auth login \
-             --hostname {host}`, or choose another account (f)."
+             --hostname {host}`{other}."
         );
     }
     let last = stderr
@@ -886,7 +898,12 @@ fn explain_gh_token_failure(stderr: &str, host: &str, login: &str) -> String {
 /// # Errors
 ///
 /// A sentence: gh missing, too old, the account not logged in, or no answer.
-pub fn gh_check_account(host: &str, login: &str, timeout: Duration) -> Result<(), String> {
+pub fn gh_check_account(
+    host: &str,
+    login: &str,
+    timeout: Duration,
+    frontend: CloneFrontend,
+) -> Result<(), String> {
     if !valid_login(login) {
         return Err(format!("'{login}' is not a forge login openvtc will use."));
     }
@@ -899,12 +916,19 @@ pub fn gh_check_account(host: &str, login: &str, timeout: Duration) -> Result<()
             &String::from_utf8_lossy(&out.stderr),
             host,
             login,
+            frontend,
         )),
-        Err(RunError::NotInstalled) => Err(
-            "gh is not installed (or not on PATH), so its accounts cannot be used. Install the \
-             GitHub CLI, or choose an SSH key (f)."
-                .into(),
-        ),
+        Err(RunError::NotInstalled) => Err(match frontend {
+            CloneFrontend::Tui => {
+                "gh is not installed (or not on PATH), so its accounts cannot be used. Install \
+                 the GitHub CLI, or choose an SSH key (f)."
+            }
+            CloneFrontend::Headless => {
+                "gh is not installed (or not on PATH), so its accounts cannot be used. Install \
+                 the GitHub CLI."
+            }
+        }
+        .into()),
         Err(RunError::TimedOut) => Err(format!(
             "gh did not answer within {} seconds.",
             timeout.as_secs()
@@ -1327,13 +1351,24 @@ mod tests {
 
     #[test]
     fn gh_token_failures_say_what_to_do() {
-        let none = explain_gh_token_failure(
-            "no oauth token found for github.com account bob",
+        // Only the panel can choose another account (f).
+        for (frontend, key) in [(CloneFrontend::Tui, true), (CloneFrontend::Headless, false)] {
+            let none = explain_gh_token_failure(
+                "no oauth token found for github.com account bob",
+                "github.com",
+                "bob",
+                frontend,
+            );
+            assert!(none.contains("no account bob logged in"), "{none}");
+            assert!(none.contains("gh auth login"), "{none}");
+            assert_eq!(none.contains("(f)"), key, "{none}");
+        }
+        let old = explain_gh_token_failure(
+            "unknown flag: --user",
             "github.com",
             "bob",
+            CloneFrontend::Tui,
         );
-        assert!(none.contains("no account bob logged in"), "{none}");
-        let old = explain_gh_token_failure("unknown flag: --user", "github.com", "bob");
         assert!(old.contains("2.40"), "{old}");
     }
 

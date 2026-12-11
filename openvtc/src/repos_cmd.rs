@@ -19,8 +19,11 @@ use console::style;
 use openvtc_core::capabilities::{correlation_thread, parse_envelope_document};
 use openvtc_core::config::Config;
 use openvtc_core::didcomm::{self, DIDCommEvent, Messaging};
+use openvtc_core::forge_credential::ForgeCredential;
 use openvtc_core::git_ns::{self, GitRight, Reply, Request};
-use openvtc_core::git_workspace::{self, CLONE_TIMEOUT, RepoCoords, WorkspaceSettings};
+use openvtc_core::git_workspace::{
+    self, CLONE_TIMEOUT, CloneFrontend, CloneProtocol, RepoCoords, WorkspaceSettings,
+};
 use openvtc_core::messaging::SeenMessages;
 use openvtc_core::pending_replies::PendingReplies;
 use tokio::sync::mpsc;
@@ -65,6 +68,15 @@ pub fn command() -> Command {
                         .long("dir")
                         .value_name("PATH")
                         .help("Where to clone it (default: the workspace root's layout)"),
+                    Arg::new("protocol")
+                        .long("protocol")
+                        .value_name("PROTOCOL")
+                        .value_parser(["ssh", "https"])
+                        .help(
+                            "Clone over ssh or https, this once (default: the workspace's \
+                             choice, else gh's setting, else https). Refused when the forge \
+                             account chosen for the repository only works over the other.",
+                        ),
                     community,
                 ]),
         )
@@ -130,6 +142,9 @@ async fn clone(args: &ArgMatches, deferred: DeferredLoad) -> Result<()> {
     let dir = args
         .get_one::<String>("dir")
         .map(|d| git_workspace::expand_tilde(d));
+    let wanted = args
+        .get_one::<String>("protocol")
+        .and_then(|p| CloneProtocol::from_gh(p));
 
     let (mut config, tdk) = load(deferred).await?;
     let target = pick(
@@ -165,22 +180,26 @@ async fn clone(args: &ArgMatches, deferred: DeferredLoad) -> Result<()> {
         .clone()
         .unwrap_or_else(|| coords.default_path(&settings.root));
     let credential = settings.credential_for(&target.vtc_did, &coords).credential;
-    progress(format!(
-        "Cloning into {} ({})…",
-        git_workspace::display_path(&dest),
-        credential.label()
-    ));
-    let (vtc, c, d, s) = (
+    check_protocol(wanted, &credential)?;
+    let (vtc, c, d, mut s) = (
         target.vtc_did.clone(),
         coords.clone(),
         dest.clone(),
         settings.clone(),
     );
+    // On the copy only: `--protocol` is for this clone, and is not saved.
+    s.protocol = wanted.or(s.protocol);
     tokio::task::spawn_blocking(move || -> Result<(), String> {
         // A missing key or a logged-out gh account, said before git runs.
-        credential.check(&c.host)?;
+        credential.check(&c.host, CloneFrontend::Headless)?;
         let gh = openvtc_core::forge_credential::forge_facts(&c.host).gh_protocol;
         let (protocol, _) = s.protocol_for(&vtc, &c, gh);
+        progress(format!(
+            "Cloning into {} ({}, over {})…",
+            git_workspace::display_path(&d),
+            credential.label(),
+            protocol.label()
+        ));
         let author = match credential.author(&c.host) {
             Some(Ok(a)) => Some(a),
             Some(Err(e)) => {
@@ -196,6 +215,7 @@ async fn clone(args: &ArgMatches, deferred: DeferredLoad) -> Result<()> {
             author.as_ref(),
             &d,
             CLONE_TIMEOUT,
+            CloneFrontend::Headless,
         )
     })
     .await
@@ -243,6 +263,24 @@ fn pick(config: &Config, wanted: Option<&str>) -> Result<Membership> {
     let m = headless::pick_community(config, wanted)?;
     progress(format!("Community: {} ({})", m.label, m.vtc_did));
     Ok(m)
+}
+
+/// Refuse a `--protocol` the forge account cannot use: an account works over
+/// one protocol only, so it would win and the option would be ignored.
+fn check_protocol(wanted: Option<CloneProtocol>, credential: &ForgeCredential) -> Result<()> {
+    if let Some(p) = wanted
+        && credential.protocol(p) != p
+    {
+        bail!(
+            "`--protocol {}` cannot be used here: the forge account chosen for this \
+             repository ({}) only works over {}. Leave the option out, or choose another \
+             account in the Repos panel.",
+            p.label().to_lowercase(),
+            credential.label(),
+            credential.protocol(p).label()
+        );
+    }
+    Ok(())
 }
 
 fn workspace_settings(profile: &str) -> WorkspaceSettings {
@@ -556,5 +594,33 @@ mod tests {
             sign.get_one::<String>("path").map(String::as_str),
             Some("/tmp/x")
         );
+    }
+
+    #[test]
+    fn a_one_off_protocol_never_overrides_the_forge_account() {
+        use super::{CloneProtocol, ForgeCredential, check_protocol};
+        let clone = |p: &str| {
+            crate::cli::cli().try_get_matches_from([
+                "openvtc",
+                "repo",
+                "clone",
+                "gitlab.com/acme/experiments/widgets",
+                "--protocol",
+                p,
+            ])
+        };
+        assert!(clone("ssh").is_ok());
+        assert!(clone("git").is_err(), "only ssh and https");
+
+        let gh = ForgeCredential::gh("alice".into());
+        for (wanted, credential, ok) in [
+            (None, &gh, true),
+            (Some(CloneProtocol::Https), &gh, true),
+            (Some(CloneProtocol::Ssh), &gh, false),
+            (Some(CloneProtocol::Ssh), &ForgeCredential::GitDefault, true),
+        ] {
+            let checked = check_protocol(wanted, credential);
+            assert_eq!(checked.is_ok(), ok, "{wanted:?}: {checked:?}");
+        }
     }
 }

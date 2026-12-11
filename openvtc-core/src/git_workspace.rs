@@ -876,9 +876,23 @@ pub fn inspect(path: &Path, coords: &RepoCoords) -> CheckoutFacts {
 // Cloning
 // ****************************************************************************
 
+/// Where a clone was asked for, so a failure names remedies that exist there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloneFrontend {
+    /// The Repos panel: remedies are its keys.
+    Tui,
+    /// `openvtc repo clone`: remedies are its options.
+    Headless,
+}
+
 /// Why a clone failed, in words that say what to do — told apart by what git
 /// printed, so an auth refusal never reads as a network fault (R6.4).
-fn explain_clone_failure(stderr: &str, protocol: CloneProtocol) -> String {
+fn explain_clone_failure(
+    stderr: &str,
+    protocol: CloneProtocol,
+    credential: &ForgeCredential,
+    frontend: CloneFrontend,
+) -> String {
     let lower = stderr.to_ascii_lowercase();
     let last = stderr
         .lines()
@@ -891,20 +905,49 @@ fn explain_clone_failure(stderr: &str, protocol: CloneProtocol) -> String {
         || lower.contains("authentication failed")
         || lower.contains("terminal prompts disabled")
     {
-        return match protocol {
-            CloneProtocol::Https => "the forge asked for credentials, and openvtc cannot prompt \
+        return match (protocol, frontend) {
+            (CloneProtocol::Https, CloneFrontend::Tui) => {
+                "the forge asked for credentials, and openvtc cannot prompt \
                  for them. Choose a forge account for this repository (f), configure a git \
                  credential helper for this forge, or switch the workspace to SSH (w)."
-                .into(),
-            CloneProtocol::Ssh => format!("the forge refused the credentials: {last}"),
+                    .into()
+            }
+            (CloneProtocol::Https, CloneFrontend::Headless) => match credential {
+                // A gh account only works over HTTPS: `--protocol ssh` would be refused.
+                ForgeCredential::GhAccount { .. } => format!(
+                    "the forge refused {} ({last}). Log it in again with `gh auth login`, \
+                     and check it can see this repository.",
+                    credential.label()
+                ),
+                _ => "the forge asked for credentials, and openvtc cannot prompt \
+                      for them. Configure a git credential helper for this forge, or clone \
+                      over SSH with `--protocol ssh`."
+                    .into(),
+            },
+            (CloneProtocol::Ssh, _) => format!("the forge refused the credentials: {last}"),
         };
     }
     if lower.contains("permission denied (publickey)") || lower.contains("host key verification") {
-        return format!(
-            "SSH was refused ({last}). Load a key your forge account knows into ssh-agent, \
-             choose the key for this repository (f), accept the host key once with \
-             `ssh -T git@<forge>`, or switch the workspace to HTTPS (w)."
-        );
+        return match frontend {
+            CloneFrontend::Tui => format!(
+                "SSH was refused ({last}). Load a key your forge account knows into ssh-agent, \
+                 choose the key for this repository (f), accept the host key once with \
+                 `ssh -T git@<forge>`, or switch the workspace to HTTPS (w)."
+            ),
+            CloneFrontend::Headless => match credential {
+                // An SSH key only works over SSH: `--protocol https` would be refused.
+                ForgeCredential::SshKey { .. } => format!(
+                    "SSH was refused ({last}). Check your forge account knows {}, and accept \
+                     the host key once with `ssh -T git@<forge>`.",
+                    credential.label()
+                ),
+                _ => format!(
+                    "SSH was refused ({last}). Load a key your forge account knows into \
+                     ssh-agent, accept the host key once with `ssh -T git@<forge>`, or clone \
+                     over HTTPS with `--protocol https`."
+                ),
+            },
+        };
     }
     if lower.contains("repository not found") || lower.contains("not found") {
         return format!(
@@ -941,7 +984,7 @@ fn free_for_clone(dir: &Path) -> bool {
 ///
 /// # Errors
 ///
-/// A sentence saying why, and what to do about it.
+/// A sentence saying why, and what to do about it in `frontend`.
 pub fn clone_repo(
     coords: &RepoCoords,
     protocol: CloneProtocol,
@@ -949,13 +992,21 @@ pub fn clone_repo(
     author: Option<&forge_credential::CommitAuthor>,
     dest: &Path,
     timeout: Duration,
+    frontend: CloneFrontend,
 ) -> Result<(), String> {
     if !free_for_clone(dest) {
-        return Err(format!(
-            "{} already exists and is not empty. If it is a checkout of this repository, \
-             use it instead (u).",
-            display_path(dest)
-        ));
+        let at = display_path(dest);
+        return Err(match frontend {
+            CloneFrontend::Tui => format!(
+                "{at} already exists and is not empty. If it is a checkout of this repository, \
+                 use it instead (u)."
+            ),
+            CloneFrontend::Headless => format!(
+                "{at} already exists and is not empty. Clone into another directory with \
+                 `--dir`; if it is a checkout of this repository, `openvtc repo sign {at}` \
+                 sets up signing there."
+            ),
+        });
     }
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)
@@ -1022,7 +1073,7 @@ pub fn clone_repo(
                     "the clone took longer than {} minutes and was stopped",
                     timeout.as_secs() / 60
                 ),
-                Some(_) => explain_clone_failure(&stderr, protocol),
+                Some(_) => explain_clone_failure(&stderr, protocol, credential, frontend),
             })
         }
     }
@@ -1546,19 +1597,52 @@ mod tests {
 
     #[test]
     fn clone_failures_say_what_to_do() {
-        let https = explain_clone_failure(
-            "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
-            CloneProtocol::Https,
-        );
-        assert!(https.contains("credential helper"), "{https}");
-        let ssh = explain_clone_failure(
-            "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote",
-            CloneProtocol::Ssh,
-        );
-        assert!(ssh.contains("ssh-agent"), "{ssh}");
+        let none = ForgeCredential::GitDefault;
+        let gh = ForgeCredential::gh("alice".into());
+        let key = ForgeCredential::SshKey {
+            path: PathBuf::from("/k/id_x"),
+        };
+        // Each front end is told its own remedies: panel keys, or options.
+        for (frontend, keys) in [(CloneFrontend::Tui, true), (CloneFrontend::Headless, false)] {
+            // An account fixes the protocol, so headless never offers the other one.
+            for (credential, fixed) in [(&none, false), (&gh, true)] {
+                let https = explain_clone_failure(
+                    "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+                    CloneProtocol::Https,
+                    credential,
+                    frontend,
+                );
+                assert_eq!(
+                    https.contains("(w)") && https.contains("(f)"),
+                    keys,
+                    "{https}"
+                );
+                assert_eq!(
+                    https.contains("credential helper"),
+                    keys || !fixed,
+                    "{https}"
+                );
+                assert_eq!(https.contains("--protocol ssh"), !keys && !fixed, "{https}");
+                assert_eq!(https.contains("gh auth login"), !keys && fixed, "{https}");
+            }
+            for (credential, fixed) in [(&none, false), (&key, true)] {
+                let ssh = explain_clone_failure(
+                    "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote",
+                    CloneProtocol::Ssh,
+                    credential,
+                    frontend,
+                );
+                assert!(ssh.contains("ssh -T"), "{ssh}");
+                assert_eq!(ssh.contains("(w)") && ssh.contains("(f)"), keys, "{ssh}");
+                assert_eq!(ssh.contains("ssh-agent"), keys || !fixed, "{ssh}");
+                assert_eq!(ssh.contains("--protocol https"), !keys && !fixed, "{ssh}");
+            }
+        }
         let net = explain_clone_failure(
             "fatal: unable to access: Could not resolve host: github.com",
             CloneProtocol::Https,
+            &none,
+            CloneFrontend::Tui,
         );
         assert!(net.contains("could not be reached"), "{net}");
     }
@@ -1634,15 +1718,24 @@ mod tests {
     fn a_clone_into_a_non_empty_directory_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("file"), "x").unwrap();
-        let err = clone_repo(
-            &widgets(),
-            CloneProtocol::Https,
-            &ForgeCredential::GitDefault,
-            None,
-            dir.path(),
-            Duration::from_secs(5),
-        )
-        .unwrap_err();
-        assert!(err.contains("not empty"), "{err}");
+        for (frontend, key) in [(CloneFrontend::Tui, true), (CloneFrontend::Headless, false)] {
+            let err = clone_repo(
+                &widgets(),
+                CloneProtocol::Https,
+                &ForgeCredential::GitDefault,
+                None,
+                dir.path(),
+                Duration::from_secs(5),
+                frontend,
+            )
+            .unwrap_err();
+            assert!(err.contains("not empty"), "{err}");
+            assert_eq!(err.contains("(u)"), key, "{err}");
+            assert_eq!(
+                err.contains("--dir") && err.contains("repo sign"),
+                !key,
+                "{err}"
+            );
+        }
     }
 }
