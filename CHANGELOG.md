@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **`openvtc repo clone --protocol <ssh|https>`.** Clones over the protocol you name, this
+  once; the workspace's stored choice is not changed. It is refused when the forge account
+  chosen for the repository only works over the other protocol. The progress line names the
+  protocol in use, e.g. `(git default, over SSH)`.
+
 - **`openvtc community join --persona-path <PATH>`.** With `--new-persona`, the persona is
   minted at the `did:webvh` path you name instead of one the hosting server assigns.
 
