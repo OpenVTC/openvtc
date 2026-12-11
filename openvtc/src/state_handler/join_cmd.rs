@@ -54,7 +54,7 @@ pub fn command() -> Command {
              With --invitation (before or after `join`) the invitation credential \
              (VIC) is presented; without one this is an open request the community's moderators decide. The \
              persona is --persona, else the only persona in the account, else a new \
-             one (named by --new-persona). On admission the membership credentials \
+             one (named by --new-persona, at --persona-path when given). On admission the membership credentials \
              are stored and the account saved. A community that publishes what its \
              member directory shows about members has it printed first; the request \
              is only sent with --accept-directory naming that statement's digest. \
@@ -74,6 +74,15 @@ pub fn command() -> Command {
                 .long("new-persona")
                 .value_name("NAME")
                 .help("Create a new persona with this label and join as it"),
+            Arg::new("persona-path")
+                .long("persona-path")
+                .value_name("PATH")
+                .requires("new-persona")
+                .value_parser(openvtc_core::config::did::explicit_path_mode)
+                .help(
+                    "The new persona's did:webvh path, e.g. `alice`, instead of one the \
+                     hosting server assigns",
+                ),
             Arg::new("accept-directory")
                 .long("accept-directory")
                 .value_name("DIGEST")
@@ -123,6 +132,9 @@ pub async fn run(args: &ArgMatches, deferred: DeferredLoad, vic: Option<Value>) 
             vic,
             args.get_one::<String>("persona").map(String::as_str),
             args.get_one::<String>("new-persona").map(String::as_str),
+            args.get_one::<WebvhPathMode>("persona-path")
+                .cloned()
+                .unwrap_or_default(),
             args.get_one::<String>("accept-directory")
                 .map(String::as_str),
             wait,
@@ -152,6 +164,7 @@ impl Job<'_> {
         vic: Option<Value>,
         persona_arg: Option<&str>,
         new_persona: Option<&str>,
+        path_mode: WebvhPathMode,
         accepted_directory: Option<&str>,
         wait: Duration,
     ) -> Result<()> {
@@ -203,7 +216,7 @@ impl Job<'_> {
             Pick::Existing(persona_id) => (persona_id, None),
             Pick::New(label) => {
                 let prior_friendly_name = config.public.friendly_name.clone();
-                let (persona_id, keys) = self.mint_persona(config, &label).await?;
+                let (persona_id, keys) = self.mint_persona(config, &label, path_mode).await?;
                 (persona_id, Some((keys, prior_friendly_name)))
             }
         };
@@ -352,13 +365,14 @@ impl Job<'_> {
         }
     }
 
-    /// The TUI's create-persona overlay, headless: a context of its own, a
-    /// server-assigned path.
+    /// The TUI's create-persona overlay, headless: a context of its own, at
+    /// `path_mode`.
     /// Returns the persona and its keys, for a rollback should the join fail.
     async fn mint_persona(
         &self,
         config: &mut Config,
         label: &str,
+        path_mode: WebvhPathMode,
     ) -> Result<(PersonaId, Option<PersonaDIDKeys>)> {
         let label = label.trim();
         if label.is_empty() {
@@ -369,12 +383,7 @@ impl Job<'_> {
         }
         let context_id = create_persona::auto_context(config, label).map_err(|e| anyhow!(e))?;
         step(format!("Creating persona “{label}” in {context_id}"));
-        let inputs = create_persona::MintInputs::from_config(
-            config,
-            context_id,
-            WebvhPathMode::AutoAssign,
-            None,
-        );
+        let inputs = create_persona::MintInputs::from_config(config, context_id, path_mode, None);
         let mut minted = create_persona::mint_standalone_persona(
             self.admin,
             self.tdk,
@@ -862,6 +871,24 @@ mod tests {
                 ])
                 .is_err(),
             "--persona and --new-persona conflict"
+        );
+        let path = |args: &[&str]| {
+            command()
+                .try_get_matches_from([&["join", "did:webvh:x:y"], args].concat())
+                .map(|m| m.get_one::<WebvhPathMode>("persona-path").cloned())
+        };
+        assert_eq!(
+            path(&["--new-persona", "b", "--persona-path", "alice"]).expect("valid"),
+            Some(WebvhPathMode::Explicit("alice".to_string()))
+        );
+        assert_eq!(path(&["--new-persona", "b"]).expect("valid"), None);
+        assert!(
+            path(&["--new-persona", "b", "--persona-path", ".well-known"]).is_err(),
+            "the host's root DID is not a persona path"
+        );
+        assert!(
+            path(&["--persona-path", "alice"]).is_err(),
+            "a path names a new persona only"
         );
         let m = crate::cli::cli()
             .try_get_matches_from(["openvtc", "community", "join", "did:webvh:x:y"])

@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **`openvtc community join --persona-path <PATH>`.** With `--new-persona`, the persona is
+  minted at the `did:webvh` path you name instead of one the hosting server assigns.
+
 - **Move your VTA to a hosted VTA.** For a profile on the quick start (a VTA run inside
   OpenVTC), Settings → "Move my VTA to a hosted VTA" backs the VTA up (encrypted, in-process)
   and stops it. The hosted VTA's operator imports the backup with
