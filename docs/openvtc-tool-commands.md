@@ -179,7 +179,7 @@ optional when the account holds exactly one active membership.
 | Command | Description |
 | --- | --- |
 | `repo list [--community <DID-OR-NAME>]` | List the repositories you hold a right on, with that right. |
-| `repo clone <RESOURCE> [--dir <PATH>] [--community <DID-OR-NAME>]` | Clone one repository, e.g. `gitlab.com/group/repo`. Signing is not set up. |
+| `repo clone <RESOURCE> [--dir <PATH>] [--protocol <ssh\|https>] [--community <DID-OR-NAME>]` | Clone one repository, e.g. `gitlab.com/group/repo`. Signing is not set up. `--protocol` applies to this clone only, and is refused when the forge account chosen for the repository only works over the other protocol. |
 | `repo sign [REPO_PATH] [--persona <NAME>]` | Make a checkout sign commits as your persona (default path: the current directory). Same as `e` in the TUI's Repos view. |
 
 `repo sign` needs the `did-git-sign` binary on `PATH` and the VTA reachable.
