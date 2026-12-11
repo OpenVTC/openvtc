@@ -36,6 +36,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`openvtc repo clone` names remedies the command has.** Its errors pointed at Repos panel
+  keys (`f`, `w`, `u`) that do nothing outside the TUI. A refused HTTPS or SSH clone now
+  names `--protocol` (unless the forge account chosen for the repository fixes the protocol)
+  and a git credential helper, a non-empty target names `--dir` and `openvtc repo sign`, and
+  a gh account that is logged out or missing gh names `gh auth login` or installing gh. The
+  TUI's wording is unchanged. Breaking for `openvtc-core` users:
+  `git_workspace::clone_repo`, `ForgeCredential::check` and
+  `forge_credential::gh_check_account` take a `CloneFrontend` that chooses the wording.
+
 - **`openvtc community join` hears the community's answer over TSP.** The command sent the
   join request with one TSP relationship store and listened with another, so the verdict and
   the membership credential were discarded and the join stayed Pending after an administrator

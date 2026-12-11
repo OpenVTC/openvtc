@@ -1063,7 +1063,7 @@ impl WorkspaceJob {
         };
         let author_note = blocking(move || {
             // A missing key or a logged-out gh account, said before git runs.
-            credential.check(&c.host)?;
+            credential.check(&c.host, git_workspace::CloneFrontend::Tui)?;
             let (author, note) = resolve_author(&credential, &c.host);
             git_workspace::clone_repo(
                 &c,
@@ -1072,6 +1072,7 @@ impl WorkspaceJob {
                 author.as_ref(),
                 &d,
                 CLONE_TIMEOUT,
+                git_workspace::CloneFrontend::Tui,
             )
             .map(|()| note)
         })
@@ -1204,7 +1205,7 @@ impl WorkspaceJob {
     ) -> Result<(WorkspaceSettings, String), String> {
         if let Some(c) = credential.clone() {
             let host = coords.host.clone();
-            blocking(move || c.check(&host)).await??;
+            blocking(move || c.check(&host, git_workspace::CloneFrontend::Tui)).await??;
         }
         let mut settings = self.settings.clone();
         settings.set_credential(&self.vtc_did, coords, scope, credential.clone());

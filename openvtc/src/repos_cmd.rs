@@ -22,7 +22,7 @@ use openvtc_core::didcomm::{self, DIDCommEvent, Messaging};
 use openvtc_core::forge_credential::ForgeCredential;
 use openvtc_core::git_ns::{self, GitRight, Reply, Request};
 use openvtc_core::git_workspace::{
-    self, CLONE_TIMEOUT, CloneProtocol, RepoCoords, WorkspaceSettings,
+    self, CLONE_TIMEOUT, CloneFrontend, CloneProtocol, RepoCoords, WorkspaceSettings,
 };
 use openvtc_core::messaging::SeenMessages;
 use openvtc_core::pending_replies::PendingReplies;
@@ -191,7 +191,7 @@ async fn clone(args: &ArgMatches, deferred: DeferredLoad) -> Result<()> {
     s.protocol = wanted.or(s.protocol);
     tokio::task::spawn_blocking(move || -> Result<(), String> {
         // A missing key or a logged-out gh account, said before git runs.
-        credential.check(&c.host)?;
+        credential.check(&c.host, CloneFrontend::Headless)?;
         let gh = openvtc_core::forge_credential::forge_facts(&c.host).gh_protocol;
         let (protocol, _) = s.protocol_for(&vtc, &c, gh);
         progress(format!(
@@ -215,6 +215,7 @@ async fn clone(args: &ArgMatches, deferred: DeferredLoad) -> Result<()> {
             author.as_ref(),
             &d,
             CLONE_TIMEOUT,
+            CloneFrontend::Headless,
         )
     })
     .await
