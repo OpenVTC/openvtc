@@ -1075,11 +1075,7 @@ fn unlock_code_rejected(profile: &str, code: &UnlockCode) -> bool {
 /// What to do when the unlock code is lost. The code itself cannot be
 /// recovered, but an account kept by a VTA can be rebuilt from it.
 fn eprint_unlock_recovery_hint(profile: &str) {
-    let profile_arg = if profile == "default" {
-        String::new()
-    } else {
-        format!(" --profile {profile}")
-    };
+    let profile_arg = headless::profile_arg(profile);
     eprintln!(
         "{}",
         style(format!(

@@ -277,7 +277,18 @@ pub async fn run(args: &ArgMatches, profile: &str) -> Result<()> {
         println!("  Transport:   {}", p.label());
     }
     println!("  Persona:     none yet — one is minted when you join a community");
+    println!();
+    println!("{}", next_step(profile));
     Ok(())
+}
+
+/// The line after the summary: the command that comes next for this profile.
+fn next_step(profile: &str) -> String {
+    let profile_arg = headless::profile_arg(profile);
+    format!(
+        "Next: run `openvtc community join{profile_arg} <COMMUNITY_DID>` to get a persona and \
+         membership; `openvtc repo sign{profile_arg}` then sets up commit signing."
+    )
 }
 
 /// Setup writes a fresh profile; overwriting one silently is not headless-safe.
@@ -390,5 +401,27 @@ mod tests {
                 .is_err(),
             "--transport alone is not headless"
         );
+    }
+
+    #[test]
+    fn next_step_names_the_join_command_for_the_profile() {
+        for (profile, join, sign) in [
+            (
+                "default",
+                "`openvtc community join <COMMUNITY_DID>`",
+                "`openvtc repo sign`",
+            ),
+            (
+                "work",
+                "`openvtc community join --profile work <COMMUNITY_DID>`",
+                "`openvtc repo sign --profile work`",
+            ),
+        ] {
+            let line = next_step(profile);
+            assert!(line.starts_with("Next: "), "{line}");
+            assert!(line.contains(join), "{profile}: {line}");
+            assert!(line.contains(sign), "{profile}: {line}");
+            assert_eq!(line.contains("--profile"), profile != "default", "{line}");
+        }
     }
 }

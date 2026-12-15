@@ -100,7 +100,8 @@ There is no `setup import` subcommand.
 
 `--vta-did` runs the new-profile route without the wizard. It prints the PNM
 command for the VTA administrator to run, waits for the grant, then saves the
-account. It needs `--unlock-code-file`.
+account and prints the command to run next (`openvtc community join`). It needs
+`--unlock-code-file`.
 
 | Option | Description |
 | --- | --- |

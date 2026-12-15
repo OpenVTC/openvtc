@@ -17,6 +17,16 @@ use crate::colors::{CLI_CAUTION, CLI_INFO, Themed};
 use crate::redact_paths;
 use crate::state_handler::DeferredLoad;
 
+/// The ` --profile <name>` to add to a command printed for the user; empty
+/// for the default profile.
+pub fn profile_arg(profile: &str) -> String {
+    if profile == "default" {
+        String::new()
+    } else {
+        format!(" --profile {profile}")
+    }
+}
+
 /// What to do with the admin VTA session a load opens.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Admin {
