@@ -53,6 +53,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   admitted it. The sender and the listeners now share one store, as in the TUI. A join left
   Pending by this recovers when the command is run again with `--persona`.
 
+- **Headless `openvtc setup --vta-did` no longer replaces another account's secret.** It
+  decided the profile was free from the config file alone, then wrote to the credential store
+  entry named after the profile. Run from another home directory, or after the config file
+  was moved or deleted, it replaced the first account's secret, which could then no longer be
+  opened. Setup now refuses, before the setup DID is minted, when the credential store holds
+  an entry for the profile and no config file matches it, or when the store cannot be read.
+  The second refusal names both causes: a locked store, or an entry another program wrote
+  that the OS was not allowed to show. A line now announces the OS prompt before the check.
+
 - **First-time setup no longer stops at "This Trust Context is already in use"**
   ([#632](https://github.com/OpenVTC/openvtc/issues/632)). The context probe counted every
   DID in the context, including the `did:key` admin identity setup had just rotated into

@@ -23,6 +23,7 @@ use openvtc_core::{
     config::{Config, KeyBackend, UnlockCode, public_config::PublicConfig},
     context_probe::ProbeOutcome,
     errors::OpenVTCError,
+    secure_store::EntryStatus,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -238,7 +239,7 @@ pub async fn run(args: &ArgMatches, profile: &str) -> Result<()> {
     // The account is State A: VTA admin + top-level context. A persona is
     // minted later by the join flow, as in the wizard.
     step(format!("Saving account `{profile}`"));
-    progress("Your OS may ask to allow access to its secure storage.");
+    progress(STORE_ACCESS_HINT);
     let created = Config::create_account(&state.setup, profile).await;
     client.shutdown().await;
     created.context("couldn't create the OpenVTC account")?;
@@ -291,14 +292,48 @@ fn next_step(profile: &str) -> String {
     )
 }
 
+/// Said before the credential store is touched, so an OS prompt is expected.
+const STORE_ACCESS_HINT: &str = "Your OS may ask to allow access to its secure storage.";
+
 /// Setup writes a fresh profile; overwriting one silently is not headless-safe.
 fn refuse_existing_profile(profile: &str) -> Result<()> {
-    match PublicConfig::load(profile) {
-        Err(OpenVTCError::ConfigNotFound(_, _)) => Ok(()),
-        Ok(_) => {
-            bail!("profile `{profile}` already exists. Use another --profile, or remove it first.")
-        }
+    let config_exists = match PublicConfig::load(profile) {
+        Err(OpenVTCError::ConfigNotFound(_, _)) => false,
+        Ok(_) => true,
         Err(e) => bail!("profile `{profile}` exists but cannot be read ({e}); not overwriting it"),
+    };
+    refuse_occupied_profile(profile, config_exists, || {
+        progress(STORE_ACCESS_HINT);
+        openvtc_core::secure_store::probe(profile).status
+    })
+}
+
+/// The decision behind [`refuse_existing_profile`]. `entry` is asked only when
+/// there is no config file, as reading the store can prompt the user.
+fn refuse_occupied_profile(
+    profile: &str,
+    config_exists: bool,
+    entry: impl FnOnce() -> EntryStatus,
+) -> Result<()> {
+    if config_exists {
+        bail!("profile `{profile}` already exists. Use another --profile, or remove it first.");
+    }
+    match entry() {
+        EntryStatus::Missing => Ok(()),
+        EntryStatus::Present => bail!(
+            "the credential store already holds a secret for profile `{profile}`, but there is \
+             no config file for it here. Setup would replace that secret, and the account it \
+             belongs to could no longer be opened. Nothing was sent to the VTA. Use another \
+             --profile, or run from the place that has that account's config file."
+        ),
+        EntryStatus::Unavailable(why) => bail!(
+            "couldn't read the credential store for profile `{profile}` ({why}). This happens \
+             when the store is locked, or when it holds an entry for this profile that another \
+             program wrote and the OS prompt to allow access was not answered or was denied; \
+             in that case an account's secret is there and setup would have replaced it. \
+             Nothing was sent to the VTA. Run again and allow the prompt to learn which it is, \
+             unlock the store, or use another --profile."
+        ),
     }
 }
 
@@ -329,6 +364,42 @@ fn print_messages(messages: &[MessageType]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn occupied_profile_is_refused_before_anything_is_sent() {
+        let unavailable = EntryStatus::Unavailable("keychain is locked".to_string());
+        let unreadable = [
+            "keychain is locked",
+            "when the store is locked",
+            "another program wrote",
+            "allow the prompt",
+        ];
+        // (config file, credential store entry, what the refusal must say; empty = no refusal)
+        let cases: [(bool, EntryStatus, &[&str]); 5] = [
+            (false, EntryStatus::Missing, &[]),
+            (false, EntryStatus::Present, &["already holds a secret"]),
+            (false, unavailable, &unreadable),
+            (true, EntryStatus::Missing, &["already exists"]),
+            (true, EntryStatus::Present, &["already exists"]),
+        ];
+        for (config_exists, entry, wanted) in cases {
+            let label = format!("config={config_exists} entry={entry:?}");
+            match refuse_occupied_profile("trial", config_exists, || entry) {
+                Ok(()) => assert!(wanted.is_empty(), "{label}: not refused"),
+                Err(e) => {
+                    let text = e.to_string();
+                    assert!(!wanted.is_empty(), "{label}: refused: {text}");
+                    for want in wanted.iter().copied().chain(["`trial`"]) {
+                        assert!(text.contains(want), "{label}: no `{want}` in: {text}");
+                    }
+                }
+            }
+        }
+
+        // With a config file the store is not read: no consent prompt.
+        let refused = refuse_occupied_profile("trial", true, || panic!("store was read"));
+        assert!(refused.is_err());
+    }
 
     #[test]
     fn headless_flags_parse() {
