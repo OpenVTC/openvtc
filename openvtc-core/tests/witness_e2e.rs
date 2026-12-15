@@ -243,8 +243,10 @@ impl World {
         // them: no context named, then exported. The export is the VTA's own operation, called
         // as the account over an end-to-end channel: the client exports over DIDComm, and the
         // VTA refuses an export over this test's REST client.
+        let member_did = member.did.clone();
         let secret = |key_type| {
             let client = &client;
+            let member_did = member_did.clone();
             let state = &mock.ctx.state;
             async move {
                 let created = client
@@ -266,7 +268,12 @@ impl World {
                     &state.acl_ks,
                     &state.key_engine,
                     &state.audit_sink,
-                    &vta_test_support::admin_claims_for_context(CTX),
+                    // As the account that created the key: a free-standing key lives in
+                    // its creator's namespace (VTI-B084), as the client's own export does.
+                    &vta_service::auth::AuthClaims {
+                        did: member_did.clone(),
+                        ..vta_test_support::admin_claims_for_context(CTX)
+                    },
                     &created.key_id,
                     vta_service::operations::keys::ExportChannel::EndToEnd("didcomm"),
                 )
