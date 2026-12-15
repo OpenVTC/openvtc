@@ -183,6 +183,9 @@ optional when the account holds exactly one active membership.
 | `repo sign [REPO_PATH] [--persona <NAME>]` | Make a checkout sign commits as your persona (default path: the current directory). Same as `e` in the TUI's Repos view. |
 
 `repo sign` needs the `did-git-sign` binary on `PATH` and the VTA reachable.
+The first time, your OS may ask you to allow `did-git-sign` to read its credential
+from the secure storage; `repo sign` waits three minutes for your answer. If it
+gave up first, answer the prompt and run it again.
 Install the signer with `cargo install did-git-sign`; it is developed in
 [verifiable-git-infrastructure](https://github.com/OpenVTC/verifiable-git-infrastructure).
 
