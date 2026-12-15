@@ -1344,7 +1344,7 @@ async fn a_vetter_publishes_a_profile_and_hears_the_communitys_answer() {
     let stored = vetters::profile::v0_1::Response::try_from(
         vetters::profile::v0_1::Response::builder()
             .listed(true)
-            .updated_at(now),
+            .updated_at(crate::time_compat::to_timestamp(now).unwrap()),
     )
     .unwrap();
     let handled = vetter
@@ -1657,7 +1657,9 @@ async fn a_resend_is_answered_or_refused_in_plain_words() {
     let resent = crate::specs::vtc::vetting::vetters::resend::v0_2::Response::try_from(
         crate::specs::vtc::vetting::vetters::resend::v0_2::Response::builder()
             .credential_id("urn:uuid:grant")
-            .valid_until(Utc::now() + Duration::days(300)),
+            .valid_until(
+                crate::time_compat::to_timestamp(Utc::now() + Duration::days(300)).unwrap(),
+            ),
     )
     .unwrap();
     let handled = member

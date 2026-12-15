@@ -133,7 +133,7 @@ impl TestWitness {
         let mut reply = doc.respond_with(urn(), payload);
         reply.issuer = Some(self.did().to_string());
         reply.recipient = Some(sender.to_string());
-        reply.issued_at = Some(Utc::now());
+        reply.issued_at = Some(openvtc_core::time_compat::now_timestamp());
         sign_in_place_with(&mut reply, &holder(&self.key))
             .await
             .expect("sign the answer");
@@ -145,7 +145,7 @@ impl TestWitness {
         let mut reply: TrustTask<Value> =
             serde_json::from_value(serde_json::to_value(reply).unwrap()).unwrap();
         reply.issuer = Some(self.did().to_string());
-        reply.issued_at = Some(Utc::now());
+        reply.issued_at = Some(openvtc_core::time_compat::now_timestamp());
         sign_in_place_with(&mut reply, &holder(&self.key))
             .await
             .expect("sign the refusal");
@@ -264,7 +264,7 @@ impl World {
                     &state.imported_ks,
                     &state.contexts_ks,
                     &state.acl_ks,
-                    &state.seed_store,
+                    &state.key_engine,
                     &state.audit_sink,
                     &vta_test_support::admin_claims_for_context(CTX),
                     &created.key_id,

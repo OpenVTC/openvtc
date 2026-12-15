@@ -513,7 +513,9 @@ impl VettingBook {
                 .method(task_method)
                 .required_claims(required)
                 .optional_claims((!optional.is_empty()).then_some(optional))
-                .expires_at(now + length),
+                .expires_at(
+                    crate::time_compat::to_timestamp(now + length).map_err(|e| schema(&e))?,
+                ),
         )
         .map_err(|e| schema(&e))?;
         body.check_shape()?;
@@ -524,7 +526,7 @@ impl VettingBook {
                 method,
                 required_claims: required_claims.clone(),
                 optional_claims: optional_claims.clone(),
-                expires_at: body.expires_at,
+                expires_at: crate::time_compat::from_timestamp(&body.expires_at),
                 match_code: vetting_match_code(session_document_id),
                 document: None,
             },
@@ -606,7 +608,7 @@ impl VettingBook {
                 challenge: &session.challenge,
                 domain: &entry.community,
                 required_claims: &session.required_claims,
-                now,
+                now: crate::time_compat::to_system(now),
             },
             resolver,
         )
@@ -711,8 +713,8 @@ impl VettingBook {
             issuer_scope: crate::dtg::MEMBER_IDENTIFIER_SCOPE,
             subject: entry.applicant.clone(),
             value,
-            valid_from: now,
-            valid_until: now + self.policy.statement_validity(),
+            valid_from: crate::time_compat::to_system(now),
+            valid_until: crate::time_compat::to_system(now + self.policy.statement_validity()),
             session: session_document,
         })
     }
@@ -730,7 +732,8 @@ impl VettingBook {
         resolver: &TrustTaskVmResolver,
         now: DateTime<Utc>,
     ) -> Result<IssuedStatement, VetterError> {
-        let verified = verify_statement(signed, now, resolver).await?;
+        let verified =
+            verify_statement(signed, crate::time_compat::to_system(now), resolver).await?;
         let entry = self
             .desk_entry_mut(request_id)
             .ok_or(VetterError::NoSuchRequest)?;
@@ -745,7 +748,7 @@ impl VettingBook {
             persona: entry.persona,
             method: verified.value().method,
             issued_at: now,
-            valid_until: verified.valid_until(),
+            valid_until: crate::time_compat::from_system(verified.valid_until()),
             withdrawal: None,
         };
         entry.state = DeskState::Attested {

@@ -282,7 +282,7 @@ pub async fn history(client: &VtaClient, profile_id: &str) -> Result<FaceHistory
             .map(|u| FaceUsage {
                 context_id: u.context_id.to_string(),
                 persona_did: u.persona_did.to_string(),
-                until: u.until.map(|t| t.to_rfc3339()),
+                until: u.until.as_ref().map(crate::time_compat::timestamp_text),
             })
             .collect(),
         events,

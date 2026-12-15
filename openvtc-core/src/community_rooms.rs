@@ -403,7 +403,11 @@ impl RoomCondition {
             R::Active => RoomCondition::Active,
             R::Archived if room.room_access == Some(A::ReadOnly) => RoomCondition::ReadOnly,
             R::Archived => RoomCondition::Closed,
-            R::RemovalScheduled | R::Purging => RoomCondition::Going(room.purge_at),
+            R::RemovalScheduled | R::Purging => RoomCondition::Going(
+                room.purge_at
+                    .as_ref()
+                    .map(crate::time_compat::from_timestamp),
+            ),
             R::Removed => RoomCondition::Removed,
         }
     }

@@ -1015,7 +1015,7 @@ impl Application {
         if body.domain.as_str() != self.community {
             return Err(ApplicantError::WrongCommunity);
         }
-        if body.expires_at <= now {
+        if crate::time_compat::from_timestamp(&body.expires_at) <= now {
             return Err(ApplicantError::SessionExpired);
         }
         let request = self.by_request_id(body.request_id.as_str(), vetter)?;
@@ -1044,7 +1044,7 @@ impl Application {
                 .flatten()
                 .map(|c| c.as_str().to_string())
                 .collect(),
-            expires_at: body.expires_at,
+            expires_at: crate::time_compat::from_timestamp(&body.expires_at),
             match_code: vetting_match_code(session_document_id),
             document: Some(Box::new(document.clone())),
         };
@@ -1229,8 +1229,10 @@ impl Application {
             community: self.community.clone(),
             challenge: session.challenge.clone(),
             domain: session.domain.clone(),
-            issued_at: now,
-            validity: MAX_CARD_VALIDITY.min(session.expires_at - now),
+            issued_at: crate::time_compat::to_system(now),
+            // An expired session leaves no validity (a negative span `std` cannot hold).
+            validity: MAX_CARD_VALIDITY
+                .min(crate::time_compat::to_std(session.expires_at - now).unwrap_or_default()),
             claims,
             identity_types: session.required_claims.clone(),
             salt: self.commitment_salt.clone(),
@@ -1275,7 +1277,7 @@ impl Application {
                 challenge: &session.challenge,
                 domain: &session.domain,
                 required_claims: &session.required_claims,
-                now,
+                now: crate::time_compat::to_system(now),
             },
             resolver,
         )
@@ -1306,7 +1308,8 @@ impl Application {
         resolver: &TrustTaskVmResolver,
         now: DateTime<Utc>,
     ) -> Result<HeldStatement, ApplicantError> {
-        let verified = verify_statement(credential, now, resolver).await?;
+        let verified =
+            verify_statement(credential, crate::time_compat::to_system(now), resolver).await?;
         if verified.issuer() != vetter {
             return Err(ApplicantError::Binding("issuer"));
         }
@@ -1375,8 +1378,8 @@ impl Application {
                 .map(|c| c.as_str().to_string())
                 .collect(),
             identity_commitment: members.identity_commitment.to_string(),
-            valid_from: verified.valid_from(),
-            valid_until: verified.valid_until(),
+            valid_from: crate::time_compat::from_system(verified.valid_from()),
+            valid_until: crate::time_compat::from_system(verified.valid_until()),
             received_at: now,
             credential: credential.clone(),
         };
@@ -1430,7 +1433,7 @@ impl Application {
                 document_classes: s.document_classes.clone(),
                 declared_relationship: s.declared_relationship,
                 identity_commitment: s.identity_commitment.clone(),
-                valid_from: s.valid_from,
+                valid_from: crate::time_compat::to_system(s.valid_from),
                 community_matches: true,
                 // Only the community can say; see the module docs.
                 eligible: true,
@@ -1451,7 +1454,11 @@ impl Application {
         } else {
             facts
         };
-        Some(evaluate(requirements, &facts, now))
+        Some(evaluate(
+            requirements,
+            &facts,
+            crate::time_compat::to_system(now),
+        ))
     }
 
     /// The facts a hidden application's held attestations bind, for its own checklist.
@@ -1478,10 +1485,11 @@ impl Application {
                 document_classes: Vec::new(),
                 declared_relationship: held.declared_relationship,
                 identity_commitment: held.identity_commitment.clone(),
-                valid_from: held
-                    .valid_from
-                    .and_hms_opt(0, 0, 0)
-                    .map_or(now, |d| d.and_utc()),
+                valid_from: crate::time_compat::to_system(
+                    held.valid_from
+                        .and_hms_opt(0, 0, 0)
+                        .map_or(now, |d| d.and_utc()),
+                ),
                 community_matches: true,
                 eligible: true,
                 revoked: false,

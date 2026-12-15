@@ -139,7 +139,7 @@ impl From<show::Response> for Binding {
             // `id` is present exactly when `bound` is; a `bound` with no `id` names nothing.
             id: r.id.filter(|_| r.bound).map(String::from),
             reset: r.reset.map(|reset| ResetState {
-                reset_at: reset.reset_at,
+                reset_at: crate::time_compat::from_timestamp(&reset.reset_at),
                 waiting_on: reset.waiting_on.into_iter().map(String::from).collect(),
                 open: reset.open,
             }),

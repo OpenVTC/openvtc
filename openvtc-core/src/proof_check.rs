@@ -46,7 +46,7 @@ use tracing::debug;
 /// How far in the future a proof's `created` may be — the same allowance
 /// operational documents get on `issuedAt`, so a slightly fast clock at the
 /// signer is not a refusal.
-pub const CREATED_SKEW: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
+pub const CREATED_SKEW: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 /// Bound on resolving a signer's DID document (R1.2).
 pub const SIGNER_RESOLVE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -708,7 +708,8 @@ mod tests {
             let p = DataIntegrityProof::sign(
                 &st,
                 &key,
-                SignOptions::new().with_created(chrono::Utc::now() + ahead),
+                SignOptions::new()
+                    .with_created(crate::time_compat::to_system(chrono::Utc::now() + ahead)),
             )
             .await
             .unwrap();

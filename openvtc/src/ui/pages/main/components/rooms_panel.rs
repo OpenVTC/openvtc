@@ -145,11 +145,12 @@ impl Panel for RoomsPanel {
                         shorten_did(row.room.room_id.as_str(), 60)
                     ))));
                     let explain = match row.standing {
-                        Standing::Unfinished => row.room.repeat_accept_until.map(|u| {
+                        Standing::Unfinished => row.room.repeat_accept_until.as_ref().map(|u| {
                             format!(
                                 "Accepted on another surface (or interrupted); finish joining \
                                  here by {}.",
-                                u.format("%Y-%m-%d %H:%M UTC")
+                                openvtc_core::time_compat::from_timestamp(u)
+                                    .format("%Y-%m-%d %H:%M UTC")
                             )
                         }),
                         Standing::NeedsReadmission => Some(

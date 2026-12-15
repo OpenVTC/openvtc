@@ -42,6 +42,7 @@ pub fn duration_words(iso: &str) -> String {
     let Some(duration) = parse_iso8601_duration(iso) else {
         return iso.to_string();
     };
+    let duration = crate::time_compat::from_std(duration);
     let plural = |n: i64, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
     if duration.num_days() >= 1 && duration.num_hours() % 24 == 0 {
         plural(duration.num_days(), "day")

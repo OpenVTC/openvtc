@@ -1218,7 +1218,7 @@ pub fn recover_records(
         recovered.push(WitnessRecord {
             remote_p_did,
             relationship_did,
-            witnessed_at: s.accepted_at,
+            witnessed_at: crate::time_compat::from_timestamp(&s.accepted_at),
             witnessed: Witnessed {
                 session_id,
                 credential_id,

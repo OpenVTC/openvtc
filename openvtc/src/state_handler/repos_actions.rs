@@ -1471,7 +1471,8 @@ fn apply_reply(state: &mut State, config: &Config, thid: &str, reply: Reply) -> 
                     link.link_id = Some(r.link_id.to_string());
                     link.url = Some(r.url.clone());
                     link.user_code = r.user_code.as_ref().map(|c| sanitize_display(c, 64));
-                    link.expires_at = Some(r.expires_at);
+                    link.expires_at =
+                        Some(openvtc_core::time_compat::from_timestamp(&r.expires_at));
                 } else {
                     link.phase = LinkPhase::Failed(format!(
                         "The community offered a link that is not an https address on {} — not \

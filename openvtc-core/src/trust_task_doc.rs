@@ -24,7 +24,6 @@
 //! one it does not sign.
 
 use affinidi_tdk::secrets_resolver::secrets::Secret;
-use chrono::Utc;
 use serde::Serialize;
 use serde_json::Value;
 use trust_tasks_rs::TrustTask;
@@ -56,7 +55,7 @@ pub fn build<P: Serialize>(
     let mut doc = TrustTask::new(document_id.into(), type_uri, payload);
     doc.issuer = Some(issuer_did.to_string());
     doc.recipient = Some(recipient_did.to_string());
-    doc.issued_at = Some(Utc::now());
+    doc.issued_at = Some(crate::time_compat::now_timestamp());
     Ok(doc)
 }
 

@@ -612,7 +612,7 @@ fn record_credential_delivery(
     let last_answer = match body.credential_resend {
         Some(CredentialResend::Queued) => Some(CredentialResendAnswer::Queued { at: now }),
         Some(CredentialResend::RateLimited) => Some(CredentialResendAnswer::RateLimited {
-            retry_after: body.retry_after,
+            retry_after: body.retry_after.map(crate::time_compat::from_system),
         }),
         Some(CredentialResend::NotNeeded) => Some(CredentialResendAnswer::NotNeeded),
         None => previous.as_ref().and_then(|d| d.last_answer.clone()),
@@ -720,7 +720,7 @@ pub fn handle_join_status_response(
                 code: body.code.clone(),
                 reason: body.reason.clone(),
                 decided_by: None,
-                decided_at: body.decided_at,
+                decided_at: body.decided_at.map(crate::time_compat::from_system),
                 disposition: None,
             });
             info!(

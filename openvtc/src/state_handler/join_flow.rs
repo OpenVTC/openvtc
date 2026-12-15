@@ -526,11 +526,13 @@ pub(crate) fn wallet_answer(
         CommunityAnswer::WalletSessionStarted { query, session, .. } if ours(query) => {
             awaiting.asking = None;
             awaiting.session_id = Some(session.session_id.to_string());
-            awaiting.expires_at = Some(session.expires_at);
+            awaiting.expires_at = Some(openvtc_core::time_compat::from_timestamp(
+                &session.expires_at,
+            ));
             if let Some(wallet) = state.join.wallet.as_mut() {
                 wallet.phase = WalletPhase::Scan {
                     wallet_uri: session.wallet_uri.clone(),
-                    expires_at: session.expires_at,
+                    expires_at: openvtc_core::time_compat::from_timestamp(&session.expires_at),
                     retrieved: false,
                 };
             }
