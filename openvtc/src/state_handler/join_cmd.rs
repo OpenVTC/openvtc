@@ -13,6 +13,8 @@ use affinidi_tdk::didcomm::Message;
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::Utc;
 use clap::{Arg, ArgMatches, Command};
+use console::Term;
+use dialoguer::{Confirm, theme::ColorfulTheme};
 use openvtc_core::config::{
     Config, PeerTransports, PersonaDIDKeys,
     account::{CommunityStatus, PersonaId},
@@ -57,7 +59,9 @@ pub fn command() -> Command {
              one (named by --new-persona, at --persona-path when given). On admission the membership credentials \
              are stored and the account saved. A community that publishes what its \
              member directory shows about members has it printed first; the request \
-             is only sent with --accept-directory naming that statement's digest. \
+             is only sent once that statement is accepted: by answering the question \
+             asked on the terminal, or, with no terminal or to skip the question, \
+             with --accept-directory naming the statement's digest. \
              Exits non-zero on rejection, timeout or any failure.",
         )
         .args([
@@ -88,7 +92,7 @@ pub fn command() -> Command {
                 .value_name("DIGEST")
                 .help(
                     "Accept the community's member-directory statement with this digest \
-                     (printed when it is needed)",
+                     (printed when it is needed) without being asked",
                 ),
             Arg::new("wait")
                 .long("wait")
@@ -292,8 +296,9 @@ impl Job<'_> {
 
     /// The community's member-directory statement (`manifest/0.4`), printed
     /// before anything is sent. The request goes out only when `accepted`
-    /// names the statement's digest, which is returned to be kept with the
-    /// join so a later change to the terms can be told apart.
+    /// names the statement's digest or the person at the terminal accepts it;
+    /// the digest is returned to be kept with the join so a later change to
+    /// the terms can be told apart.
     fn accept_directory(&self, config: &Config, accepted: Option<&str>) -> Result<Option<String>> {
         let vtc_did = self.vtc_did;
         let stated = match config.private.vetting.directory(vtc_did) {
@@ -306,21 +311,32 @@ impl Job<'_> {
             Some(DirectoryStatement::Stated(d)) => d,
         };
         let digest = stated.statement_digest.to_string();
-        println!("If you join, {vtc_did}'s member directory would show about you:");
-        for line in stated.describe(|label| sanitize_display(label, 64)) {
-            println!("  {line}");
+        let mut shown = vec![format!(
+            "If you join, {vtc_did}'s member directory would show about you:"
+        )];
+        shown.extend(
+            stated
+                .describe(|label| sanitize_display(label, 64))
+                .into_iter()
+                .map(|line| format!("  {line}")),
+        );
+        shown.push(format!("statement digest: {digest}"));
+        for line in &shown {
+            println!("{line}");
         }
-        println!("statement digest: {digest}");
-        match accepted {
-            Some(given) if given.trim() == digest => Ok(Some(digest)),
-            Some(_) => bail!(
+        match directory_decision(&digest, accepted, || ask_on_terminal(&shown)) {
+            DirectoryDecision::Accepted => Ok(Some(digest)),
+            DirectoryDecision::Mismatch => bail!(
                 "--accept-directory names another statement than the one above; read it and \
                  pass its digest. Nothing was sent"
             ),
-            None => bail!(
+            DirectoryDecision::Unanswered => bail!(
                 "joining is offered only once the statement above is accepted: run again with \
                  --accept-directory {digest}. Nothing was sent"
             ),
+            DirectoryDecision::Declined => {
+                bail!("the statement above was not accepted. Nothing was sent")
+            }
         }
     }
 
@@ -763,6 +779,76 @@ impl Job<'_> {
     }
 }
 
+/// What becomes of a join to a community that publishes a directory statement.
+#[derive(Debug, PartialEq)]
+enum DirectoryDecision {
+    Accepted,
+    /// `--accept-directory` names another statement.
+    Mismatch,
+    /// Nobody to ask and no `--accept-directory`.
+    Unanswered,
+    Declined,
+}
+
+/// `ask` returns the person's answer, or `None` when nobody can be asked. It
+/// is called only for a statement that `--accept-directory` does not name.
+fn directory_decision(
+    digest: &str,
+    accepted: Option<&str>,
+    ask: impl FnOnce() -> Option<bool>,
+) -> DirectoryDecision {
+    match accepted {
+        Some(given) if given.trim() == digest => DirectoryDecision::Accepted,
+        Some(_) => DirectoryDecision::Mismatch,
+        None => match ask() {
+            Some(true) => DirectoryDecision::Accepted,
+            Some(false) => DirectoryDecision::Declined,
+            None => DirectoryDecision::Unanswered,
+        },
+    }
+}
+
+/// The person's terminal, whatever stdin and stdout are redirected to: the
+/// unlock code may have been piped in on stdin.
+#[cfg(unix)]
+fn person_terminal() -> Option<Term> {
+    let tty = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/tty")
+        .ok()?;
+    Some(Term::read_write_pair(tty.try_clone().ok()?, tty))
+}
+
+/// `console` reads keys from the console's standard input only.
+#[cfg(not(unix))]
+fn person_terminal() -> Option<Term> {
+    use std::io::IsTerminal;
+    let term = Term::stderr();
+    (std::io::stdin().is_terminal() && term.is_term()).then_some(term)
+}
+
+/// Ask the person at the terminal to accept the statement in `shown`. `None`
+/// when there is no terminal to ask on.
+fn ask_on_terminal(shown: &[String]) -> Option<bool> {
+    use std::io::IsTerminal;
+    let term = person_terminal()?;
+    // Redirected, the statement printed above never reached the person.
+    if !std::io::stdout().is_terminal() {
+        for line in shown {
+            term.write_line(line).ok()?;
+        }
+    }
+    // The read blocks; the messaging tasks keep running meanwhile.
+    tokio::task::block_in_place(|| {
+        Confirm::with_theme(&ColorfulTheme::default())
+            .with_prompt("Accept this statement and send the join request?")
+            .default(false)
+            .interact_on(&term)
+            .ok()
+    })
+}
+
 /// The persona a join goes out as.
 enum Pick {
     Existing(PersonaId),
@@ -841,6 +927,32 @@ mod tests {
             assert_eq!(messaging.tsp_store().state_for(US, THEM).await, expected);
         }
         messaging.shutdown().await;
+    }
+
+    #[test]
+    fn directory_decision_asks_only_for_an_unnamed_statement() {
+        use DirectoryDecision::*;
+        const D: &str = "sha256:abc";
+        // (--accept-directory, terminal's answer, decision, asked)
+        let cases = [
+            (Some(D), Some(false), Accepted, false),
+            (Some(" sha256:abc\n"), None, Accepted, false),
+            (Some("sha256:other"), Some(true), Mismatch, false),
+            (Some("sha256:other"), None, Mismatch, false),
+            (None, None, Unanswered, true),
+            (None, Some(true), Accepted, true),
+            (None, Some(false), Declined, true),
+        ];
+        for (accepted, answer, expected, expect_asked) in cases {
+            let mut asked = false;
+            let decision = directory_decision(D, accepted, || {
+                asked = true;
+                answer
+            });
+            let case = format!("accepted {accepted:?}, answer {answer:?}");
+            assert_eq!(decision, expected, "{case}");
+            assert_eq!(asked, expect_asked, "asked: {case}");
+        }
     }
 
     #[test]

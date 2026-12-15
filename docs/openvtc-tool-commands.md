@@ -163,13 +163,22 @@ openvtc community join <COMMUNITY_DID> [options]
 | `--persona <NAME>` | Join as this persona: its DID, label or agent name. |
 | `--new-persona <NAME>` | Create a new persona with this label and join as it. |
 | `--persona-path <PATH>` | With `--new-persona`: the persona's `did:webvh` path, e.g. `alice`, instead of one the hosting server assigns. |
-| `--accept-directory <DIGEST>` | Accept the community's member-directory statement with this digest. The statement and digest are printed when the community needs it. |
+| `--accept-directory <DIGEST>` | Accept the community's member-directory statement with this digest, without being asked. The statement and digest are printed when the community needs it. |
 | `--wait <DURATION>` | How long to wait for the verdict, e.g. `90s`, `30m`, `2h` (default `30m`). |
 
 Without `--persona` or `--new-persona`, the only persona in the account is used;
 with none, a new one is created. Pass `--invitation <FILE>` (before or after
 `join`) to present an invitation; without one this is an open request that the
 community's moderators decide.
+
+A community that publishes what its member directory shows about members has
+that statement printed before anything is sent. At a terminal you are then asked
+`Accept this statement and send the join request?` (default no); the question is
+put to the terminal itself, so it is asked even when the unlock code is piped in
+on standard input. Declining sends nothing and exits non-zero. With no terminal
+(or on Windows, when standard input is redirected) nothing is asked: the command
+prints the digest and exits non-zero until it is run with
+`--accept-directory <DIGEST>`.
 
 ## openvtc repo
 
