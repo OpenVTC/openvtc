@@ -98,8 +98,8 @@ dirs = "7.0"
 # the graph holds two sdks (`git_signing` hands it a `VtaClient`). `vgi-core` is
 # always the same release as `did-git-sign`.
 # 0.43 is the VGI release on vta-sdk 0.106.
-did-git-sign = "0.44.0"
-vgi-core = "0.44.0"
+did-git-sign = "0.45.0"
+vgi-core = "0.45.0"
 dialoguer = { version = "0.12", features = ["password"] }
 # Must be the node the resolver uses (`cargo tree -i didwebvh-rs`: one node).
 # 0.8.1+ mints a did:webvh with its did:scid presentation. All DID <-> URL

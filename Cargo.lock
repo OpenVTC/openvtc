@@ -2984,9 +2984,9 @@ dependencies = [
 
 [[package]]
 name = "did-git-sign"
-version = "0.44.0"
+version = "0.45.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c85c778becfd4c48bbd4be7a0cf1babf3ac9b07ad89105d2a4e4fa9be0318a5"
+checksum = "64b615c91c510548399e5075c8d62e25e7a840a8033437a2dbb976b894b57dab"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -10123,9 +10123,9 @@ dependencies = [
 
 [[package]]
 name = "vgi-core"
-version = "0.44.0"
+version = "0.45.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4212afe0ad3de4d2522a8361aae9bc8469bf7e83ae27bcd692d8d77fc3657649"
+checksum = "6e2e4799640ba07cfa9f33e6c18c247ce4638d3c028ec8f306e630937f2425db"
 dependencies = [
  "affinidi-did-common",
  "anyhow",

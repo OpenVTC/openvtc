@@ -1824,6 +1824,7 @@ mod tests {
             signer: Some(Ok(PersonaSigner {
                 did_key_id: KEY.into(),
                 vta_key_id: "k-1".into(),
+                key_owner: None,
                 verifying_key: [0; 32],
                 context: "openvtc/bob".into(),
                 label: "Bob".into(),
