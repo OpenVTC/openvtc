@@ -8,6 +8,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **`openvtc community join` asks before accepting a member-directory statement.** At a
+  terminal, a community's statement is followed by a yes/no question (default no) instead of a
+  refusal that needs a second run with `--accept-directory <DIGEST>`. The question is put to
+  the terminal itself, so it is asked when the unlock code is piped in on standard input.
+  Without a terminal nothing changes, and `--accept-directory` still skips the question.
+
+- **`openvtc community join --persona-name <NAME>`.** Labels the persona only when the join
+  has to create one, so a script need not know whether the account already has a persona.
+  With one already there it is ignored and the persona used is named. `--persona-path` works
+  with it as with `--new-persona`.
+
+- **`openvtc community join --persona-path-from-name`.** The created persona's `did:webvh`
+  path is made from its label (`Alice.B_Smith` gives `alice-b-smith`). If the hosting server
+  says that path is taken, the join warns and tries `-2` to `-5` in turn, and reports the
+  path it used.
+
 - **`openvtc community join --persona-path <PATH>`.** With `--new-persona`, the persona is
   minted at the `did:webvh` path you name instead of one the hosting server assigns.
 

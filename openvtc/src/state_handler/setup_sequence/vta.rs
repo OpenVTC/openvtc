@@ -331,6 +331,11 @@ pub struct MintedDid {
     pub locator: Option<String>,
 }
 
+/// The hosting server already holds a DID at the path asked for.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct PathTaken(pub String);
+
 /// Mint a persona DID on the VTA's hosting server `server_id`.
 ///
 /// `presentation` chooses how the new log is presented and whether it lists
@@ -408,7 +413,15 @@ pub async fn create_did_via_server(
         client.create_did_webvh_presented(req, presentation)
     })
     .await
-    .map_err(|e| anyhow::anyhow!("Failed to create DID via WebVH server: {}", explain(&e)))?;
+    .map_err(|e| {
+        let message = format!("Failed to create DID via WebVH server: {}", explain(&e));
+        // The one conflict a create at a chosen path meets is that path taken.
+        if matches!(e, VtaError::Conflict(_)) && matches!(path_mode, WebvhPathMode::Explicit(_)) {
+            anyhow::Error::new(PathTaken(message))
+        } else {
+            anyhow::anyhow!(message)
+        }
+    })?;
 
     // `did` is the identity in the applied form; its document lists the keys
     // under it, so the secret ids below are `{did}#key-N` for a did:scid too

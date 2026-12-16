@@ -12,7 +12,9 @@ use affinidi_tdk::TDK;
 use affinidi_tdk::didcomm::Message;
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::Utc;
-use clap::{Arg, ArgMatches, Command};
+use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
+use console::Term;
+use dialoguer::{Confirm, theme::ColorfulTheme};
 use openvtc_core::config::{
     Config, PeerTransports, PersonaDIDKeys,
     account::{CommunityStatus, PersonaId},
@@ -33,6 +35,7 @@ use vta_sdk::protocols::did_management::create::WebvhPathMode;
 use crate::headless::{self, Admin, progress, save, step};
 
 use super::main_page::{sanitize_display, shorten_did};
+use super::setup_sequence::vta::PathTaken;
 use super::{DeferredLoad, create_persona};
 
 /// Bound on resolving the community's DID (same as the TUI's).
@@ -43,6 +46,8 @@ const POLL_FIRST: Duration = Duration::from_secs(30);
 const POLL_EVERY: Duration = Duration::from_secs(20);
 /// Label for a persona created when the account has none.
 const DEFAULT_PERSONA_LABEL: &str = "member";
+/// The options that label a persona this join creates; one at most.
+const CREATED_PERSONA: &str = "created-persona";
 
 /// The `community join` subcommand's definition.
 pub fn command() -> Command {
@@ -54,10 +59,17 @@ pub fn command() -> Command {
              With --invitation (before or after `join`) the invitation credential \
              (VIC) is presented; without one this is an open request the community's moderators decide. The \
              persona is --persona, else the only persona in the account, else a new \
-             one (named by --new-persona, at --persona-path when given). On admission the membership credentials \
+             one. --new-persona always creates one; --persona-name names the one \
+             created only when the account has none, and is ignored otherwise. A \
+             created persona is at --persona-path when given, or with \
+             --persona-path-from-name at a path made from its label: lowercased, \
+             other characters turned into `-`, then `-2` to `-5` appended in turn \
+             if the hosting server says the path is taken. On admission the membership credentials \
              are stored and the account saved. A community that publishes what its \
              member directory shows about members has it printed first; the request \
-             is only sent with --accept-directory naming that statement's digest. \
+             is only sent once that statement is accepted: by answering the question \
+             asked on the terminal, or, with no terminal or to skip the question, \
+             with --accept-directory naming the statement's digest. \
              Exits non-zero on rejection, timeout or any failure.",
         )
         .args([
@@ -74,21 +86,38 @@ pub fn command() -> Command {
                 .long("new-persona")
                 .value_name("NAME")
                 .help("Create a new persona with this label and join as it"),
+            Arg::new("persona-name")
+                .long("persona-name")
+                .value_name("NAME")
+                .conflicts_with("persona")
+                .help(
+                    "Label for the persona if this join has to create one; ignored when \
+                     the account already has a persona",
+                ),
             Arg::new("persona-path")
                 .long("persona-path")
                 .value_name("PATH")
-                .requires("new-persona")
+                .requires(CREATED_PERSONA)
                 .value_parser(openvtc_core::config::did::explicit_path_mode)
                 .help(
-                    "The new persona's did:webvh path, e.g. `alice`, instead of one the \
-                     hosting server assigns",
+                    "The created persona's did:webvh path, e.g. `alice`, instead of one \
+                     the hosting server assigns",
+                ),
+            Arg::new("persona-path-from-name")
+                .long("persona-path-from-name")
+                .action(ArgAction::SetTrue)
+                .requires(CREATED_PERSONA)
+                .conflicts_with("persona-path")
+                .help(
+                    "Make the created persona's did:webvh path from its label; if it is \
+                     taken, try it with -2 to -5 appended",
                 ),
             Arg::new("accept-directory")
                 .long("accept-directory")
                 .value_name("DIGEST")
                 .help(
                     "Accept the community's member-directory statement with this digest \
-                     (printed when it is needed)",
+                     (printed when it is needed) without being asked",
                 ),
             Arg::new("wait")
                 .long("wait")
@@ -97,6 +126,7 @@ pub fn command() -> Command {
                 .value_parser(headless::parse_wait)
                 .help("How long to wait for the verdict, e.g. 90s, 30m, 2h"),
         ])
+        .group(ArgGroup::new(CREATED_PERSONA).args(["new-persona", "persona-name"]))
 }
 
 /// Run `openvtc community join`. `vic` is the global `--invitation`, already verified
@@ -132,9 +162,11 @@ pub async fn run(args: &ArgMatches, deferred: DeferredLoad, vic: Option<Value>) 
             vic,
             args.get_one::<String>("persona").map(String::as_str),
             args.get_one::<String>("new-persona").map(String::as_str),
+            args.get_one::<String>("persona-name").map(String::as_str),
             args.get_one::<WebvhPathMode>("persona-path")
                 .cloned()
                 .unwrap_or_default(),
+            args.get_flag("persona-path-from-name"),
             args.get_one::<String>("accept-directory")
                 .map(String::as_str),
             wait,
@@ -164,7 +196,9 @@ impl Job<'_> {
         vic: Option<Value>,
         persona_arg: Option<&str>,
         new_persona: Option<&str>,
+        persona_name: Option<&str>,
         path_mode: WebvhPathMode,
+        path_from_name: bool,
         accepted_directory: Option<&str>,
         wait: Duration,
     ) -> Result<()> {
@@ -172,7 +206,8 @@ impl Job<'_> {
         step(format!("Reading {vtc_did}'s requirements"));
         self.learn_requirements(config).await?;
 
-        let pick = self.pick_persona(config, vic.as_ref(), persona_arg, new_persona)?;
+        let pick =
+            Self::pick_persona(config, vic.as_ref(), persona_arg, new_persona, persona_name)?;
         if let Pick::Existing(persona_id) = pick {
             let persona_did = persona_did(config, persona_id)?;
             let status = config
@@ -212,11 +247,15 @@ impl Job<'_> {
         progress(format!("community reachable over {preferred}"));
         let directory_digest = self.accept_directory(config, accepted_directory)?;
 
+        let mut path_note = None;
         let (persona_id, minted) = match pick {
             Pick::Existing(persona_id) => (persona_id, None),
             Pick::New(label) => {
                 let prior_friendly_name = config.public.friendly_name.clone();
-                let (persona_id, keys) = self.mint_persona(config, &label, path_mode).await?;
+                let (persona_id, keys, note) = self
+                    .mint_persona(config, &label, path_mode, path_from_name)
+                    .await?;
+                path_note = note;
                 (persona_id, Some((keys, prior_friendly_name)))
             }
         };
@@ -257,7 +296,11 @@ impl Job<'_> {
 
         println!("waiting for an administrator to admit {persona_did}");
         self.wait_for_verdict(config, events, persona_id, &persona_did, wait)
-            .await
+            .await?;
+        if let Some(note) = path_note {
+            println!("persona path: {note}");
+        }
+        Ok(())
     }
 
     /// Read the manifest over HTTP and refuse what this command cannot answer.
@@ -292,8 +335,9 @@ impl Job<'_> {
 
     /// The community's member-directory statement (`manifest/0.4`), printed
     /// before anything is sent. The request goes out only when `accepted`
-    /// names the statement's digest, which is returned to be kept with the
-    /// join so a later change to the terms can be told apart.
+    /// names the statement's digest or the person at the terminal accepts it;
+    /// the digest is returned to be kept with the join so a later change to
+    /// the terms can be told apart.
     fn accept_directory(&self, config: &Config, accepted: Option<&str>) -> Result<Option<String>> {
         let vtc_did = self.vtc_did;
         let stated = match config.private.vetting.directory(vtc_did) {
@@ -306,33 +350,54 @@ impl Job<'_> {
             Some(DirectoryStatement::Stated(d)) => d,
         };
         let digest = stated.statement_digest.to_string();
-        println!("If you join, {vtc_did}'s member directory would show about you:");
-        for line in stated.describe(|label| sanitize_display(label, 64)) {
-            println!("  {line}");
+        let mut shown = vec![format!(
+            "If you join, {vtc_did}'s member directory would show about you:"
+        )];
+        shown.extend(
+            stated
+                .describe(|label| sanitize_display(label, 64))
+                .into_iter()
+                .map(|line| format!("  {line}")),
+        );
+        shown.push(format!("statement digest: {digest}"));
+        for line in &shown {
+            println!("{line}");
         }
-        println!("statement digest: {digest}");
-        match accepted {
-            Some(given) if given.trim() == digest => Ok(Some(digest)),
-            Some(_) => bail!(
+        match directory_decision(&digest, accepted, || ask_on_terminal(&shown)) {
+            DirectoryDecision::Accepted => Ok(Some(digest)),
+            DirectoryDecision::Mismatch => bail!(
                 "--accept-directory names another statement than the one above; read it and \
                  pass its digest. Nothing was sent"
             ),
-            None => bail!(
+            DirectoryDecision::Unanswered => bail!(
                 "joining is offered only once the statement above is accepted: run again with \
                  --accept-directory {digest}. Nothing was sent"
             ),
+            DirectoryDecision::Declined => {
+                bail!("the statement above was not accepted. Nothing was sent")
+            }
         }
     }
 
     /// `--new-persona`, `--persona`, else the invitation's subject, else the
-    /// only persona, else a new one. Nothing is minted here.
+    /// only persona, else a new one labelled `persona_name` or the default.
+    /// Nothing is minted here.
     fn pick_persona(
-        &self,
         config: &Config,
         vic: Option<&Value>,
         persona_arg: Option<&str>,
         new_persona: Option<&str>,
+        persona_name: Option<&str>,
     ) -> Result<Pick> {
+        let existing = |persona_id: PersonaId| {
+            if persona_name.is_some() {
+                progress(format!(
+                    "--persona-name is not used: joining as the existing persona {}",
+                    describe_persona(config, persona_id)
+                ));
+            }
+            Pick::Existing(persona_id)
+        };
         if let Some(label) = new_persona {
             return Ok(Pick::New(label.to_string()));
         }
@@ -343,7 +408,7 @@ impl Job<'_> {
             return config
                 .account
                 .persona_id_for_did(subject)
-                .map(Pick::Existing)
+                .map(existing)
                 .ok_or_else(|| {
                     anyhow!(
                         "the invitation names {subject}, which is not one of your personas; \
@@ -353,10 +418,12 @@ impl Job<'_> {
         }
         let mut ids = config.account.personas.keys().copied();
         match (ids.next(), ids.next()) {
-            (Some(only), None) => Ok(Pick::Existing(only)),
+            (Some(only), None) => Ok(existing(only)),
             (None, _) => {
                 progress("no persona yet; one is created for the join");
-                Ok(Pick::New(DEFAULT_PERSONA_LABEL.to_string()))
+                Ok(Pick::New(
+                    persona_name.unwrap_or(DEFAULT_PERSONA_LABEL).to_string(),
+                ))
             }
             (Some(_), Some(_)) => bail!(
                 "this account has several personas; choose one with --persona. {}",
@@ -366,14 +433,17 @@ impl Job<'_> {
     }
 
     /// The TUI's create-persona overlay, headless: a context of its own, at
-    /// `path_mode`.
-    /// Returns the persona and its keys, for a rollback should the join fail.
+    /// `path_mode`, or with `path_from_name` at the first free path made from
+    /// the label.
+    /// Returns the persona, its keys, for a rollback should the join fail, and
+    /// a note when the path is not the first one made from the label.
     async fn mint_persona(
         &self,
         config: &mut Config,
         label: &str,
         path_mode: WebvhPathMode,
-    ) -> Result<(PersonaId, Option<PersonaDIDKeys>)> {
+        path_from_name: bool,
+    ) -> Result<(PersonaId, Option<PersonaDIDKeys>, Option<String>)> {
         let label = label.trim();
         if label.is_empty() {
             bail!("a persona label cannot be empty");
@@ -383,15 +453,39 @@ impl Job<'_> {
         }
         let context_id = create_persona::auto_context(config, label).map_err(|e| anyhow!(e))?;
         step(format!("Creating persona “{label}” in {context_id}"));
-        let inputs = create_persona::MintInputs::from_config(config, context_id, path_mode, None);
-        let mut minted = create_persona::mint_standalone_persona(
-            self.admin,
-            self.tdk,
-            inputs,
-            label.to_string(),
-            |line: &str| progress(line),
-        )
-        .await?;
+        let (admin, tdk) = (self.admin, self.tdk);
+        let account = &*config;
+        let mint = |path_mode: WebvhPathMode| {
+            let inputs = create_persona::MintInputs::from_config(
+                account,
+                context_id.clone(),
+                path_mode,
+                None,
+            );
+            create_persona::mint_standalone_persona(
+                admin,
+                tdk,
+                inputs,
+                label.to_string(),
+                |line: &str| progress(line),
+            )
+        };
+        let mut path_note = None;
+        let mut minted = if path_from_name {
+            let first = openvtc_core::config::did::path_from_label(label);
+            let paths = openvtc_core::config::did::numbered_paths(&first);
+            let (path, minted) =
+                first_free_path(&paths, |path| mint(WebvhPathMode::Explicit(path))).await?;
+            if path != first {
+                headless::warn(format!(
+                    "the persona's path is `{path}`, not `{first}`, which was already taken"
+                ));
+                path_note = Some(format!("{path} ({first} was already taken)"));
+            }
+            minted
+        } else {
+            mint(path_mode).await?
+        };
         let persona_id = minted
             .write_into(config, self.tdk)
             .await
@@ -399,7 +493,7 @@ impl Job<'_> {
         save(config, self.profile)
             .with_context(|| format!("persona {} minted but not saved", minted.did))?;
         progress(format!("persona created: {}", minted.did));
-        Ok((persona_id, minted.setup.did_keys.take()))
+        Ok((persona_id, minted.setup.did_keys.take(), path_note))
     }
 
     /// Bring the persona's mediator socket up so the verdict is streamed;
@@ -763,7 +857,78 @@ impl Job<'_> {
     }
 }
 
+/// What becomes of a join to a community that publishes a directory statement.
+#[derive(Debug, PartialEq)]
+enum DirectoryDecision {
+    Accepted,
+    /// `--accept-directory` names another statement.
+    Mismatch,
+    /// Nobody to ask and no `--accept-directory`.
+    Unanswered,
+    Declined,
+}
+
+/// `ask` returns the person's answer, or `None` when nobody can be asked. It
+/// is called only for a statement that `--accept-directory` does not name.
+fn directory_decision(
+    digest: &str,
+    accepted: Option<&str>,
+    ask: impl FnOnce() -> Option<bool>,
+) -> DirectoryDecision {
+    match accepted {
+        Some(given) if given.trim() == digest => DirectoryDecision::Accepted,
+        Some(_) => DirectoryDecision::Mismatch,
+        None => match ask() {
+            Some(true) => DirectoryDecision::Accepted,
+            Some(false) => DirectoryDecision::Declined,
+            None => DirectoryDecision::Unanswered,
+        },
+    }
+}
+
+/// The person's terminal, whatever stdin and stdout are redirected to: the
+/// unlock code may have been piped in on stdin.
+#[cfg(unix)]
+fn person_terminal() -> Option<Term> {
+    let tty = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/tty")
+        .ok()?;
+    Some(Term::read_write_pair(tty.try_clone().ok()?, tty))
+}
+
+/// `console` reads keys from the console's standard input only.
+#[cfg(not(unix))]
+fn person_terminal() -> Option<Term> {
+    use std::io::IsTerminal;
+    let term = Term::stderr();
+    (std::io::stdin().is_terminal() && term.is_term()).then_some(term)
+}
+
+/// Ask the person at the terminal to accept the statement in `shown`. `None`
+/// when there is no terminal to ask on.
+fn ask_on_terminal(shown: &[String]) -> Option<bool> {
+    use std::io::IsTerminal;
+    let term = person_terminal()?;
+    // Redirected, the statement printed above never reached the person.
+    if !std::io::stdout().is_terminal() {
+        for line in shown {
+            term.write_line(line).ok()?;
+        }
+    }
+    // The read blocks; the messaging tasks keep running meanwhile.
+    tokio::task::block_in_place(|| {
+        Confirm::with_theme(&ColorfulTheme::default())
+            .with_prompt("Accept this statement and send the join request?")
+            .default(false)
+            .interact_on(&term)
+            .ok()
+    })
+}
+
 /// The persona a join goes out as.
+#[derive(Debug, PartialEq)]
 enum Pick {
     Existing(PersonaId),
     /// One to mint, with this label, once nothing else stops the join.
@@ -777,6 +942,47 @@ fn persona_did(config: &Config, persona_id: PersonaId) -> Result<String> {
         .get(&persona_id)
         .map(|p| p.did.clone())
         .ok_or_else(|| anyhow!("the chosen persona is not in the account"))
+}
+
+/// Mint at each of `paths` in turn until one is not already taken. Any other
+/// failure stops it. Returns the path used and what was minted there.
+async fn first_free_path<T, F, Fut>(paths: &[String], mut mint: F) -> Result<(String, T)>
+where
+    F: FnMut(String) -> Fut,
+    Fut: Future<Output = Result<T>>,
+{
+    for (tried, path) in paths.iter().enumerate() {
+        match mint(path.clone()).await {
+            Ok(minted) => return Ok((path.clone(), minted)),
+            Err(e) if e.is::<PathTaken>() => {
+                if let Some(next) = paths.get(tried + 1) {
+                    headless::warn(format!(
+                        "the path `{path}` is already taken on the hosting server; trying `{next}`"
+                    ));
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    bail!(
+        "every path from `{}` to `{}` is already taken on the hosting server, so no persona \
+         was created. Name one with --persona-path, or leave --persona-path-from-name out \
+         for a path the server assigns",
+        paths.first().map_or("", String::as_str),
+        paths.last().map_or("", String::as_str),
+    )
+}
+
+/// A persona's label and DID, for a line that names it.
+fn describe_persona(config: &Config, persona_id: PersonaId) -> String {
+    match config.account.personas.get(&persona_id) {
+        Some(p) => format!(
+            "{} ({})",
+            p.label.as_deref().unwrap_or("(unlabelled)"),
+            p.did
+        ),
+        None => "(unknown)".to_string(),
+    }
 }
 
 /// Whether the community has acknowledged the pending request.
@@ -843,6 +1049,108 @@ mod tests {
         messaging.shutdown().await;
     }
 
+    /// `--persona-name` labels the persona a join creates, and only that one.
+    #[test]
+    fn persona_name_labels_only_a_created_persona() {
+        use crate::state_handler::dispatch_util::test_config;
+        use openvtc_core::config::account::PersonaRecord;
+
+        for held in 0..3 {
+            let mut config = test_config();
+            let ids: Vec<PersonaId> = (0..held)
+                .map(|n| {
+                    let persona_id = PersonaId::new();
+                    config.account.personas.insert(
+                        persona_id,
+                        PersonaRecord {
+                            extra: serde_json::Map::new(),
+                            persona_id,
+                            did: format!("did:webvh:scid:example.com:p{n}"),
+                            did_document: None,
+                            did_locator: None,
+                            key_refs: vec![],
+                            mediator_did: None,
+                            origin_context_id: String::new(),
+                            created_at: Utc::now(),
+                            label: Some(format!("p{n}")),
+                        },
+                    );
+                    persona_id
+                })
+                .collect();
+            for name in [None, Some("alice")] {
+                let pick = Job::pick_persona(&config, None, None, None, name);
+                match (held, pick) {
+                    (0, Ok(pick)) => {
+                        assert_eq!(pick, Pick::New(name.unwrap_or("member").to_string()))
+                    }
+                    (1, Ok(pick)) => assert_eq!(pick, Pick::Existing(ids[0])),
+                    (2, Err(e)) => assert!(e.to_string().contains("--persona"), "{e}"),
+                    (held, other) => panic!("{held} personas, name {name:?}: {other:?}"),
+                }
+            }
+        }
+    }
+
+    /// A taken path moves on to the next; anything else, or success, stops.
+    #[tokio::test]
+    async fn a_taken_path_is_retried_and_nothing_else_is() {
+        let paths = openvtc_core::config::did::numbered_paths("alice");
+        // (how many paths are taken, whether the next mint fails otherwise)
+        for (taken, fails) in [(0, false), (2, false), (4, false), (5, false), (1, true)] {
+            let mut tried = Vec::new();
+            let got = first_free_path(&paths, |path| {
+                tried.push(path);
+                std::future::ready(if tried.len() <= taken {
+                    Err(anyhow::Error::new(PathTaken("taken".to_string())))
+                } else if fails {
+                    Err(anyhow!("the hosting server is down"))
+                } else {
+                    Ok(tried.len())
+                })
+            })
+            .await;
+            match got {
+                Ok((path, nth)) => {
+                    assert!(!fails && taken < paths.len(), "{taken} taken");
+                    assert_eq!((path.as_str(), nth), (paths[taken].as_str(), taken + 1));
+                }
+                Err(e) if fails => assert_eq!(e.to_string(), "the hosting server is down"),
+                Err(e) => {
+                    assert_eq!(taken, paths.len(), "{e}");
+                    assert!(e.to_string().contains("`alice` to `alice-5`"), "{e}");
+                }
+            }
+            assert_eq!(tried, paths[..(taken + 1).min(paths.len())]);
+        }
+    }
+
+    #[test]
+    fn directory_decision_asks_only_for_an_unnamed_statement() {
+        use DirectoryDecision::*;
+        const D: &str = "sha256:abc";
+        // (--accept-directory, terminal's answer, decision, asked)
+        let cases = [
+            (Some(D), Some(false), Accepted, false),
+            (Some(" sha256:abc\n"), None, Accepted, false),
+            (Some("sha256:other"), Some(true), Mismatch, false),
+            (Some("sha256:other"), None, Mismatch, false),
+            (None, None, Unanswered, true),
+            (None, Some(true), Accepted, true),
+            (None, Some(false), Declined, true),
+        ];
+        for (accepted, answer, expected, expect_asked) in cases {
+            let mut asked = false;
+            let decision = directory_decision(D, accepted, || {
+                asked = true;
+                answer
+            });
+            let case = format!("accepted {accepted:?}, answer {answer:?}");
+            assert_eq!(decision, expected, "{case}");
+            assert_eq!(asked, expect_asked, "asked: {case}");
+        }
+    }
+
     #[test]
     fn join_command_parses() {
         let m = command()
@@ -890,6 +1198,41 @@ mod tests {
             path(&["--persona-path", "alice"]).is_err(),
             "a path names a new persona only"
         );
+        assert_eq!(
+            path(&["--persona-name", "b", "--persona-path", "alice"]).expect("valid"),
+            Some(WebvhPathMode::Explicit("alice".to_string()))
+        );
+        let derived = |args: &[&str]| {
+            command()
+                .try_get_matches_from([&["join", "did:webvh:x:y"], args].concat())
+                .map(|m| m.get_flag("persona-path-from-name"))
+        };
+        assert_eq!(
+            derived(&["--persona-name", "b", "--persona-path-from-name"]).ok(),
+            Some(true)
+        );
+        assert_eq!(derived(&["--new-persona", "b"]).ok(), Some(false));
+        assert!(
+            derived(&["--persona-path-from-name"]).is_err(),
+            "a path is made from a name that was given"
+        );
+        assert!(
+            derived(&[
+                "--new-persona",
+                "b",
+                "--persona-path",
+                "alice",
+                "--persona-path-from-name"
+            ])
+            .is_err(),
+            "a path is typed or made from the name, not both"
+        );
+        for other in ["--persona", "--new-persona"] {
+            assert!(
+                path(&["--persona-name", "b", other, "a"]).is_err(),
+                "--persona-name and {other} conflict"
+            );
+        }
         let m = crate::cli::cli()
             .try_get_matches_from(["openvtc", "community", "join", "did:webvh:x:y"])
             .expect("valid");
