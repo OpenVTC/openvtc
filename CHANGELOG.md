@@ -53,6 +53,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **pgp 0.21 → 0.22 and openpgp-card-rpgp 0.9 → 0.10**, the OpenPGP card path. No
+  source changes. rand 0.10 and x25519-dalek 3 wait: pgp 0.22 still takes rand 0.8 and
+  curve25519-dalek 4 types from openvtc, and so do vti-vetting-pcs and vti-voting for
+  rand.
+
 - **Dependencies move to the chrono-free stack generation, on didwebvh-rs 0.11.**
   vta-sdk 0.106 → 0.111 (with vta-service 0.104, vta-backup 0.64,
   vti-vetting-pcs 0.45, vti-voting 0.41 and vta-test-support 0.23), affinidi-tdk

@@ -124,7 +124,7 @@ multibase = "0.9"
 # card's `CardSlot` implements that line's key traits, so the two move in one
 # change (both are on rand 0.8 and x25519-dalek 2). In Dependabot's
 # ignore list with `rand` and `x25519-dalek`.
-pgp = "0.21"
+pgp = "0.22"
 # Default features off: only the module matrix is needed (drawn with
 # half-blocks), not `image` output.
 qrcode = { version = "0.15", default-features = false }
@@ -214,7 +214,7 @@ zeroize = "1.8"
 # OpenPGP card support (the default `openpgp-card` feature).
 openpgp-card = "0.7"
 card-backend-pcsc = "0.5"
-openpgp-card-rpgp = "0.9"
+openpgp-card-rpgp = "0.10"
 
 [profile.release]
 lto = true
