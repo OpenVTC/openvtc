@@ -31,6 +31,7 @@ use url::Url;
 
 use vta_sdk::protocols::did_management::create::WebvhPathMode;
 
+use crate::config::context_path::slugify;
 use crate::{config::PersonaDIDKeys, errors::OpenVTCError};
 
 /// Extract the mediator DID from a persona's DID document.
@@ -237,6 +238,40 @@ pub fn explicit_path_mode(typed: &str) -> Result<WebvhPathMode, String> {
             Ok(WebvhPathMode::Explicit(path))
         }
     }
+}
+
+/// What a label with nothing a path can hold derives to.
+const FALLBACK_PATH: &str = "persona";
+/// Goes before a derived path that is too short or reserved.
+const DERIVED_PATH_PREFIX: &str = "p-";
+/// How many paths [`numbered_paths`] offers: the first, then `-2` to `-5`.
+pub const DERIVED_PATH_CHOICES: usize = 5;
+
+/// Derive a `did:webvh` path from a persona's label; always one
+/// [`validate_custom_path`] accepts.
+///
+/// The label is slugified: lowercased, every run of characters outside
+/// `[a-z0-9]` one `-`, none at either end, at most 32 characters, which leaves
+/// a segment room for a numeric suffix. A slug of one character, or one the
+/// hosting server reserves, gets the prefix `p-`; a label with nothing usable
+/// becomes `persona`.
+pub fn path_from_label(label: &str) -> String {
+    let slug = slugify(label);
+    if slug.is_empty() {
+        FALLBACK_PATH.to_string()
+    } else if slug.len() < 2 || RESERVED_FIRST_SEGMENTS.contains(&slug.as_str()) {
+        format!("{DERIVED_PATH_PREFIX}{slug}")
+    } else {
+        slug
+    }
+}
+
+/// `first`, then `first-2` to `first-5`: the paths to try in turn when a
+/// derived one is already taken.
+pub fn numbered_paths(first: &str) -> Vec<String> {
+    std::iter::once(first.to_string())
+        .chain((2..=DERIVED_PATH_CHOICES).map(|n| format!("{first}-{n}")))
+        .collect()
 }
 
 /// Creates a new `did:webvh` DID with key pre-rotation enabled.
@@ -810,6 +845,41 @@ mod tests {
         assert!(err.contains("reserved"), "got: {err}");
         assert!(validate_custom_path("health").is_err());
         assert_eq!(validate_custom_path("team/api"), Ok(()));
+    }
+
+    /// Whatever the label, the derived path and its numbered forms are ones
+    /// the hosting service grants.
+    #[test]
+    fn a_path_derived_from_a_label_is_always_valid() {
+        let long = "x".repeat(80);
+        for (label, expected) in [
+            ("Alice.B_Smith", "alice-b-smith"),
+            ("alice@example.com", "alice-example-com"),
+            ("  --Alice--  ", "alice"),
+            ("A", "p-a"),
+            ("api", "p-api"),
+            ("Zoë Müller", "zo-m-ller"),
+            ("中文", "persona"),
+            ("", "persona"),
+            (long.as_str(), &long[..32]),
+        ] {
+            let path = path_from_label(label);
+            assert_eq!(path, expected, "label {label:?}");
+            for path in numbered_paths(&path) {
+                assert_eq!(validate_custom_path(&path), Ok(()), "label {label:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn numbered_paths_are_the_first_choice_then_two_to_five() {
+        assert_eq!(
+            numbered_paths("alice"),
+            ["alice", "alice-2", "alice-3", "alice-4", "alice-5"]
+        );
+        let longest = numbered_paths(&path_from_label(&"x".repeat(80)));
+        assert_eq!(longest.len(), DERIVED_PATH_CHOICES);
+        assert!(longest.iter().all(|p| p.len() <= 63), "{longest:?}");
     }
 
     /// The mode a typed path resolves to, including the two answers this

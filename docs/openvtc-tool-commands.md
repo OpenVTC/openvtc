@@ -164,12 +164,25 @@ openvtc community join <COMMUNITY_DID> [options]
 | `--new-persona <NAME>` | Create a new persona with this label and join as it. |
 | `--persona-name <NAME>` | Label for the persona if this join has to create one. Ignored, with a line saying which persona is used, when the account already has one. |
 | `--persona-path <PATH>` | With `--new-persona` or `--persona-name`: the created persona's `did:webvh` path, e.g. `alice`, instead of one the hosting server assigns. |
+| `--persona-path-from-name` | With `--new-persona` or `--persona-name`, instead of `--persona-path`: make the created persona's `did:webvh` path from its label. |
 | `--accept-directory <DIGEST>` | Accept the community's member-directory statement with this digest, without being asked. The statement and digest are printed when the community needs it. |
 | `--wait <DURATION>` | How long to wait for the verdict, e.g. `90s`, `30m`, `2h` (default `30m`). |
 
 Without `--persona` or `--new-persona`, the only persona in the account is used;
 with none, a new one is created, labelled `member` unless `--persona-name`
-names it. Pass `--invitation <FILE>` (before or after
+names it.
+
+`--persona-path-from-name` lowercases the label, turns every run of characters
+other than `a-z` and `0-9` into one `-`, drops any at either end and keeps at
+most 32 characters: `Alice.B_Smith` gives `alice-b-smith`. A result of one
+character, or one the hosting server reserves (such as `api`), gets the prefix
+`p-`; a label with nothing usable gives `persona`. If the hosting server
+answers that the path is taken, the join warns and tries it with `-2`, then
+`-3`, up to `-5`, and says which path it used. With all five taken it fails
+and no persona is created. A path typed with `--persona-path` is never
+changed: if it is taken the join fails.
+
+Pass `--invitation <FILE>` (before or after
 `join`) to present an invitation; without one this is an open request that the
 community's moderators decide.
 

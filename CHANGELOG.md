@@ -19,6 +19,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   With one already there it is ignored and the persona used is named. `--persona-path` works
   with it as with `--new-persona`.
 
+- **`openvtc community join --persona-path-from-name`.** The created persona's `did:webvh`
+  path is made from its label (`Alice.B_Smith` gives `alice-b-smith`). If the hosting server
+  says that path is taken, the join warns and tries `-2` to `-5` in turn, and reports the
+  path it used.
+
 - **`openvtc community join --persona-path <PATH>`.** With `--new-persona`, the persona is
   minted at the `did:webvh` path you name instead of one the hosting server assigns.
 

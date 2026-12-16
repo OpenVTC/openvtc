@@ -12,7 +12,7 @@ use affinidi_tdk::TDK;
 use affinidi_tdk::didcomm::Message;
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::Utc;
-use clap::{Arg, ArgGroup, ArgMatches, Command};
+use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
 use console::Term;
 use dialoguer::{Confirm, theme::ColorfulTheme};
 use openvtc_core::config::{
@@ -35,6 +35,7 @@ use vta_sdk::protocols::did_management::create::WebvhPathMode;
 use crate::headless::{self, Admin, progress, save, step};
 
 use super::main_page::{sanitize_display, shorten_did};
+use super::setup_sequence::vta::PathTaken;
 use super::{DeferredLoad, create_persona};
 
 /// Bound on resolving the community's DID (same as the TUI's).
@@ -60,7 +61,10 @@ pub fn command() -> Command {
              persona is --persona, else the only persona in the account, else a new \
              one. --new-persona always creates one; --persona-name names the one \
              created only when the account has none, and is ignored otherwise. A \
-             created persona is at --persona-path when given. On admission the membership credentials \
+             created persona is at --persona-path when given, or with \
+             --persona-path-from-name at a path made from its label: lowercased, \
+             other characters turned into `-`, then `-2` to `-5` appended in turn \
+             if the hosting server says the path is taken. On admission the membership credentials \
              are stored and the account saved. A community that publishes what its \
              member directory shows about members has it printed first; the request \
              is only sent once that statement is accepted: by answering the question \
@@ -98,6 +102,15 @@ pub fn command() -> Command {
                 .help(
                     "The created persona's did:webvh path, e.g. `alice`, instead of one \
                      the hosting server assigns",
+                ),
+            Arg::new("persona-path-from-name")
+                .long("persona-path-from-name")
+                .action(ArgAction::SetTrue)
+                .requires(CREATED_PERSONA)
+                .conflicts_with("persona-path")
+                .help(
+                    "Make the created persona's did:webvh path from its label; if it is \
+                     taken, try it with -2 to -5 appended",
                 ),
             Arg::new("accept-directory")
                 .long("accept-directory")
@@ -153,6 +166,7 @@ pub async fn run(args: &ArgMatches, deferred: DeferredLoad, vic: Option<Value>) 
             args.get_one::<WebvhPathMode>("persona-path")
                 .cloned()
                 .unwrap_or_default(),
+            args.get_flag("persona-path-from-name"),
             args.get_one::<String>("accept-directory")
                 .map(String::as_str),
             wait,
@@ -184,6 +198,7 @@ impl Job<'_> {
         new_persona: Option<&str>,
         persona_name: Option<&str>,
         path_mode: WebvhPathMode,
+        path_from_name: bool,
         accepted_directory: Option<&str>,
         wait: Duration,
     ) -> Result<()> {
@@ -232,11 +247,15 @@ impl Job<'_> {
         progress(format!("community reachable over {preferred}"));
         let directory_digest = self.accept_directory(config, accepted_directory)?;
 
+        let mut path_note = None;
         let (persona_id, minted) = match pick {
             Pick::Existing(persona_id) => (persona_id, None),
             Pick::New(label) => {
                 let prior_friendly_name = config.public.friendly_name.clone();
-                let (persona_id, keys) = self.mint_persona(config, &label, path_mode).await?;
+                let (persona_id, keys, note) = self
+                    .mint_persona(config, &label, path_mode, path_from_name)
+                    .await?;
+                path_note = note;
                 (persona_id, Some((keys, prior_friendly_name)))
             }
         };
@@ -277,7 +296,11 @@ impl Job<'_> {
 
         println!("waiting for an administrator to admit {persona_did}");
         self.wait_for_verdict(config, events, persona_id, &persona_did, wait)
-            .await
+            .await?;
+        if let Some(note) = path_note {
+            println!("persona path: {note}");
+        }
+        Ok(())
     }
 
     /// Read the manifest over HTTP and refuse what this command cannot answer.
@@ -410,14 +433,17 @@ impl Job<'_> {
     }
 
     /// The TUI's create-persona overlay, headless: a context of its own, at
-    /// `path_mode`.
-    /// Returns the persona and its keys, for a rollback should the join fail.
+    /// `path_mode`, or with `path_from_name` at the first free path made from
+    /// the label.
+    /// Returns the persona, its keys, for a rollback should the join fail, and
+    /// a note when the path is not the first one made from the label.
     async fn mint_persona(
         &self,
         config: &mut Config,
         label: &str,
         path_mode: WebvhPathMode,
-    ) -> Result<(PersonaId, Option<PersonaDIDKeys>)> {
+        path_from_name: bool,
+    ) -> Result<(PersonaId, Option<PersonaDIDKeys>, Option<String>)> {
         let label = label.trim();
         if label.is_empty() {
             bail!("a persona label cannot be empty");
@@ -427,15 +453,39 @@ impl Job<'_> {
         }
         let context_id = create_persona::auto_context(config, label).map_err(|e| anyhow!(e))?;
         step(format!("Creating persona “{label}” in {context_id}"));
-        let inputs = create_persona::MintInputs::from_config(config, context_id, path_mode, None);
-        let mut minted = create_persona::mint_standalone_persona(
-            self.admin,
-            self.tdk,
-            inputs,
-            label.to_string(),
-            |line: &str| progress(line),
-        )
-        .await?;
+        let (admin, tdk) = (self.admin, self.tdk);
+        let account = &*config;
+        let mint = |path_mode: WebvhPathMode| {
+            let inputs = create_persona::MintInputs::from_config(
+                account,
+                context_id.clone(),
+                path_mode,
+                None,
+            );
+            create_persona::mint_standalone_persona(
+                admin,
+                tdk,
+                inputs,
+                label.to_string(),
+                |line: &str| progress(line),
+            )
+        };
+        let mut path_note = None;
+        let mut minted = if path_from_name {
+            let first = openvtc_core::config::did::path_from_label(label);
+            let paths = openvtc_core::config::did::numbered_paths(&first);
+            let (path, minted) =
+                first_free_path(&paths, |path| mint(WebvhPathMode::Explicit(path))).await?;
+            if path != first {
+                headless::warn(format!(
+                    "the persona's path is `{path}`, not `{first}`, which was already taken"
+                ));
+                path_note = Some(format!("{path} ({first} was already taken)"));
+            }
+            minted
+        } else {
+            mint(path_mode).await?
+        };
         let persona_id = minted
             .write_into(config, self.tdk)
             .await
@@ -443,7 +493,7 @@ impl Job<'_> {
         save(config, self.profile)
             .with_context(|| format!("persona {} minted but not saved", minted.did))?;
         progress(format!("persona created: {}", minted.did));
-        Ok((persona_id, minted.setup.did_keys.take()))
+        Ok((persona_id, minted.setup.did_keys.take(), path_note))
     }
 
     /// Bring the persona's mediator socket up so the verdict is streamed;
@@ -894,6 +944,35 @@ fn persona_did(config: &Config, persona_id: PersonaId) -> Result<String> {
         .ok_or_else(|| anyhow!("the chosen persona is not in the account"))
 }
 
+/// Mint at each of `paths` in turn until one is not already taken. Any other
+/// failure stops it. Returns the path used and what was minted there.
+async fn first_free_path<T, F, Fut>(paths: &[String], mut mint: F) -> Result<(String, T)>
+where
+    F: FnMut(String) -> Fut,
+    Fut: Future<Output = Result<T>>,
+{
+    for (tried, path) in paths.iter().enumerate() {
+        match mint(path.clone()).await {
+            Ok(minted) => return Ok((path.clone(), minted)),
+            Err(e) if e.is::<PathTaken>() => {
+                if let Some(next) = paths.get(tried + 1) {
+                    headless::warn(format!(
+                        "the path `{path}` is already taken on the hosting server; trying `{next}`"
+                    ));
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    bail!(
+        "every path from `{}` to `{}` is already taken on the hosting server, so no persona \
+         was created. Name one with --persona-path, or leave --persona-path-from-name out \
+         for a path the server assigns",
+        paths.first().map_or("", String::as_str),
+        paths.last().map_or("", String::as_str),
+    )
+}
+
 /// A persona's label and DID, for a line that names it.
 fn describe_persona(config: &Config, persona_id: PersonaId) -> String {
     match config.account.personas.get(&persona_id) {
@@ -1013,6 +1092,39 @@ mod tests {
         }
     }
 
+    /// A taken path moves on to the next; anything else, or success, stops.
+    #[tokio::test]
+    async fn a_taken_path_is_retried_and_nothing_else_is() {
+        let paths = openvtc_core::config::did::numbered_paths("alice");
+        // (how many paths are taken, whether the next mint fails otherwise)
+        for (taken, fails) in [(0, false), (2, false), (4, false), (5, false), (1, true)] {
+            let mut tried = Vec::new();
+            let got = first_free_path(&paths, |path| {
+                tried.push(path);
+                std::future::ready(if tried.len() <= taken {
+                    Err(anyhow::Error::new(PathTaken("taken".to_string())))
+                } else if fails {
+                    Err(anyhow!("the hosting server is down"))
+                } else {
+                    Ok(tried.len())
+                })
+            })
+            .await;
+            match got {
+                Ok((path, nth)) => {
+                    assert!(!fails && taken < paths.len(), "{taken} taken");
+                    assert_eq!((path.as_str(), nth), (paths[taken].as_str(), taken + 1));
+                }
+                Err(e) if fails => assert_eq!(e.to_string(), "the hosting server is down"),
+                Err(e) => {
+                    assert_eq!(taken, paths.len(), "{e}");
+                    assert!(e.to_string().contains("`alice` to `alice-5`"), "{e}");
+                }
+            }
+            assert_eq!(tried, paths[..(taken + 1).min(paths.len())]);
+        }
+    }
+
     #[test]
     fn directory_decision_asks_only_for_an_unnamed_statement() {
         use DirectoryDecision::*;
@@ -1089,6 +1201,31 @@ mod tests {
         assert_eq!(
             path(&["--persona-name", "b", "--persona-path", "alice"]).expect("valid"),
             Some(WebvhPathMode::Explicit("alice".to_string()))
+        );
+        let derived = |args: &[&str]| {
+            command()
+                .try_get_matches_from([&["join", "did:webvh:x:y"], args].concat())
+                .map(|m| m.get_flag("persona-path-from-name"))
+        };
+        assert_eq!(
+            derived(&["--persona-name", "b", "--persona-path-from-name"]).ok(),
+            Some(true)
+        );
+        assert_eq!(derived(&["--new-persona", "b"]).ok(), Some(false));
+        assert!(
+            derived(&["--persona-path-from-name"]).is_err(),
+            "a path is made from a name that was given"
+        );
+        assert!(
+            derived(&[
+                "--new-persona",
+                "b",
+                "--persona-path",
+                "alice",
+                "--persona-path-from-name"
+            ])
+            .is_err(),
+            "a path is typed or made from the name, not both"
         );
         for other in ["--persona", "--new-persona"] {
             assert!(

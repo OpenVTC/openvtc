@@ -148,10 +148,18 @@ pub(crate) async fn mint_standalone_persona(
     // taken. Say which path, since the overlay is closing on this
     // message and it is the only place the answer survives.
     .map_err(|e| match path_mode.to_request_path() {
-        Some(path) => anyhow::anyhow!(
-            "{e}\nThe path was \u{201c}{path}\u{201d}. If it is already in use, create \
-                     the persona again with another path, or let the server assign one."
-        ),
+        Some(path) => {
+            let message = format!(
+                "{e}\nThe path was \u{201c}{path}\u{201d}. If it is already in use, create \
+                 the persona again with another path, or let the server assign one."
+            );
+            // Kept typed: the headless join tries the next path on it.
+            if e.is::<vta::PathTaken>() {
+                anyhow::Error::new(vta::PathTaken(message))
+            } else {
+                anyhow::anyhow!(message)
+            }
+        }
         None => e,
     })?;
 
