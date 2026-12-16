@@ -79,6 +79,9 @@ jobs:
     # cancelled, and cache-on-failure then saves what it compiled.
     timeout-minutes: 130
     strategy:
+      # One runner's trouble (a Windows runner losing its D: drive) cancelled
+      # the other platforms' runs with it; each platform's result stands alone.
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
