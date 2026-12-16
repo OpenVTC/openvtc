@@ -62,6 +62,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The second refusal names both causes: a locked store, or an entry another program wrote
   that the OS was not allowed to show. A line now announces the OS prompt before the check.
 
+- **A failed headless setup says whether the VTA's grant was used.** `openvtc setup
+  --vta-did` could fail before anything was sent, while waiting for the grant, or after the
+  VTA had accepted it, and the error did not say which, so a retry could not tell whether a
+  new grant was needed. Every failure now ends with one line: `Grant not requested: nothing
+  was sent to the VTA.`, `Grant not used. A new run needs a new grant.` or `Grant may have
+  been used. A new run needs a new grant for the existing context.`
+
 - **First-time setup no longer stops at "This Trust Context is already in use"**
   ([#632](https://github.com/OpenVTC/openvtc/issues/632)). The context probe counted every
   DID in the context, including the `did:key` admin identity setup had just rotated into

@@ -101,8 +101,48 @@ pub fn requested(args: &ArgMatches) -> bool {
     args.get_one::<String>("vta-did").is_some()
 }
 
+/// What a failed run did with the VTA's one-time grant: it decides whether a
+/// retry needs a new one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GrantState {
+    /// Failed before any provisioning attempt.
+    NotRequested,
+    /// The VTA never accepted the setup DID.
+    NotUsed,
+    /// A provisioning attempt was, or could have been, accepted by the VTA.
+    MaybeUsed,
+}
+
+impl GrantState {
+    /// The last line of a failed run's error.
+    fn closing_line(self) -> &'static str {
+        match self {
+            Self::NotRequested => "Grant not requested: nothing was sent to the VTA.",
+            Self::NotUsed => "Grant not used. A new run needs a new grant.",
+            Self::MaybeUsed => {
+                "Grant may have been used. A new run needs a new grant for the existing context."
+            }
+        }
+    }
+
+    /// The state a failed provisioning attempt leaves.
+    fn after_attempt(failure: ProvisionFailure) -> Self {
+        match failure {
+            ProvisionFailure::NotAuthorised | ProvisionFailure::Unreachable => Self::NotUsed,
+            ProvisionFailure::GrantSpent(_) | ProvisionFailure::Other => Self::MaybeUsed,
+        }
+    }
+}
+
 /// Run the headless setup. The caller holds the profile lock.
 pub async fn run(args: &ArgMatches, profile: &str) -> Result<()> {
+    let mut grant = GrantState::NotRequested;
+    let result = run_steps(args, profile, &mut grant).await;
+    // Debug form keeps the cause chain as it printed before.
+    result.map_err(|e| anyhow::anyhow!("{e:?}\n\n{}", grant.closing_line()))
+}
+
+async fn run_steps(args: &ArgMatches, profile: &str, grant: &mut GrantState) -> Result<()> {
     let vta_did = args
         .get_one::<String>("vta-did")
         .map(|s| s.trim().to_string())
@@ -179,6 +219,8 @@ pub async fn run(args: &ArgMatches, profile: &str) -> Result<()> {
     let deadline = Instant::now() + wait;
     let mut pause = POLL_FIRST;
     let client = loop {
+        // An attempt that errors out may already have reached the VTA.
+        *grant = GrantState::MaybeUsed;
         state.setup.vta.messages.clear();
         let attempt = setup_vta_actions::handle_vta_start_provision(
             &mut state,
@@ -191,13 +233,13 @@ pub async fn run(args: &ArgMatches, profile: &str) -> Result<()> {
             break client;
         }
         let failure = provision_failure::classify(&state.setup.vta);
+        *grant = GrantState::after_attempt(failure);
         match failure {
             ProvisionFailure::NotAuthorised | ProvisionFailure::Unreachable => {
                 if Instant::now() + pause > deadline {
                     print_messages(&state.setup.vta.messages);
                     bail!(
-                        "timed out after {}s waiting for the VTA grant. Re-run `openvtc setup \
-                         --vta-did …` — a new setup DID is minted, so the admin must grant that one.",
+                        "timed out after {}s waiting for the VTA grant.",
                         wait.as_secs()
                     );
                 }
@@ -214,8 +256,7 @@ pub async fn run(args: &ArgMatches, profile: &str) -> Result<()> {
                 print_messages(&state.setup.vta.messages);
                 bail!(
                     "the grant for {setup_did} cannot be used ({problem:?}). Ask the admin to \
-                     run `pnm acl delete {setup_did}` and then the existing-context command \
-                     above, then re-run."
+                     run `pnm acl delete {setup_did}`."
                 );
             }
             ProvisionFailure::Other => {
@@ -493,6 +534,48 @@ mod tests {
             assert!(line.contains(join), "{profile}: {line}");
             assert!(line.contains(sign), "{profile}: {line}");
             assert_eq!(line.contains("--profile"), profile != "default", "{line}");
+        }
+    }
+
+    #[test]
+    fn closing_line_names_each_grant_state() {
+        let cases = [
+            (
+                GrantState::NotRequested,
+                "Grant not requested: nothing was sent to the VTA.",
+            ),
+            (
+                GrantState::NotUsed,
+                "Grant not used. A new run needs a new grant.",
+            ),
+            (
+                GrantState::MaybeUsed,
+                "Grant may have been used. A new run needs a new grant for the existing context.",
+            ),
+        ];
+        for (state, line) in cases {
+            assert_eq!(state.closing_line(), line, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn failed_attempt_maps_to_grant_state() {
+        use super::provision_failure::GrantProblem;
+        let cases = [
+            (ProvisionFailure::NotAuthorised, GrantState::NotUsed),
+            (ProvisionFailure::Unreachable, GrantState::NotUsed),
+            (
+                ProvisionFailure::GrantSpent(GrantProblem::Expired),
+                GrantState::MaybeUsed,
+            ),
+            (
+                ProvisionFailure::GrantSpent(GrantProblem::ReplyLost),
+                GrantState::MaybeUsed,
+            ),
+            (ProvisionFailure::Other, GrantState::MaybeUsed),
+        ];
+        for (failure, state) in cases {
+            assert_eq!(GrantState::after_attempt(failure), state, "{failure:?}");
         }
     }
 }
