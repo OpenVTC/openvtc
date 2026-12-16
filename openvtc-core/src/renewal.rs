@@ -46,9 +46,9 @@
 use crate::specs::vtc::members::renew::v0_1 as renew;
 use affinidi_did_resolver_cache_sdk::DIDCacheClient;
 use affinidi_tdk::secrets_resolver::secrets::Secret;
-use chrono::{DateTime, Utc};
 use dtg_credentials::{DTGCredentialType, IssuerScope};
 use serde_json::Value;
+use std::time::SystemTime;
 use uuid::Uuid;
 
 use crate::CredentialKind;
@@ -282,7 +282,7 @@ pub async fn verify_renewal_response(
     sender: &str,
     our_dids: &[&str],
     resolver: &DIDCacheClient,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> Result<VerifiedRenewal, RenewalError> {
     // The payload's shape and the credentials' claims are checked before the
     // document's proof is: both are local, and a reply that fails them is
@@ -400,7 +400,7 @@ pub fn apply_renewal(
     // closes is captured before `activate` replaces the Pending state.
     let closed_join = match record.status {
         crate::config::account::CommunityStatus::Pending { request_id } => {
-            record.activate(chrono::Utc::now());
+            record.activate(SystemTime::now());
             Some(request_id)
         }
         _ => None,
@@ -545,6 +545,7 @@ mod tests {
     use crate::config::account::{CommunityRecord, PersonaRecord};
     use crate::proof_check::test_support::sign as sign_credential;
     use serde_json::json;
+    use std::time::Duration;
 
     /// A `did:key` community, so the end-to-end check resolves locally: its
     /// one key is listed under both `authentication` and `assertionMethod`.
@@ -572,7 +573,7 @@ mod tests {
                 key_refs: Vec::new(),
                 mediator_did: None,
                 origin_context_id: String::new(),
-                created_at: Utc::now(),
+                created_at: SystemTime::now(),
                 label: None,
             },
         );
@@ -582,10 +583,10 @@ mod tests {
             "openvtc/x".to_string(),
             pid,
             Uuid::new_v4(),
-            Utc::now(),
+            SystemTime::now(),
         );
         if active {
-            record.activate(Utc::now());
+            record.activate(SystemTime::now());
         }
         // What the v1 migration leaves behind: both community credentials and
         // the acknowledgement set aside on load.
@@ -598,7 +599,7 @@ mod tests {
                 kind: kind.to_string(),
                 credential_id: None,
                 reason: "pre-v1".to_string(),
-                retired_at: Utc::now(),
+                retired_at: SystemTime::now(),
             });
         }
         acct.add_membership(record);
@@ -706,7 +707,7 @@ mod tests {
         let doc = reply(&key, &vtc, MEMBER, "vetter").await;
 
         let verified =
-            verify_renewal_response(&doc, &vtc, &[MEMBER], &resolver().await, Utc::now())
+            verify_renewal_response(&doc, &vtc, &[MEMBER], &resolver().await, SystemTime::now())
                 .await
                 .expect("the renewal verifies");
         assert_eq!(verified.member_did(), MEMBER);
@@ -744,9 +745,10 @@ mod tests {
     async fn a_renewal_of_another_member_is_refused() {
         let (key, vtc) = community_key(12);
         let doc = reply(&key, &vtc, "did:example:someone-else", "member").await;
-        let err = verify_renewal_response(&doc, &vtc, &[MEMBER], &resolver().await, Utc::now())
-            .await
-            .unwrap_err();
+        let err =
+            verify_renewal_response(&doc, &vtc, &[MEMBER], &resolver().await, SystemTime::now())
+                .await
+                .unwrap_err();
         assert_eq!(
             err,
             RenewalError::Document(OperationalError::WrongRecipient)
@@ -759,9 +761,10 @@ mod tests {
             &[&key],
         )
         .await;
-        let err = verify_renewal_response(&doc, &vtc, &[MEMBER], &resolver().await, Utc::now())
-            .await
-            .unwrap_err();
+        let err =
+            verify_renewal_response(&doc, &vtc, &[MEMBER], &resolver().await, SystemTime::now())
+                .await
+                .unwrap_err();
         assert_eq!(err, RenewalError::WrongMember);
     }
 
@@ -773,9 +776,10 @@ mod tests {
         let (key, vtc) = community_key(13);
         let mut doc = reply(&key, &vtc, MEMBER, "member").await;
         doc["payload"]["vmc"] = crate::dtg::fixtures::retired_role_endorsement(&vtc, MEMBER);
-        let err = verify_renewal_response(&doc, &vtc, &[MEMBER], &resolver().await, Utc::now())
-            .await
-            .unwrap_err();
+        let err =
+            verify_renewal_response(&doc, &vtc, &[MEMBER], &resolver().await, SystemTime::now())
+                .await
+                .unwrap_err();
         assert!(matches!(err, RenewalError::VmcShape(_)), "{err:?}");
 
         let mut doc = reply(&key, &vtc, MEMBER, "member").await;
@@ -786,15 +790,16 @@ mod tests {
                 MEMBER.into(),
                 "did:example:elsewhere".into(),
                 vec!["role:member".into()],
-                Utc::now() - chrono::Duration::minutes(1),
-                Utc::now() + chrono::Duration::days(1),
+                (SystemTime::now() - Duration::from_mins(1)).into(),
+                (SystemTime::now() + crate::time_fmt::days(1)).into(),
             )
             .unwrap(),
         )
         .unwrap();
-        let err = verify_renewal_response(&doc, &vtc, &[MEMBER], &resolver().await, Utc::now())
-            .await
-            .unwrap_err();
+        let err =
+            verify_renewal_response(&doc, &vtc, &[MEMBER], &resolver().await, SystemTime::now())
+                .await
+                .unwrap_err();
         assert!(matches!(err, RenewalError::RoleShape(_)), "{err:?}");
     }
 
@@ -815,9 +820,10 @@ mod tests {
             crate::proof_check::Purpose::Authentication,
         )
         .await;
-        let err = verify_renewal_response(&doc, &vtc, &[MEMBER], &resolver().await, Utc::now())
-            .await
-            .unwrap_err();
+        let err =
+            verify_renewal_response(&doc, &vtc, &[MEMBER], &resolver().await, SystemTime::now())
+                .await
+                .unwrap_err();
         assert!(matches!(err, RenewalError::Vmc(_)), "{err:?}");
     }
 
@@ -828,7 +834,7 @@ mod tests {
         let (key, vtc) = community_key(16);
         let doc = reply(&key, &vtc, MEMBER, "member").await;
         let verified =
-            verify_renewal_response(&doc, &vtc, &[MEMBER], &resolver().await, Utc::now())
+            verify_renewal_response(&doc, &vtc, &[MEMBER], &resolver().await, SystemTime::now())
                 .await
                 .unwrap();
 
@@ -854,14 +860,14 @@ mod tests {
         let (key, vtc) = community_key(17);
         let doc = reply(&key, &vtc, MEMBER, "member").await;
         let verified =
-            verify_renewal_response(&doc, &vtc, &[MEMBER], &resolver().await, Utc::now())
+            verify_renewal_response(&doc, &vtc, &[MEMBER], &resolver().await, SystemTime::now())
                 .await
                 .unwrap();
 
         let (mut acct, pid) = account(&vtc, false);
         let request_id = {
             let record = acct.membership_mut(&vtc, pid).unwrap();
-            assert!(record.mark_approved(Utc::now()));
+            assert!(record.mark_approved(SystemTime::now()));
             assert!(record.approved_awaiting_credential() && record.can_renew());
             match record.status {
                 crate::config::account::CommunityStatus::Pending { request_id } => request_id,

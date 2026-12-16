@@ -17,7 +17,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, TimeDelta, Utc};
 use openvtc_core::config::account::PersonaId;
 use openvtc_core::forge_credential::{ForgeCredential, GhAccount};
 use openvtc_core::git_ns::{self, GitRight, Visibility, view};
@@ -26,6 +25,7 @@ use openvtc_core::git_workspace::{
     self, CheckoutFacts, CloneProtocol, CredentialScope, ForgeFacts, ProtocolSource, RepoCoords,
     WorkspaceSettings,
 };
+use std::time::SystemTime;
 
 /// Longest name or DID kept for display.
 pub const MAX_NAME: usize = 256;
@@ -52,11 +52,11 @@ pub enum ReposScreen {
 }
 
 /// Choices for a grant's expiry, in days; `None` is "never".
-pub const EXPIRY_CHOICES: [Option<i64>; 4] = [None, Some(30), Some(90), Some(365)];
+pub const EXPIRY_CHOICES: [Option<u64>; 4] = [None, Some(30), Some(90), Some(365)];
 
 /// The label for an expiry choice.
 #[must_use]
-pub fn expiry_label(choice: Option<i64>) -> String {
+pub fn expiry_label(choice: Option<u64>) -> String {
     match choice {
         None => "never".into(),
         Some(365) => "1 year".into(),
@@ -107,9 +107,9 @@ impl AddPersonForm {
 
     /// When the grant would lapse, measured from `now`.
     #[must_use]
-    pub fn expires_at(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    pub fn expires_at(&self, now: SystemTime) -> Option<SystemTime> {
         EXPIRY_CHOICES[self.expiry.min(EXPIRY_CHOICES.len() - 1)]
-            .map(|days| now + TimeDelta::days(days))
+            .map(|days| now + openvtc_core::time_fmt::days(days))
     }
 }
 
@@ -196,7 +196,7 @@ pub struct LinkFlow {
     pub url: Option<String>,
     /// The device code, for a device flow (GitHub).
     pub user_code: Option<String>,
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<SystemTime>,
     /// The in-flight poll, if any.
     pub poll: Option<Pending>,
     /// When the last poll was sent, or last failed, to keep to the poll
@@ -266,7 +266,7 @@ impl LinkFlow {
     /// Whether a poll is due at `now`: waiting, nothing in flight, the
     /// interval passed and the attempt not yet lapsed.
     #[must_use]
-    pub fn poll_due(&self, now: Instant, wall: DateTime<Utc>) -> bool {
+    pub fn poll_due(&self, now: Instant, wall: SystemTime) -> bool {
         self.phase == LinkPhase::Waiting
             && self.link_id.is_some()
             && self.poll.is_none()
@@ -727,7 +727,7 @@ impl ReposView {
 
     /// Every unratified break-glass record the view returned — the banner.
     #[must_use]
-    pub fn break_glass(&self, now: DateTime<Utc>) -> Vec<git_ns::BreakGlassAlert> {
+    pub fn break_glass(&self, now: SystemTime) -> Vec<git_ns::BreakGlassAlert> {
         self.data
             .as_deref()
             .map(|d| git_ns::unratified_break_glass(d, &self.me, now))

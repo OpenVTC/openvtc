@@ -30,6 +30,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+use std::time::SystemTime;
 use tracing::debug;
 use vta_sdk::client::VtaClient;
 
@@ -102,11 +103,10 @@ impl DeviceRecord {
 
     /// When this device was last seen, if it reported a parseable timestamp.
     #[must_use]
-    pub fn last_seen(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+    pub fn last_seen(&self) -> Option<SystemTime> {
         self.last_seen_at
             .as_deref()
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-            .map(|dt| dt.with_timezone(&chrono::Utc))
+            .and_then(|s| affinidi_time::parse_rfc3339(s).ok())
     }
 
     /// Whether this row could be this install, by the identifiers we hold.
@@ -139,14 +139,14 @@ impl DeviceRecord {
     /// treated as absence, because claiming a stale device is running would
     /// send the user chasing a machine that is switched off.
     #[must_use]
-    pub fn is_live_at(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+    pub fn is_live_at(&self, now: SystemTime) -> bool {
         if !self.is_active() {
             return false;
         }
         let Some(seen) = self.last_seen() else {
             return false;
         };
-        match (now - seen).to_std() {
+        match now.duration_since(seen) {
             Ok(elapsed) => elapsed <= LIVENESS_WINDOW,
             // Negative: the device's clock is ahead of ours. Skew is not
             // staleness, so treat it as live rather than reporting a machine
@@ -383,7 +383,7 @@ pub fn live_siblings(
     devices: &[DeviceRecord],
     self_device_id: Option<&str>,
     self_did: Option<&str>,
-    now: chrono::DateTime<chrono::Utc>,
+    now: SystemTime,
 ) -> Vec<DeviceRecord> {
     let me = find_self(devices, self_device_id, self_did).map(|d| d.device_id.as_str());
     devices
@@ -441,16 +441,16 @@ pub fn sibling_warning(siblings: &[DeviceRecord]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{Duration as ChronoDuration, Utc};
+    use std::time::{Duration, SystemTime};
 
-    fn record(id: &str, last_seen: Option<chrono::DateTime<Utc>>) -> DeviceRecord {
+    fn record(id: &str, last_seen: Option<SystemTime>) -> DeviceRecord {
         DeviceRecord {
             device_id: id.to_string(),
             consumer_did: None,
             display_name: format!("OpenVTC on {id}"),
             platform: Some("linux".to_string()),
             registered_at: None,
-            last_seen_at: last_seen.map(|t| t.to_rfc3339()),
+            last_seen_at: last_seen.map(crate::time_fmt::rfc3339_offset),
             disabled_at: None,
             wiped_at: None,
         }
@@ -458,15 +458,15 @@ mod tests {
 
     #[test]
     fn a_recently_seen_device_is_live() {
-        let now = Utc::now();
-        let d = record("a", Some(now - ChronoDuration::minutes(2)));
+        let now = SystemTime::now();
+        let d = record("a", Some(now - Duration::from_mins(2)));
         assert!(d.is_live_at(now));
     }
 
     #[test]
     fn a_stale_device_is_not_live() {
-        let now = Utc::now();
-        let d = record("a", Some(now - ChronoDuration::minutes(30)));
+        let now = SystemTime::now();
+        let d = record("a", Some(now - Duration::from_mins(30)));
         assert!(!d.is_live_at(now));
     }
 
@@ -475,34 +475,34 @@ mod tests {
     /// loop believing they are alone.
     #[test]
     fn one_missed_heartbeat_is_still_live() {
-        let now = Utc::now();
-        let missed_one = now - ChronoDuration::from_std(HEARTBEAT_INTERVAL * 2).unwrap();
+        let now = SystemTime::now();
+        let missed_one = now - HEARTBEAT_INTERVAL * 2;
         assert!(record("a", Some(missed_one)).is_live_at(now));
     }
 
     /// The other machine's clock being ahead is skew, not staleness.
     #[test]
     fn a_device_whose_clock_is_ahead_is_live() {
-        let now = Utc::now();
-        let d = record("a", Some(now + ChronoDuration::minutes(3)));
+        let now = SystemTime::now();
+        let d = record("a", Some(now + Duration::from_mins(3)));
         assert!(d.is_live_at(now), "clock skew must not read as stale");
     }
 
     /// No timestamp means no evidence, and no evidence is not presence.
     #[test]
     fn a_device_with_no_timestamp_is_not_live() {
-        assert!(!record("a", None).is_live_at(Utc::now()));
+        assert!(!record("a", None).is_live_at(SystemTime::now()));
     }
 
     #[test]
     fn a_disabled_or_wiped_device_is_never_live() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut disabled = record("a", Some(now));
-        disabled.disabled_at = Some(now.to_rfc3339());
+        disabled.disabled_at = Some(crate::time_fmt::rfc3339_offset(now));
         assert!(!disabled.is_live_at(now));
 
         let mut wiped = record("b", Some(now));
-        wiped.wiped_at = Some(now.to_rfc3339());
+        wiped.wiped_at = Some(crate::time_fmt::rfc3339_offset(now));
         assert!(!wiped.is_live_at(now));
     }
 
@@ -510,7 +510,7 @@ mod tests {
     /// yourself on every launch.
     #[test]
     fn our_own_binding_is_never_a_sibling() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let devices = vec![record("self", Some(now)), record("other", Some(now))];
         let siblings = live_siblings(&devices, Some("self"), None, now);
         assert_eq!(siblings.len(), 1);
@@ -519,17 +519,17 @@ mod tests {
 
     #[test]
     fn stale_siblings_are_not_reported() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let devices = vec![
             record("self", Some(now)),
-            record("old-laptop", Some(now - ChronoDuration::days(3))),
+            record("old-laptop", Some(now - crate::time_fmt::days(3))),
         ];
         assert!(live_siblings(&devices, Some("self"), None, now).is_empty());
     }
 
     #[test]
     fn the_warning_names_the_other_instance() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let siblings = vec![record("glenn-laptop", Some(now))];
         let warning = sibling_warning(&siblings).expect("a live sibling warns");
         assert!(warning.contains("OpenVTC on glenn-laptop"), "{warning}");
@@ -543,7 +543,7 @@ mod tests {
 
     #[test]
     fn several_siblings_are_counted_and_named() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let siblings = vec![record("a", Some(now)), record("b", Some(now))];
         let warning = sibling_warning(&siblings).expect("warns");
         assert!(warning.contains('2'), "{warning}");
@@ -631,7 +631,7 @@ mod tests {
     /// a correction the binding announces the old name forever.
     #[test]
     fn a_drifted_name_is_a_correction_due() {
-        let mut row = record("dev-1", Some(Utc::now()));
+        let mut row = record("dev-1", Some(SystemTime::now()));
         row.display_name = "OpenVTC on old-host (default)".to_string();
         assert!(name_correction_due(&row, "default"));
     }
@@ -640,7 +640,7 @@ mod tests {
     /// correction, or every listing would fire a heartbeat.
     #[test]
     fn a_current_name_is_not_a_correction() {
-        let mut row = record("dev-1", Some(Utc::now()));
+        let mut row = record("dev-1", Some(SystemTime::now()));
         row.display_name = display_name("default");
         assert!(!name_correction_due(&row, "default"));
     }
@@ -649,7 +649,7 @@ mod tests {
     /// drifts it just as a hostname change does.
     #[test]
     fn the_profile_half_of_the_name_drifts_too() {
-        let mut row = record("dev-1", Some(Utc::now()));
+        let mut row = record("dev-1", Some(SystemTime::now()));
         row.display_name = display_name("work");
         assert!(name_correction_due(&row, "personal"));
         assert!(!name_correction_due(&row, "work"));
@@ -660,7 +660,7 @@ mod tests {
     /// can pick their laptop out of a list with.
     #[test]
     fn a_nameless_binding_is_a_correction_due() {
-        let mut row = record("dev-1", Some(Utc::now()));
+        let mut row = record("dev-1", Some(SystemTime::now()));
         row.display_name = String::new();
         assert!(name_correction_due(&row, "default"));
     }
@@ -678,7 +678,7 @@ mod tests {
     /// own binding as another instance, naming our own host and profile.
     #[test]
     fn our_own_binding_is_ours_by_did_when_we_never_learned_its_id() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut mine = record("dev-1", Some(now));
         mine.consumer_did = Some("did:key:zSelf".to_string());
 
@@ -691,7 +691,7 @@ mod tests {
     /// The other half: suppressing ourselves must not suppress a real one.
     #[test]
     fn another_dids_binding_is_still_a_sibling() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut mine = record("dev-1", Some(now));
         mine.consumer_did = Some("did:key:zSelf".to_string());
         let mut theirs = record("dev-2", Some(now));
@@ -708,7 +708,7 @@ mod tests {
     /// the user an eviction loop.
     #[test]
     fn an_unidentifiable_install_still_reports_what_is_live() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut row = record("dev-1", Some(now));
         row.consumer_did = Some("did:key:zOther".to_string());
 
@@ -723,7 +723,7 @@ mod tests {
     /// so the device id stays the fallback.
     #[test]
     fn a_row_without_an_owner_falls_back_to_the_device_id() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let row = record("dev-1", Some(now));
         assert!(row.is_self(Some("dev-1"), None));
         assert!(!row.is_self(None, Some("did:key:zSelf")));
@@ -733,7 +733,7 @@ mod tests {
     /// a second binding the listing attributes to our DID is still reported.
     #[test]
     fn a_known_id_is_not_overridden_by_a_matching_did() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut mine = record("dev-1", Some(now));
         mine.consumer_did = Some("did:key:zSelf".to_string());
         let mut rogue = record("dev-2", Some(now));
@@ -748,7 +748,7 @@ mod tests {
     /// us, and neither is silently dropped.
     #[test]
     fn an_ambiguous_did_match_hides_nothing() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut a = record("dev-1", Some(now));
         a.consumer_did = Some("did:key:zSelf".to_string());
         let mut b = record("dev-2", Some(now));

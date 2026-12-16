@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use dtg_credentials::DTGCredential;
 use openvtc_core::community_access::{DEFAULT_EXPIRY, DeviceGrant};
@@ -436,7 +437,7 @@ pub struct PersonhoodChallengeView {
     /// The eight characters to read aloud, derived from `challenge_id`.
     pub match_code: String,
     /// When the community stops accepting a presentation for it.
-    pub expires_at: chrono::DateTime<chrono::Utc>,
+    pub expires_at: SystemTime,
 }
 
 /// The witness credentials a personhood assertion could present, and which the member has
@@ -498,7 +499,7 @@ impl PersonhoodChallengeView {
     /// challenge should stop offering to be answered the moment a person looks
     /// at it, and the alternative — a countdown task per challenge — is state
     /// to keep in sync for no gain.
-    pub fn is_live(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+    pub fn is_live(&self, now: SystemTime) -> bool {
         now < self.expires_at
     }
 }
@@ -2386,7 +2387,7 @@ pub struct PendingTicket {
     /// Requests it will admit.
     pub uses: u32,
     /// When the community was asked how it vets.
-    pub asked_at: chrono::DateTime<chrono::Utc>,
+    pub asked_at: SystemTime,
 }
 
 /// One community's hidden vetting, as the vetter's own view shows it.
@@ -2477,8 +2478,8 @@ pub struct EventOffer {
     /// What that tier yields a tick.
     pub drip_per_tick: usize,
     /// The event's own days, which are the window we ask for.
-    pub start_date: chrono::NaiveDate,
-    pub end_date: chrono::NaiveDate,
+    pub start_date: time::Date,
+    pub end_date: time::Date,
     /// How many vetters the community needs before it opens the label at all.
     pub group_floor: usize,
     /// Where our request stands, if we have made one.
@@ -4155,7 +4156,7 @@ pub struct VrcSummary {
     /// The validity window in human form, with a relative note — e.g.
     /// `"22 Jul 2026 → 21 Aug 2026 · 29 days left"`.
     ///
-    /// Composed where `chrono` and the current time are already at hand, so the
+    /// Composed where the time helpers and the current time are already at hand, so the
     /// renderer stays free of date arithmetic.
     pub validity: String,
     /// One-word validity state for the header line: `valid`, `expired`, or

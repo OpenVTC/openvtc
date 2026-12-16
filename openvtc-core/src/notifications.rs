@@ -298,12 +298,12 @@ pub fn notified_elections(page: &Value) -> Result<(Vec<NotifiedElection>, Option
                 .notification
                 .valid_from
                 .as_ref()
-                .map(crate::time_compat::timestamp_text),
+                .map(crate::time_fmt::timestamp_text),
             valid_until: h
                 .notification
                 .valid_until
                 .as_ref()
-                .map(crate::time_compat::timestamp_text),
+                .map(crate::time_fmt::timestamp_text),
             open_with: clean(h.notification.subject.open_with.as_str()),
         })
         .collect();

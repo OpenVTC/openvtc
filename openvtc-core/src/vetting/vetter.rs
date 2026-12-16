@@ -16,9 +16,9 @@
 //! within the community, so it is never automatic. In V0 the confirmation is
 //! the client's; VTA step-up is the V1 target (design D19).
 
-use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::time::{Duration, SystemTime};
 use uuid::Uuid;
 use vta_sdk::protocols::vetting::{
     CheckShape, ClaimType, ShapeError, VETTING_REQUEST_ERR_CAPACITY, VETTING_REQUEST_ERR_DECLINED,
@@ -107,9 +107,11 @@ pub struct DeskEntry {
     /// Where it stands.
     pub state: DeskState,
     /// When it arrived.
-    pub received_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub received_at: SystemTime,
     /// When it last moved.
-    pub updated_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub updated_at: SystemTime,
 }
 
 /// Where a desk request stands.
@@ -137,7 +139,8 @@ pub enum DeskState {
         /// Its id.
         statement_id: String,
         /// When.
-        issued_at: DateTime<Utc>,
+        #[serde(with = "affinidi_time::serde_rfc3339")]
+        issued_at: SystemTime,
         /// The card it attests to, kept for [`VetterPolicy::card_retention_days`].
         card: ReceivedCard,
     },
@@ -147,7 +150,8 @@ pub enum DeskState {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         code: Option<decline::v0_1::PayloadCode>,
         /// When.
-        at: DateTime<Utc>,
+        #[serde(with = "affinidi_time::serde_rfc3339")]
+        at: SystemTime,
         /// The card, if one had arrived.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         card: Option<ReceivedCard>,
@@ -169,7 +173,8 @@ pub struct DeskSession {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub optional_claims: Vec<String>,
     /// When it closes.
-    pub expires_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub expires_at: SystemTime,
     /// The code both people read aloud.
     pub match_code: String,
     /// The signed `vetting/session` document exactly as we sent it
@@ -201,7 +206,8 @@ pub struct ReceivedCard {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card: Option<Value>,
     /// When it arrived.
-    pub received_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub received_at: SystemTime,
 }
 
 /// A statement we signed.
@@ -220,9 +226,11 @@ pub struct IssuedStatement {
     /// The method.
     pub method: VettingMethod,
     /// When.
-    pub issued_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub issued_at: SystemTime,
     /// Its `validUntil`.
-    pub valid_until: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub valid_until: SystemTime,
     /// Our withdrawal, once sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub withdrawal: Option<Withdrawal>,
@@ -237,10 +245,12 @@ pub struct Withdrawal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<revoke_statement::v0_1::PayloadReason>,
     /// When we sent it.
-    pub sent_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub sent_at: SystemTime,
     /// When the community recorded it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recorded_at: Option<DateTime<Utc>>,
+    #[serde(with = "affinidi_time::serde_rfc3339_option")]
+    pub recorded_at: Option<SystemTime>,
 }
 
 /// An inbound `vetting/request`, already opened and bound to its sender.
@@ -306,7 +316,7 @@ impl DeskEntry {
     }
 
     /// A session nobody answered closes; the request waits for another.
-    pub(crate) fn expire_session(&mut self, now: DateTime<Utc>) -> bool {
+    pub(crate) fn expire_session(&mut self, now: SystemTime) -> bool {
         if let DeskState::Session { session } = &self.state
             && session.expires_at <= now
         {
@@ -319,7 +329,7 @@ impl DeskEntry {
 
     /// Forget what a card showed once `retention` has passed since the request
     /// closed; keep only what identifies it.
-    pub(crate) fn forget_card_after(&mut self, retention: Duration, now: DateTime<Utc>) -> bool {
+    pub(crate) fn forget_card_after(&mut self, retention: Duration, now: SystemTime) -> bool {
         let (closed_at, card) = match &mut self.state {
             DeskState::Attested {
                 issued_at, card, ..
@@ -328,7 +338,9 @@ impl DeskEntry {
             _ => return false,
         };
         match card {
-            Some(card) if now - closed_at >= retention && card.card.is_some() => {
+            Some(card)
+                if crate::time_fmt::since(now, closed_at) >= retention && card.card.is_some() =>
+            {
                 card.card = None;
                 card.claims.clear();
                 true
@@ -382,7 +394,7 @@ impl VettingBook {
     /// The order of checks is deliberate: nothing that would tell a stranger
     /// about this vetter — membership, capacity, methods — is answered before
     /// a ticket has matched.
-    pub fn take_request(&mut self, incoming: IncomingRequest<'_>, now: DateTime<Utc>) -> Intake {
+    pub fn take_request(&mut self, incoming: IncomingRequest<'_>, now: SystemTime) -> Intake {
         let IncomingRequest {
             document_id,
             sender,
@@ -475,7 +487,7 @@ impl VettingBook {
         required_claims: Vec<String>,
         optional_claims: Vec<String>,
         session_document_id: &str,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Result<session::v0_1::Payload, VetterError> {
         let length = self.policy.session_length();
         let entry = self
@@ -513,9 +525,7 @@ impl VettingBook {
                 .method(task_method)
                 .required_claims(required)
                 .optional_claims((!optional.is_empty()).then_some(optional))
-                .expires_at(
-                    crate::time_compat::to_timestamp(now + length).map_err(|e| schema(&e))?,
-                ),
+                .expires_at(crate::time_fmt::timestamp(now + length).map_err(|e| schema(&e))?),
         )
         .map_err(|e| schema(&e))?;
         body.check_shape()?;
@@ -526,7 +536,7 @@ impl VettingBook {
                 method,
                 required_claims: required_claims.clone(),
                 optional_claims: optional_claims.clone(),
-                expires_at: crate::time_compat::from_timestamp(&body.expires_at),
+                expires_at: body.expires_at.system_time(),
                 match_code: vetting_match_code(session_document_id),
                 document: None,
             },
@@ -580,7 +590,7 @@ impl VettingBook {
         session_id: &str,
         card: &Value,
         resolver: &TrustTaskVmResolver,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Result<&DeskEntry, VetterError> {
         let entry = self
             .desk
@@ -608,7 +618,7 @@ impl VettingBook {
                 challenge: &session.challenge,
                 domain: &entry.community,
                 required_claims: &session.required_claims,
-                now: crate::time_compat::to_system(now),
+                now,
             },
             resolver,
         )
@@ -644,7 +654,7 @@ impl VettingBook {
         request_id: &str,
         vetter_did: &str,
         attestation: Attestation,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Result<StatementDraft, VetterError> {
         let entry = self
             .desk_entry(request_id)
@@ -713,8 +723,8 @@ impl VettingBook {
             issuer_scope: crate::dtg::MEMBER_IDENTIFIER_SCOPE,
             subject: entry.applicant.clone(),
             value,
-            valid_from: crate::time_compat::to_system(now),
-            valid_until: crate::time_compat::to_system(now + self.policy.statement_validity()),
+            valid_from: now,
+            valid_until: now + self.policy.statement_validity(),
             session: session_document,
         })
     }
@@ -730,10 +740,9 @@ impl VettingBook {
         request_id: &str,
         signed: &Value,
         resolver: &TrustTaskVmResolver,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Result<IssuedStatement, VetterError> {
-        let verified =
-            verify_statement(signed, crate::time_compat::to_system(now), resolver).await?;
+        let verified = verify_statement(signed, now, resolver).await?;
         let entry = self
             .desk_entry_mut(request_id)
             .ok_or(VetterError::NoSuchRequest)?;
@@ -748,7 +757,7 @@ impl VettingBook {
             persona: entry.persona,
             method: verified.value().method,
             issued_at: now,
-            valid_until: crate::time_compat::from_system(verified.valid_until()),
+            valid_until: verified.valid_until(),
             withdrawal: None,
         };
         entry.state = DeskState::Attested {
@@ -771,7 +780,7 @@ impl VettingBook {
         request_id: &str,
         code: Option<decline::v0_1::PayloadCode>,
         message: Option<String>,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Result<decline::v0_1::Payload, VetterError> {
         let entry = self
             .desk_entry_mut(request_id)
@@ -816,7 +825,7 @@ impl VettingBook {
         statement_id: &str,
         reason: Option<revoke_statement::v0_1::PayloadReason>,
         document_id: &str,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Result<(revoke_statement::v0_1::Payload, IssuedStatement), VetterError> {
         let issued = self
             .issued
@@ -853,7 +862,7 @@ impl VettingBook {
         &mut self,
         community: &str,
         document_id: &str,
-        recorded_at: DateTime<Utc>,
+        recorded_at: SystemTime,
     ) -> Option<&IssuedStatement> {
         let issued = self.issued.iter_mut().find(|s| {
             s.community == community

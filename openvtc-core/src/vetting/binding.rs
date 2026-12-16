@@ -25,8 +25,8 @@
 //! The decision is [`decide`], a pure function of the community's answer and the engine; every
 //! transition is a method here, so the whole state machine is tested without a network.
 
-use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
+use std::time::{Duration, SystemTime};
 
 use super::book::HiddenVetterState;
 
@@ -36,7 +36,7 @@ pub use crate::specs::vtc::vetting::vetters::pcs_binding::show::v0_1 as show;
 /// How long after asking the community about our binding before asking again: while a reset
 /// is awaited, or after a question that went unanswered or was refused (R1.4). The schedule
 /// passes far more often than this; the binding is read at most this often.
-pub const BINDING_REASK: Duration = Duration::minutes(15);
+pub const BINDING_REASK: Duration = Duration::from_mins(15);
 
 /// Where getting back to the bound key stands, for one engine. Absent while nothing is wrong.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,10 +45,12 @@ pub struct KeyCheck {
     /// The step it is at.
     pub phase: KeyPhase,
     /// When it reached that step.
-    pub since: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub since: SystemTime,
     /// When the community was last asked about the binding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub asked_at: Option<DateTime<Utc>>,
+    #[serde(with = "affinidi_time::serde_rfc3339_option")]
+    pub asked_at: Option<SystemTime>,
     /// The admin reset the community last reported, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset: Option<ResetState>,
@@ -116,7 +118,8 @@ pub enum RetryWhy {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResetState {
     /// When the admin reset it.
-    pub reset_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub reset_at: SystemTime,
     /// The old key's labels the community still accepts; a new key is refused until none is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waiting_on: Vec<String>,
@@ -139,7 +142,7 @@ impl From<show::Response> for Binding {
             // `id` is present exactly when `bound` is; a `bound` with no `id` names nothing.
             id: r.id.filter(|_| r.bound).map(String::from),
             reset: r.reset.map(|reset| ResetState {
-                reset_at: crate::time_compat::from_timestamp(&reset.reset_at),
+                reset_at: reset.reset_at.system_time(),
                 waiting_on: reset.waiting_on.into_iter().map(String::from).collect(),
                 open: reset.open,
             }),
@@ -230,7 +233,7 @@ fn kept(message: &str) -> String {
 }
 
 impl KeyCheck {
-    fn at(phase: KeyPhase, now: DateTime<Utc>) -> Self {
+    fn at(phase: KeyPhase, now: SystemTime) -> Self {
         Self {
             phase,
             since: now,
@@ -256,7 +259,7 @@ impl HiddenVetterState {
     /// The first time, start a check: ask the community what it bound us to. After a retry —
     /// the engine matched what it said, or a reset it said was open — stop instead: going round
     /// again would only collect the same refusal.
-    pub fn on_rebound(&mut self, now: DateTime<Utc>) {
+    pub fn on_rebound(&mut self, now: SystemTime) {
         if let Some(k) = &mut self.key
             && matches!(k.phase, KeyPhase::Retrying { .. })
         {
@@ -272,7 +275,7 @@ impl HiddenVetterState {
     /// Start the check again by hand: from the top, recovery included. Also starts one for a
     /// record whose last word from the community was `identifierRebound` but has no check — one
     /// kept before this client knew how. Returns whether a check was started.
-    pub fn recheck_key(&mut self, now: DateTime<Utc>) -> bool {
+    pub fn recheck_key(&mut self, now: SystemTime) -> bool {
         let rebound = self
             .last_refusal
             .as_ref()
@@ -292,7 +295,7 @@ impl HiddenVetterState {
     /// follow a reset, or because a restart forgot the identifier a recovery needs. At most
     /// every [`BINDING_REASK`] once asked.
     #[must_use]
-    pub fn binding_read_due(&self, now: DateTime<Utc>) -> bool {
+    pub fn binding_read_due(&self, now: SystemTime) -> bool {
         let Some(k) = &self.key else {
             return false;
         };
@@ -301,11 +304,13 @@ impl HiddenVetterState {
             KeyPhase::Recovering => self.bound_id.is_none(),
             _ => false,
         };
-        wants && k.asked_at.is_none_or(|at| now - at >= BINDING_REASK)
+        wants
+            && k.asked_at
+                .is_none_or(|at| crate::time_fmt::since(now, at) >= BINDING_REASK)
     }
 
     /// The community was asked about our binding at `now`.
-    pub fn binding_asked(&mut self, now: DateTime<Utc>) {
+    pub fn binding_asked(&mut self, now: SystemTime) {
         if let Some(k) = &mut self.key {
             k.asked_at = Some(now);
         }
@@ -313,7 +318,7 @@ impl HiddenVetterState {
 
     /// The community's answer about our binding. Returns the step taken, or `None` when no check
     /// was waiting for it.
-    pub fn on_binding_shown(&mut self, binding: &Binding, now: DateTime<Utc>) -> Option<Step> {
+    pub fn on_binding_shown(&mut self, binding: &Binding, now: SystemTime) -> Option<Step> {
         let k = self.key.as_mut()?;
         if !matches!(
             k.phase,
@@ -357,7 +362,7 @@ impl HiddenVetterState {
         &mut self,
         recovered: bool,
         engine: super::pcs_vta::VetterView,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) {
         self.take_engine(engine);
         if let Some(k) = &mut self.key {
@@ -373,7 +378,7 @@ impl HiddenVetterState {
 
     /// The VTA refused to restore the key. `notFound` leaves a reset as the way on — taken at
     /// once if the community already reported one open.
-    pub fn on_recover_refused(&mut self, refusal: RecoverRefusal, now: DateTime<Utc>) {
+    pub fn on_recover_refused(&mut self, refusal: RecoverRefusal, now: SystemTime) {
         self.bound_id = None;
         let Some(k) = &mut self.key else {
             return;
@@ -406,7 +411,7 @@ impl HiddenVetterState {
     /// Enrol again, once, for `why`: the identifier is no longer needed, the refusal that
     /// started this is answered, and an enrolment the VTA still holds from the refused ask is
     /// not waited on.
-    fn retry_enrolment(&mut self, why: RetryWhy, now: DateTime<Utc>) {
+    fn retry_enrolment(&mut self, why: RetryWhy, now: SystemTime) {
         self.bound_id = None;
         self.last_refusal = None;
         self.enrol_asked_at = None;
@@ -485,7 +490,7 @@ pub fn key_lines(check: &KeyCheck, name: &str, clean: impl Fn(&str) -> String) -
                     "Key",
                     format!(
                         "lost — an admin of {name} reset it on {}",
-                        reset.reset_at.format("%Y-%m-%d")
+                        crate::time_fmt::date(reset.reset_at)
                     ),
                     false,
                 )];
@@ -555,8 +560,8 @@ mod tests {
     use crate::vetting::hidden::HiddenParams;
     use crate::vetting::pcs_vta::VetterView;
 
-    fn at(minutes: i64) -> DateTime<Utc> {
-        DateTime::from_timestamp(1_790_000_000, 0).unwrap() + Duration::minutes(minutes)
+    fn at(minutes: i64) -> SystemTime {
+        affinidi_time::from_unix_seconds(1_790_000_000 + minutes * 60).unwrap()
     }
 
     fn held(engine_id: &str) -> HiddenVetterState {

@@ -8,8 +8,8 @@
 //! V1, once `spec/vta/appstate/*` exists (design §11.2).
 
 use super::protocol::{Admission, CriterionMeta, JoinProtocol};
-use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
+use std::time::{Duration, SystemTime};
 use vta_sdk::protocols::join_requests::manifest;
 use vta_sdk::protocols::vetting::{CheckShape, VettingRequirements, documentation};
 
@@ -68,13 +68,13 @@ impl VetterPolicy {
     /// [`Self::session_minutes`] as a duration.
     #[must_use]
     pub fn session_length(&self) -> Duration {
-        Duration::minutes(self.session_minutes.clamp(1, 60))
+        Duration::from_mins(self.session_minutes.clamp(1, 60).unsigned_abs())
     }
 
     /// [`Self::statement_validity_days`] as a duration.
     #[must_use]
     pub fn statement_validity(&self) -> Duration {
-        Duration::days(self.statement_validity_days.max(1))
+        crate::time_fmt::days(self.statement_validity_days.max(1).unsigned_abs())
     }
 }
 
@@ -103,7 +103,8 @@ pub struct KnownCriterion {
     /// What it requires.
     pub requirements: VettingRequirements,
     /// When it was read.
-    pub fetched_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub fetched_at: SystemTime,
     /// How the community describes it, when it does ("One vetter must confirm who you are").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -221,7 +222,8 @@ pub struct VettedRecord {
     /// The community it was for.
     pub community: String,
     /// When it closed.
-    pub closed_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub closed_at: SystemTime,
     /// How it ended.
     pub outcome: VettedOutcome,
 }
@@ -259,7 +261,7 @@ pub const VETTER_REFRESH_RETRIES: u8 = 12;
 /// How long a closed request stays on the desk before it moves to
 /// [`VettingBook::vetted`]. Long enough for the send that closed it to report
 /// back — a failed send restores the request, and must find it still there.
-pub const CLOSED_GRACE: Duration = Duration::minutes(10);
+pub const CLOSED_GRACE: Duration = Duration::from_mins(10);
 
 /// A community naming one of our personas a vetter: the role credential it
 /// issued through `vtc/vetting/vetters/grant` (design §10.3). Presented to
@@ -275,9 +277,11 @@ pub struct VetterGrant {
     pub credential_id: Option<String>,
     /// Its `validUntil`. A grant without one is never treated as live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub valid_until: Option<DateTime<Utc>>,
+    #[serde(with = "affinidi_time::serde_rfc3339_option")]
+    pub valid_until: Option<SystemTime>,
     /// When it arrived.
-    pub received_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub received_at: SystemTime,
     /// The signed credential, exactly as delivered.
     pub credential: serde_json::Value,
 }
@@ -340,13 +344,18 @@ pub struct HiddenVetterState {
     pub last_ticks: std::collections::BTreeMap<String, u32>,
     /// When we last drew tokens. The drip is a schedule, not a response to demand (§5.1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_drawn_at: Option<DateTime<Utc>>,
+    #[serde(with = "affinidi_time::serde_rfc3339_option")]
+    pub last_drawn_at: Option<SystemTime>,
     /// Events we have asked to vet at, with where each request stands.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<HiddenEventState>,
     /// When the community enrolled us under each class label, by period (`2026-10`).
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub enrolled_at: std::collections::BTreeMap<String, DateTime<Utc>>,
+    #[serde(
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty",
+        with = "crate::time_fmt::serde_rfc3339_map"
+    )]
+    pub enrolled_at: std::collections::BTreeMap<String, SystemTime>,
     /// How many tokens we have spent on attestations here. A count of our own, shown to us and
     /// sent nowhere: the drip never depends on it.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -361,7 +370,8 @@ pub struct HiddenVetterState {
     /// Not before this: the community said a tick we asked for had not begun there yet
     /// (`tickNotYet`), so the next pass waits for its window rather than asking again now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retry_at: Option<DateTime<Utc>>,
+    #[serde(with = "affinidi_time::serde_rfc3339_option")]
+    pub retry_at: Option<SystemTime>,
     /// When we noticed the community publishing keys other than the ones we enrolled under.
     ///
     /// The drip stops here. A credential and every token we hold were issued under the old
@@ -369,7 +379,8 @@ pub struct HiddenVetterState {
     /// refused; re-enrolling silently under keys we were not told about would be worse. The
     /// vetter is told, once, and decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rekeyed_at: Option<DateTime<Utc>>,
+    #[serde(with = "affinidi_time::serde_rfc3339_option")]
+    pub rekeyed_at: Option<SystemTime>,
     /// Questions of ours (enrolment or a draw) in a row that the community did not answer within
     /// the reply window. Drives the backoff of [`Self::retry_at`] (R1.4) and how the desk says
     /// it; any answer from the community — served or refused — resets it.
@@ -396,13 +407,15 @@ pub struct HiddenVetterState {
     /// asked again under its label, so a second ask would leave the community's answer to the
     /// first unable to open, and the community issues one credential per label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub enrol_asked_at: Option<DateTime<Utc>>,
+    #[serde(with = "affinidi_time::serde_rfc3339_option")]
+    pub enrol_asked_at: Option<SystemTime>,
     /// When [`Self::params`] were last taken from a manifest the community served — the age of
     /// the rate, tick length and labels this engine draws under. `None` until the first read
     /// after this was kept. No draw is asked for on parameters older than
     /// [`PARAMS_FRESH_FOR`] ([`Self::draw_hold`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub params_read_at: Option<DateTime<Utc>>,
+    #[serde(with = "affinidi_time::serde_rfc3339_option")]
+    pub params_read_at: Option<SystemTime>,
     /// The community refused a draw as more than it issues a tick (`overQuota`). Until a
     /// manifest read after it is taken, nothing is drawn; after, the rate drawn under its label
     /// is held to what the refusal said, until the published parameters change.
@@ -425,11 +438,11 @@ pub struct HiddenVetterState {
 
 /// How long an enrolment request the VTA still holds is waited on before it is asked for again
 /// ([`HiddenVetterState::enrol_asked_at`]).
-pub const ENROLMENT_ANSWER_WAIT: chrono::Duration = chrono::Duration::hours(1);
+pub const ENROLMENT_ANSWER_WAIT: Duration = Duration::from_hours(1);
 
 /// How old [`HiddenVetterState::params`] may be when a draw is asked for under them. A pass
 /// reads the manifest before it draws; this is how long that read counts.
-pub const PARAMS_FRESH_FOR: chrono::Duration = super::mode::MODE_TTL;
+pub const PARAMS_FRESH_FOR: Duration = super::mode::MODE_TTL;
 
 /// A draw the community refused as over its rate, as [`HiddenVetterState::over_quota`] keeps it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -443,7 +456,8 @@ pub struct OverQuota {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed: Option<usize>,
     /// When it was refused.
-    pub at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub at: SystemTime,
 }
 
 /// Why a pass sends no draw now, from [`HiddenVetterState::draw_hold`].
@@ -491,18 +505,18 @@ fn is_zero(n: &u32) -> bool {
 
 /// The first wait after a hidden-vetting question goes unanswered. Doubled for each silence in
 /// a row, up to [`HIDDEN_RETRY_CAP`].
-pub const HIDDEN_RETRY_FIRST: chrono::Duration = chrono::Duration::minutes(1);
+pub const HIDDEN_RETRY_FIRST: Duration = Duration::from_mins(1);
 
 /// The longest a vetter waits between asks of a community that does not answer — the same hour
 /// the schedule re-reads every community on anyway.
-pub const HIDDEN_RETRY_CAP: chrono::Duration = chrono::Duration::hours(1);
+pub const HIDDEN_RETRY_CAP: Duration = Duration::from_hours(1);
 
 /// How long to wait after the `n`th unanswered question in a row (`n` ≥ 1): 1, 2, 4, … minutes,
 /// capped at [`HIDDEN_RETRY_CAP`].
 #[must_use]
-pub fn hidden_retry_after(n: u32) -> chrono::Duration {
+pub fn hidden_retry_after(n: u32) -> Duration {
     let doublings = n.saturating_sub(1).min(16);
-    (HIDDEN_RETRY_FIRST * 2_i32.pow(doublings)).min(HIDDEN_RETRY_CAP)
+    (HIDDEN_RETRY_FIRST * 2_u32.pow(doublings)).min(HIDDEN_RETRY_CAP)
 }
 
 /// Where a vetter stands for attesting under one community's hidden vetting, in the terms the
@@ -525,9 +539,9 @@ pub struct HiddenOutlook {
     /// Questions in a row the community did not answer.
     pub unanswered: u32,
     /// Not before this does the schedule ask again (`tickNotYet`, or a silence's backoff).
-    pub retry_at: Option<DateTime<Utc>>,
+    pub retry_at: Option<SystemTime>,
     /// When the next tick window this vetter draws under opens.
-    pub next_window: Option<DateTime<Utc>>,
+    pub next_window: Option<SystemTime>,
     /// The community publishes keys other than the ones we enrolled under; drawing stopped.
     pub rekeyed: bool,
     /// The community runs events a vetter can ask to vet at, for more tokens (`e`).
@@ -550,7 +564,8 @@ pub struct HiddenDraw {
     /// How many tokens it added.
     pub taken: usize,
     /// When it arrived.
-    pub at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub at: SystemTime,
 }
 
 /// A community's refusal of a hidden-vetting request.
@@ -562,7 +577,8 @@ pub struct HiddenRefusal {
     /// The declared code.
     pub code: String,
     /// When.
-    pub at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub at: SystemTime,
 }
 
 /// One pass of a community's hidden-vetting schedule, from [`HiddenVetterState::plan`].
@@ -632,11 +648,7 @@ impl HiddenVetterState {
     /// tick length or labels ends an `overQuota` hold — the next draw asks for what it says now.
     ///
     /// Keys that differ are left to [`Self::plan`], which stops the drip and says so once.
-    pub fn take_reading(
-        &mut self,
-        live: &super::hidden::HiddenParams,
-        now: DateTime<Utc>,
-    ) -> Adopted {
+    pub fn take_reading(&mut self, live: &super::hidden::HiddenParams, now: SystemTime) -> Adopted {
         if !self.params.same_keys(live) {
             return Adopted::Unchanged;
         }
@@ -652,7 +664,7 @@ impl HiddenVetterState {
     /// drip, or an approved event's tier — held to what an `overQuota` refusal under the label
     /// said the community issues.
     #[must_use]
-    pub fn rate_for(&self, label: &str, today: chrono::NaiveDate) -> usize {
+    pub fn rate_for(&self, label: &str, today: time::Date) -> usize {
         let published = self.published_rate(label, today);
         match &self.over_quota {
             Some(q) if q.label == label => q.allowed.map_or(published, |m| published.min(m)),
@@ -660,7 +672,7 @@ impl HiddenVetterState {
         }
     }
 
-    fn published_rate(&self, label: &str, today: chrono::NaiveDate) -> usize {
+    fn published_rate(&self, label: &str, today: time::Date) -> usize {
         self.event_draws(today)
             .into_iter()
             .find(|e| e.label == label)
@@ -672,8 +684,8 @@ impl HiddenVetterState {
     ///
     /// A refusal of a draw asked for at a rate since corrected — one of a batch already in
     /// flight when the first came back — changes nothing: the read it calls for has happened.
-    pub fn refused_over_quota(&mut self, label: &str, detail: Option<&str>, now: DateTime<Utc>) {
-        let current = self.rate_for(label, now.date_naive());
+    pub fn refused_over_quota(&mut self, label: &str, detail: Option<&str>, now: SystemTime) {
+        let current = self.rate_for(label, crate::time_fmt::utc_date(now));
         let asked = detail.and_then(over_quota_asked).unwrap_or(current);
         let allowed = detail.and_then(over_quota_allowed);
         let reread_owed = self.reread_owed();
@@ -714,22 +726,22 @@ impl HiddenVetterState {
     /// [`PARAMS_FRESH_FOR`], and not before a read that followed an `overQuota` refusal: the
     /// rate is the community's to change, and a draw at one it has moved off is refused.
     #[must_use]
-    pub fn draw_hold(&self, reading: bool, now: DateTime<Utc>) -> Option<DrawHold> {
+    pub fn draw_hold(&self, reading: bool, now: SystemTime) -> Option<DrawHold> {
         if reading {
             return Some(DrawHold::Reading);
         }
         let fresh = self
             .params_read_at
-            .is_some_and(|r| now - r <= PARAMS_FRESH_FOR);
+            .is_some_and(|r| crate::time_fmt::since(now, r) <= PARAMS_FRESH_FOR);
         if !fresh || self.reread_owed() {
             return Some(DrawHold::Unread);
         }
         let q = self.over_quota.as_ref()?;
-        let rate = self.rate_for(&q.label, now.date_naive());
+        let rate = self.rate_for(&q.label, crate::time_fmt::utc_date(now));
         (rate >= q.asked).then(|| DrawHold::Disagrees {
             label: q.label.clone(),
             asked: q.asked,
-            published: self.published_rate(&q.label, now.date_naive()),
+            published: self.published_rate(&q.label, crate::time_fmt::utc_date(now)),
         })
     }
 
@@ -749,7 +761,7 @@ impl HiddenVetterState {
     /// The community did not answer a question of ours in time: wait before asking again, a
     /// little longer each time it stays silent (R1.4), and never longer than
     /// [`HIDDEN_RETRY_CAP`]. Returns when the next ask is due.
-    pub fn unanswered_at(&mut self, now: DateTime<Utc>) -> DateTime<Utc> {
+    pub fn unanswered_at(&mut self, now: SystemTime) -> SystemTime {
         self.unanswered = self.unanswered.saturating_add(1);
         let retry = now + hidden_retry_after(self.unanswered);
         self.retry_at = Some(retry);
@@ -774,7 +786,7 @@ impl HiddenVetterState {
     pub fn adopt_published(
         &mut self,
         live: &super::hidden::HiddenParams,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Adopted {
         if !self.params.same_keys(live) {
             let first = self.rekeyed_at.is_none();
@@ -805,7 +817,7 @@ impl HiddenVetterState {
         &mut self,
         live: Option<&super::hidden::HiddenParams>,
         in_flight: &[(String, u32)],
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> HiddenPlan {
         use super::hidden::{Due, MAX_DRAWS_PER_PASS, due, settle_ticks};
         let adopted = live.map_or(Adopted::Unchanged, |live| self.adopt_published(live, now));
@@ -817,7 +829,7 @@ impl HiddenVetterState {
         if self.rekeyed_at.is_some() {
             return plan;
         }
-        let events = self.event_draws(now.date_naive());
+        let events = self.event_draws(crate::time_fmt::utc_date(now));
         plan.settled = settle_ticks(&mut self.last_ticks, &self.params, &events, now);
         if self.retry_at.is_some_and(|t| t > now) {
             return plan;
@@ -912,12 +924,12 @@ impl HiddenVetterState {
     /// Whether an enrolment under `period` is still awaiting the community's answer: the VTA
     /// holds the request, asked within [`ENROLMENT_ANSWER_WAIT`].
     #[must_use]
-    pub fn enrolment_pending(&self, period: &str, now: DateTime<Utc>) -> bool {
+    pub fn enrolment_pending(&self, period: &str, now: SystemTime) -> bool {
         let label = format!("vetter/{period}");
         self.engine.pending_labels.contains(&label)
             && self
                 .enrol_asked_at
-                .is_some_and(|at| now - at < ENROLMENT_ANSWER_WAIT)
+                .is_some_and(|at| crate::time_fmt::since(now, at) < ENROLMENT_ANSWER_WAIT)
     }
 
     /// The event labels this vetter may draw under today, with the rate each yields.
@@ -929,7 +941,7 @@ impl HiddenVetterState {
     /// An approved event the community no longer publishes is not drawn under either: its first
     /// day is where its ticks are counted from, and without it there is no tick to ask for.
     #[must_use]
-    pub fn event_draws(&self, today: chrono::NaiveDate) -> Vec<super::hidden::EventDraw> {
+    pub fn event_draws(&self, today: time::Date) -> Vec<super::hidden::EventDraw> {
         self.events
             .iter()
             .filter(|e| e.state == super::wire::pcs::EVENT_APPROVED)
@@ -981,9 +993,11 @@ pub struct HiddenEventState {
     pub drip_per_tick: Option<usize>,
     /// The last day the event's label is issued or accepted, once known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub closes_after: Option<chrono::NaiveDate>,
+    #[serde(with = "crate::time_fmt::serde_date::option")]
+    pub closes_after: Option<time::Date>,
     /// When we last heard about it.
-    pub answered_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub answered_at: SystemTime,
 }
 
 /// Something a community or another member sent that the VTA has to take in
@@ -1067,7 +1081,7 @@ pub struct VetterStanding {
     /// Our persona it named.
     pub persona: PersonaId,
     /// When the grant lapses, if it says.
-    pub valid_until: Option<DateTime<Utc>>,
+    pub valid_until: Option<SystemTime>,
     /// Whether it is live now. A lapsed row is still shown — see
     /// [`VettingBook::vetter_standing`].
     pub live: bool,
@@ -1088,7 +1102,7 @@ pub struct GrantWarning {
     /// Whether it has lapsed already, as opposed to being about to.
     pub expired: bool,
     /// When it lapses, or lapsed.
-    pub valid_until: DateTime<Utc>,
+    pub valid_until: SystemTime,
 }
 
 impl GrantWarning {
@@ -1103,7 +1117,7 @@ impl GrantWarning {
             "vetter-grant:{}:{}:{}:{}",
             self.community,
             self.persona,
-            self.valid_until.to_rfc3339(),
+            crate::time_fmt::rfc3339_offset(self.valid_until),
             if self.expired { "expired" } else { "expiring" }
         )
     }
@@ -1116,13 +1130,13 @@ impl GrantWarning {
 /// they cannot fix. Fourteen days is enough for the community to be asked and
 /// answer — asking is `AskResend`, and the community has to act — without the
 /// warning standing so long it becomes part of the furniture.
-pub const GRANT_EXPIRY_WARNING_DAYS: i64 = 14;
+pub const GRANT_EXPIRY_WARNING_DAYS: u64 = 14;
 
 impl VetterGrant {
     /// Unexpired at `now`. Revocation is the community's to apply: a revoked
     /// grant stops the vetter's statements counting there.
     #[must_use]
-    pub fn is_live(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_live(&self, now: SystemTime) -> bool {
         self.valid_until.is_some_and(|until| until > now)
     }
 
@@ -1132,10 +1146,10 @@ impl VetterGrant {
     /// two are different things to say. Use [`is_live`](Self::is_live) for
     /// that.
     #[must_use]
-    pub fn is_expiring(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_expiring(&self, now: SystemTime) -> bool {
         self.is_live(now)
             && self.valid_until.is_some_and(|until| {
-                until <= now + chrono::TimeDelta::days(GRANT_EXPIRY_WARNING_DAYS)
+                until <= now + crate::time_fmt::days(GRANT_EXPIRY_WARNING_DAYS)
             })
     }
 }
@@ -1213,7 +1227,8 @@ pub struct KnownCommunity {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requested: Vec<crate::persona::join_answers::Asked>,
     /// When its manifest was last read.
-    pub fetched_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub fetched_at: SystemTime,
     /// The `join-requests` version it answered its manifest in, which is the
     /// one its submit is sent in. `None` on a record written before this was
     /// kept, which reads as the current version ([`super::protocol`]).
@@ -1445,7 +1460,8 @@ pub struct VettingBook {
     /// Not before this is the VTA asked again: the last job could not reach it. Backs off
     /// ([`hidden_retry_after`]) over [`Self::pcs_failures`] in a row (R1.4). Not saved.
     #[serde(skip)]
-    pub pcs_retry_at: Option<DateTime<Utc>>,
+    #[serde(with = "affinidi_time::serde_rfc3339_option", default)]
+    pub pcs_retry_at: Option<SystemTime>,
     /// Jobs in a row that could not reach the VTA. Not saved.
     #[serde(skip)]
     pub pcs_failures: u32,
@@ -1592,18 +1608,18 @@ impl VettingBook {
         &self,
         community: &str,
         persona: PersonaId,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Option<HiddenOutlook> {
         use super::queries::QueryKind;
         let held = self.hidden_vetter(community, persona)?;
         let owed = held.enrolment_owed();
-        let events = held.event_draws(now.date_naive());
+        let events = held.event_draws(crate::time_fmt::utc_date(now));
         // The answer to this label's enrolment was lost: recorded as such, or — on a record
         // written before that was — the community's last word was `alreadyEnrolled` during the
         // owed period. Either way asking again only collects the same refusal.
         let refused_as_enrolled = held.last_refusal.as_ref().is_some_and(|r| {
             r.code.ends_with(":alreadyEnrolled")
-                && owed.as_deref() == Some(r.at.format("%Y-%m").to_string().as_str())
+                && owed.as_deref() == Some(crate::time_fmt::year_month(r.at).as_str())
         });
         let asking = self.queries.iter().any(|q| {
             q.community == community
@@ -1661,7 +1677,7 @@ impl VettingBook {
         request_id: &str,
         vetter_did: &str,
         attestation: super::vetter::Attestation,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Result<HiddenAttestJob, VetterError> {
         let entry = self
             .desk_entry(request_id)
@@ -1746,7 +1762,7 @@ impl VettingBook {
     pub fn hidden_attested(
         &mut self,
         request_id: &str,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Result<(), VetterError> {
         let (community, persona) = {
             let entry = self
@@ -1829,7 +1845,7 @@ impl VettingBook {
         &self,
         community: &str,
         persona: PersonaId,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Option<&VetterGrant> {
         self.vetter_grants
             .iter()
@@ -1850,7 +1866,7 @@ impl VettingBook {
     ///
     /// Ordered by community, so the rows do not reshuffle between frames.
     #[must_use]
-    pub fn vetter_standing(&self, now: DateTime<Utc>) -> Vec<VetterStanding> {
+    pub fn vetter_standing(&self, now: SystemTime) -> Vec<VetterStanding> {
         let mut standing: Vec<VetterStanding> = self
             .vetter_grants
             .iter()
@@ -1879,7 +1895,7 @@ impl VettingBook {
     /// nothing to lose, and a standing warning about a credential that never
     /// worked helps nobody.
     #[must_use]
-    pub fn grants_needing_attention(&self, now: DateTime<Utc>) -> Vec<&VetterGrant> {
+    pub fn grants_needing_attention(&self, now: SystemTime) -> Vec<&VetterGrant> {
         self.vetter_grants
             .iter()
             .filter(|g| g.valid_until.is_some() && (!g.is_live(now) || g.is_expiring(now)))
@@ -1897,7 +1913,7 @@ impl VettingBook {
     /// "lapsed" is a second, different warning rather than a repeat of the
     /// first — they say different things and the second is the one that
     /// explains a desk gone quiet.
-    pub fn take_grant_warnings(&mut self, now: DateTime<Utc>) -> Vec<GrantWarning> {
+    pub fn take_grant_warnings(&mut self, now: SystemTime) -> Vec<GrantWarning> {
         let owed: Vec<GrantWarning> = self
             .grants_needing_attention(now)
             .into_iter()
@@ -1945,7 +1961,7 @@ impl VettingBook {
         &mut self,
         community: &str,
         manifest: &super::protocol::Manifest,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> bool {
         self.learn_manifest_in(community, manifest, None, &[], now)
     }
@@ -1959,7 +1975,7 @@ impl VettingBook {
         manifest: &super::protocol::Manifest,
         protocol: Option<JoinProtocol>,
         meta: &[CriterionMeta],
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> bool {
         let routes: Vec<CommunityCriterion> = manifest
             .criteria
@@ -2423,7 +2439,7 @@ impl VettingBook {
     pub fn resend_candidates<'a>(
         &self,
         account: &'a Account,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Vec<&'a CommunityRecord> {
         account
             .memberships()
@@ -2490,7 +2506,6 @@ impl VettingBook {
         from_application
             .or_else(from_criteria)
             .and_then(|sla| vta_sdk::protocols::vetting::parse_iso8601_duration(sla.as_str()))
-            .map(crate::time_compat::from_std)
     }
 
     /// Our application to `community` as `persona`.
@@ -2535,7 +2550,7 @@ impl VettingBook {
         community: &str,
         persona: PersonaId,
         join_did: &str,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Result<&mut Application, vta_sdk::vetting::VettingError> {
         if let Some(i) = self
             .applications
@@ -2561,7 +2576,7 @@ impl VettingBook {
     pub fn retire_joined(
         &mut self,
         joined: impl Fn(&Application) -> bool,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> usize {
         let before = self.applications.len();
         let mut retired = Vec::new();
@@ -2634,15 +2649,18 @@ impl VettingBook {
     /// retention, move finished requests off the desk into
     /// [`vetted`](Self::vetted), and drop tickets that can admit nothing.
     /// Returns whether anything changed.
-    pub fn prune(&mut self, now: DateTime<Utc>) -> bool {
+    pub fn prune(&mut self, now: SystemTime) -> bool {
         let mut changed = false;
 
         let before = self.tickets.len();
-        self.tickets
-            .retain(|t| t.is_live(now) || now - t.expires_at.min(now) < Duration::days(1));
+        self.tickets.retain(|t| {
+            t.is_live(now)
+                || crate::time_fmt::since(now, t.expires_at.min(now)) < crate::time_fmt::days(1)
+        });
         changed |= self.tickets.len() != before;
 
-        let retention = Duration::days(self.policy.card_retention_days.max(0));
+        let retention =
+            crate::time_fmt::days(self.policy.card_retention_days.max(0).unsigned_abs());
         for entry in &mut self.desk {
             changed |= entry.expire_session(now);
             changed |= entry.forget_card_after(retention, now);
@@ -2672,7 +2690,9 @@ impl VettingBook {
                 _ => None,
             };
             match closed {
-                Some((closed_at, outcome)) if now - closed_at >= CLOSED_GRACE => {
+                Some((closed_at, outcome))
+                    if crate::time_fmt::since(now, closed_at) >= CLOSED_GRACE =>
+                {
                     self.vetted.push(VettedRecord {
                         community: entry.community,
                         closed_at,
@@ -2729,7 +2749,7 @@ mod tests {
     fn a_joined_application_goes_once_nothing_in_it_could_be_presented() {
         use super::super::applicant::HeldStatement;
         use vta_sdk::protocols::vetting::{VettingMethod, VettingRelationship};
-        let now = Utc::now();
+        let now = SystemTime::now();
         let statement = |valid_until| HeldStatement {
             id: "s1".into(),
             vetter: "did:key:zVetter".into(),
@@ -2738,9 +2758,9 @@ mod tests {
             document_classes: vec![],
             claims_verified: vec!["name.legal".into()],
             identity_commitment: "c".into(),
-            valid_from: now - Duration::days(1),
+            valid_from: now - crate::time_fmt::days(1),
             valid_until,
-            received_at: now - Duration::days(1),
+            received_at: now - crate::time_fmt::days(1),
             credential: serde_json::json!({}),
         };
         let mut book = VettingBook::default();
@@ -2751,7 +2771,7 @@ mod tests {
         book.start_application("did:web:b", joined, "did:key:zA", now)
             .unwrap()
             .statements
-            .push(statement(now + Duration::days(30)));
+            .push(statement(now + crate::time_fmt::days(30)));
         book.start_application("did:web:c", other, "did:key:zB", now)
             .unwrap();
         let member = |a: &Application| a.persona == joined;
@@ -2768,7 +2788,10 @@ mod tests {
         assert_eq!(left, ["did:web:b", "did:web:c"]);
 
         // Once `b`'s statement has expired, it goes too.
-        assert_eq!(book.retire_joined(member, now + Duration::days(31)), 1);
+        assert_eq!(
+            book.retire_joined(member, now + crate::time_fmt::days(31)),
+            1
+        );
         assert_eq!(book.applications.len(), 1);
     }
 
@@ -2783,7 +2806,7 @@ mod tests {
     fn one_application_per_community_and_persona() {
         let mut book = VettingBook::default();
         let persona = PersonaId::new();
-        let now = Utc::now();
+        let now = SystemTime::now();
         let first = book
             .start_application("did:web:vtc", persona, "did:key:zA", now)
             .unwrap()
@@ -2806,7 +2829,7 @@ mod tests {
     #[test]
     fn a_second_persona_gets_its_own_application_to_the_same_community() {
         let mut book = VettingBook::default();
-        let now = Utc::now();
+        let now = SystemTime::now();
         let alice = PersonaId::new();
         let bob = PersonaId::new();
         book.start_application("did:web:vtc", alice, "did:key:zA", now)
@@ -2822,7 +2845,7 @@ mod tests {
     #[test]
     fn an_application_can_be_abandoned() {
         let mut book = VettingBook::default();
-        let now = Utc::now();
+        let now = SystemTime::now();
         let persona = PersonaId::new();
         let id = book
             .start_application("did:web:vtc", persona, "did:key:zA", now)
@@ -2882,7 +2905,7 @@ mod tests {
     #[test]
     fn a_manifest_says_whether_a_community_vets_and_how_it_looks() {
         let mut book = VettingBook::default();
-        let now = Utc::now();
+        let now = SystemTime::now();
         assert!(matches!(book.knowledge("did:web:vtc"), Knowledge::Unknown));
 
         let branding = manifest::v0_4::CommunityBranding::try_from(
@@ -2943,7 +2966,7 @@ mod tests {
     #[test]
     fn a_new_application_takes_the_requirements_already_known() {
         let mut book = VettingBook::default();
-        let now = Utc::now();
+        let now = SystemTime::now();
         book.learn_manifest("did:web:vtc", &manifest(None, true), now);
         let id = book
             .start_application("did:web:vtc", PersonaId::new(), "did:key:zA", now)
@@ -2962,7 +2985,7 @@ mod tests {
 
     #[test]
     fn a_member_without_a_live_grant_can_ask_for_it_again() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut account = Account::default();
         let persona = PersonaId::new();
         for (vtc, active) in [
@@ -2988,7 +3011,7 @@ mod tests {
             community: "did:web:a".into(),
             persona,
             credential_id: None,
-            valid_until: Some(now + Duration::days(30)),
+            valid_until: Some(now + crate::time_fmt::days(30)),
             received_at: now,
             credential: serde_json::json!({}),
         });
@@ -3006,14 +3029,14 @@ mod tests {
     /// can fix.
     #[test]
     fn a_lapsing_grant_is_warned_about_once_per_state() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let persona = PersonaId::new();
         let mut book = VettingBook::default();
         book.keep_vetter_grant(VetterGrant {
             community: "did:web:a".into(),
             persona,
             credential_id: None,
-            valid_until: Some(now + Duration::days(3)),
+            valid_until: Some(now + crate::time_fmt::days(3)),
             received_at: now,
             credential: serde_json::json!({}),
         });
@@ -3028,7 +3051,7 @@ mod tests {
 
         // It lapses. That is a second warning, and a different sentence: the
         // desk has stopped working rather than being about to.
-        let later = now + Duration::days(4);
+        let later = now + crate::time_fmt::days(4);
         let second = book.take_grant_warnings(later);
         assert_eq!(second.len(), 1);
         assert!(second[0].expired);
@@ -3045,38 +3068,38 @@ mod tests {
     /// renewal is not mistaken for something already said.
     #[test]
     fn a_renewed_grant_can_be_warned_about_again() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let persona = PersonaId::new();
         let mut book = VettingBook::default();
         // A reissue is a different credential, not the same one with a new
         // date — `keep_vetter_grant` ignores a re-delivery of the identical
         // body, so the `validUntil` has to travel in the credential too.
-        let grant = |until: DateTime<Utc>| VetterGrant {
+        let grant = |until: SystemTime| VetterGrant {
             community: "did:web:a".into(),
             persona,
             credential_id: None,
             valid_until: Some(until),
             received_at: now,
-            credential: serde_json::json!({ "validUntil": until.to_rfc3339() }),
+            credential: serde_json::json!({ "validUntil": crate::time_fmt::rfc3339_offset(until) }),
         };
 
-        book.keep_vetter_grant(grant(now + Duration::days(90)));
+        book.keep_vetter_grant(grant(now + crate::time_fmt::days(90)));
         assert!(
             book.take_grant_warnings(now).is_empty(),
             "a grant with months to run is not news"
         );
 
-        book.keep_vetter_grant(grant(now + Duration::days(2)));
+        book.keep_vetter_grant(grant(now + crate::time_fmt::days(2)));
         assert_eq!(book.take_grant_warnings(now).len(), 1);
 
         // Reissued, then allowed to lapse again.
-        book.keep_vetter_grant(grant(now + Duration::days(400)));
+        book.keep_vetter_grant(grant(now + crate::time_fmt::days(400)));
         assert!(book.take_grant_warnings(now).is_empty());
         assert!(
             book.grant_warnings.is_empty(),
             "the old warning is forgotten once the grant no longer needs it"
         );
-        let much_later = now + Duration::days(395);
+        let much_later = now + crate::time_fmt::days(395);
         assert_eq!(book.take_grant_warnings(much_later).len(), 1);
     }
 
@@ -3086,15 +3109,15 @@ mod tests {
     /// stop being listed.
     #[test]
     fn the_standing_keeps_a_lapsed_grant_that_every_other_read_drops() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let persona = PersonaId::new();
         let mut book = VettingBook::default();
         book.keep_vetter_grant(VetterGrant {
             community: "did:web:gone".into(),
             persona,
             credential_id: None,
-            valid_until: Some(now - Duration::days(1)),
-            received_at: now - Duration::days(400),
+            valid_until: Some(now - crate::time_fmt::days(1)),
+            received_at: now - crate::time_fmt::days(400),
             credential: serde_json::json!({}),
         });
 
@@ -3134,7 +3157,7 @@ mod tests {
             persona: PersonaId::new(),
             credential_id: None,
             valid_until: None,
-            received_at: Utc::now(),
+            received_at: SystemTime::now(),
             credential,
         };
         let mut book = VettingBook::default();

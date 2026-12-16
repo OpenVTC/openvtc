@@ -25,8 +25,8 @@
 use affinidi_did_resolver_cache_sdk::{DIDCacheClient, errors::DIDCacheError};
 use affinidi_tdk::did_common::Document;
 use agent_names::AgentName;
-use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
+use std::time::{Duration, SystemTime};
 
 /// How many `alsoKnownAs` candidates we are willing to round-trip per document
 /// before giving up. A document that claims a name makes us do one network
@@ -39,7 +39,7 @@ const MAX_CANDIDATES: usize = 4;
 /// refresh re-verifies it. The resolver's own name cache is short (~5 min) and
 /// handles churn; this persisted layer only exists so names show instantly at
 /// launch without a network round-trip, so a day is ample.
-pub const AGENT_NAME_TTL: Duration = Duration::hours(24);
+pub const AGENT_NAME_TTL: Duration = Duration::from_hours(24);
 
 /// How long a persisted **negative** lookup is trusted.
 ///
@@ -60,7 +60,7 @@ pub const AGENT_NAME_TTL: Duration = Duration::hours(24);
 /// so the effective retry is ~2 sweeps. That is deliberate: retrying a failing
 /// name on *every* sweep would re-fetch up to `MAX_CANDIDATES` redirects per DID
 /// indefinitely, which is the unbounded-polling shape VTI R1.4 warns about.
-pub const AGENT_NAME_NEGATIVE_TTL: Duration = Duration::minutes(5);
+pub const AGENT_NAME_NEGATIVE_TTL: Duration = Duration::from_mins(5);
 
 /// A persisted DID → agent-name lookup. The value is deliberately an
 /// `Option`: a resolved-and-verified name, **or** `None` recording that the DID
@@ -72,7 +72,8 @@ pub struct CachedAgentName {
     /// DID has no verifiable name.
     pub name: Option<String>,
     /// When this was last verified, for staleness (`AGENT_NAME_TTL`).
-    pub checked_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub checked_at: SystemTime,
 }
 
 impl CachedAgentName {
@@ -90,8 +91,8 @@ impl CachedAgentName {
     /// Whether this entry has outlived its [`ttl`](Self::ttl) as of `now` and
     /// should be re-verified by the background refresh.
     #[must_use]
-    pub fn is_stale(&self, now: DateTime<Utc>) -> bool {
-        now - self.checked_at >= self.ttl()
+    pub fn is_stale(&self, now: SystemTime) -> bool {
+        crate::time_fmt::since(now, self.checked_at) >= self.ttl()
     }
 }
 
@@ -373,15 +374,15 @@ mod tests {
 
     #[test]
     fn cache_entry_staleness_tracks_the_ttl() {
-        let checked_at = Utc::now();
+        let checked_at = SystemTime::now();
         let fresh = CachedAgentName {
             name: Some("example.com/@alice".into()),
             checked_at,
         };
         assert!(!fresh.is_stale(checked_at));
-        assert!(!fresh.is_stale(checked_at + Duration::hours(23)));
+        assert!(!fresh.is_stale(checked_at + Duration::from_hours(23)));
         assert!(fresh.is_stale(checked_at + AGENT_NAME_TTL));
-        assert!(fresh.is_stale(checked_at + Duration::hours(25)));
+        assert!(fresh.is_stale(checked_at + Duration::from_hours(25)));
     }
 
     /// A negative expires on the short TTL, not the 24h one. Caching "no name"
@@ -390,7 +391,7 @@ mod tests {
     /// next day, indistinguishable from the DID genuinely having no name.
     #[test]
     fn negative_entries_expire_far_sooner_than_positive_ones() {
-        let checked_at = Utc::now();
+        let checked_at = SystemTime::now();
         let negative = CachedAgentName {
             name: None,
             checked_at,

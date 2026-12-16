@@ -23,11 +23,12 @@
 //! because the check fetches over HTTPS and the caller owns the network.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use affinidi_tdk::didcomm::Message;
-use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::time::SystemTime;
 use tracing::{debug, info, warn};
 use trust_tasks_rs::TrustTask;
 use vta_sdk::protocols::PROBLEM_REPORT_TYPE;
@@ -84,7 +85,7 @@ pub struct Context<'a> {
     /// Our persona the message was addressed to, and its DID.
     pub recipient: Option<(PersonaId, &'a str)>,
     /// The clock.
-    pub now: DateTime<Utc>,
+    pub now: SystemTime,
 }
 
 /// The result of handling one message.
@@ -161,7 +162,7 @@ pub enum Notice {
         /// The community.
         community: String,
         /// Until when.
-        valid_until: Option<DateTime<Utc>>,
+        valid_until: Option<SystemTime>,
     },
     /// Applicant: a vetter refused our request.
     VetterRefused {
@@ -268,7 +269,7 @@ pub enum Notice {
         /// The application.
         application_id: String,
         /// When the challenge stops being accepted.
-        expires_at: DateTime<Utc>,
+        expires_at: SystemTime,
     },
     /// Vetter or applicant: the community refused a hidden-vetting request.
     HiddenVettingRefused {
@@ -320,7 +321,7 @@ pub enum Notice {
         /// The community.
         community: String,
         /// The credential's `validUntil`.
-        valid_until: DateTime<Utc>,
+        valid_until: SystemTime,
     },
     /// Vetter: the community refused to resend our grant credential.
     ResendRefused {
@@ -365,7 +366,7 @@ impl Notice {
             } => match valid_until {
                 Some(until) => format!(
                     "{community} named you a vetter until {}. You can hand out tickets.",
-                    until.format("%Y-%m-%d")
+                    crate::time_fmt::date(until)
                 ),
                 None => format!("{community} named you a vetter."),
             },
@@ -423,7 +424,7 @@ impl Notice {
             ),
             Notice::ChallengeIssued { expires_at, .. } => format!(
                 "The community issued your submission challenge; it stands until {}.",
-                expires_at.format("%H:%M")
+                crate::time_fmt::hour_minute(expires_at)
             ),
             Notice::HiddenVettingRefused {
                 community,
@@ -461,7 +462,7 @@ impl Notice {
                 valid_until,
             } => format!(
                 "{community} is sending your vetter credential again (valid until {}).",
-                valid_until.format("%Y-%m-%d")
+                crate::time_fmt::date(valid_until)
             ),
             Notice::ResendRefused { community, code } => {
                 refusal_words(QueryKind::VetterResend, community, code)
@@ -903,14 +904,14 @@ async fn accepted(
                 role: application.vetter_role(),
                 challenge: thread,
                 domain: &application.join_did,
-                now: crate::time_compat::to_system(ctx.now),
+                now: ctx.now,
             };
             match verify_eligibility_vp(vp, &expect, ctx.resolver).await {
                 Ok(verified) => {
                     grant_status_entry = Some(verified.credential_status().cloned());
                     VetterEligibility::Shown {
                         credential_id: verified.credential_id().map(str::to_string),
-                        valid_until: crate::time_compat::from_system(verified.valid_until()),
+                        valid_until: verified.valid_until(),
                     }
                 }
                 Err(e) => {
@@ -1604,8 +1605,7 @@ fn vetter_grant(
     let valid_until = credential
         .get("validUntil")
         .and_then(Value::as_str)
-        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-        .map(|d| d.with_timezone(&Utc));
+        .and_then(|s| affinidi_time::parse_rfc3339(s).ok());
     let changed = book.keep_vetter_grant(VetterGrant {
         community: community.clone(),
         persona,
@@ -1787,7 +1787,7 @@ fn refusal_of(
 /// How long to wait before asking again for a tick the community said has not begun. Its
 /// window has opened by our clock — that is why it was asked for — so the community's clock is
 /// behind ours, and a few minutes is the size of that disagreement.
-pub const TICK_NOT_YET_RETRY: chrono::Duration = chrono::Duration::minutes(5);
+pub const TICK_NOT_YET_RETRY: Duration = Duration::from_mins(5);
 
 /// A community refused a hidden-vetting request of ours. Returns whether the book changed, and
 /// what to tell the vetter.
@@ -1928,11 +1928,7 @@ fn withdrawal_recorded(book: &mut VettingBook, message: &Message, sender: &str) 
     else {
         return Handled::default();
     };
-    match book.on_withdrawal_recorded(
-        sender,
-        &thread,
-        crate::time_compat::from_timestamp(&body.recorded_at),
-    ) {
+    match book.on_withdrawal_recorded(sender, &thread, body.recorded_at.system_time()) {
         Some(issued) => Handled {
             changed: true,
             notice: Some(Notice::WithdrawalRecorded {
@@ -2083,7 +2079,7 @@ fn profile_stored(book: &mut VettingBook, message: &Message, sender: &str) -> Ha
             answer: Some(CommunityAnswer::ProfileStored {
                 community: sender.to_string(),
                 listed: body.listed,
-                updated_at: crate::time_compat::from_timestamp(&body.updated_at),
+                updated_at: body.updated_at.system_time(),
             }),
             ..Handled::default()
         },
@@ -2107,11 +2103,11 @@ fn resent(book: &mut VettingBook, message: &Message, sender: &str) -> Handled {
         Ok(body) => Handled {
             notice: Some(Notice::GrantResent {
                 community: sender.to_string(),
-                valid_until: crate::time_compat::from_timestamp(&body.valid_until),
+                valid_until: body.valid_until.system_time(),
             }),
             answer: Some(CommunityAnswer::Resent {
                 community: sender.to_string(),
-                valid_until: crate::time_compat::from_timestamp(&body.valid_until),
+                valid_until: body.valid_until.system_time(),
             }),
             ..Handled::default()
         },

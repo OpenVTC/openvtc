@@ -111,7 +111,8 @@ fn create_pgp_secret_packet(key: &KeyInfo, kp: KeyPurpose) -> Result<UploadableK
                 KeyVersion::V4,
                 PublicKeyAlgorithm::EdDSALegacy,
                 Timestamp::now(),
-                key.expiry.map(|e| e.num_days() as u16),
+                key.expiry
+                    .map(|e| openvtc_core::time_fmt::whole_days(e) as u16),
                 PublicParams::EdDSALegacy(EddsaLegacyPublicParams::Ed25519 {
                     key: VerifyingKey::from_bytes(
                         key.secret
@@ -150,7 +151,8 @@ fn create_pgp_secret_packet(key: &KeyInfo, kp: KeyPurpose) -> Result<UploadableK
                 KeyVersion::V4,
                 PublicKeyAlgorithm::EdDSALegacy,
                 Timestamp::now(),
-                key.expiry.map(|e| e.num_days() as u16),
+                key.expiry
+                    .map(|e| openvtc_core::time_fmt::whole_days(e) as u16),
                 PublicParams::EdDSALegacy(EddsaLegacyPublicParams::Ed25519 {
                     key: VerifyingKey::from_bytes(
                         key.secret
@@ -197,7 +199,8 @@ fn create_pgp_secret_packet(key: &KeyInfo, kp: KeyPurpose) -> Result<UploadableK
                 KeyVersion::V4,
                 PublicKeyAlgorithm::ECDH,
                 Timestamp::now(),
-                key.expiry.map(|e| e.num_days() as u16),
+                key.expiry
+                    .map(|e| openvtc_core::time_fmt::whole_days(e) as u16),
                 PublicParams::ECDH(EcdhPublicParams::Curve25519Legacy {
                     p: x25519_pk,
                     hash: crypto::hash::HashAlgorithm::Sha256,

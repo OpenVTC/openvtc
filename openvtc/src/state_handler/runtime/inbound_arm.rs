@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::state_handler::*;
+use std::time::SystemTime;
 
 /// The most messages held for a join being submitted; past this they are
 /// processed as they arrive, as they are when no join is being submitted.
@@ -422,7 +423,7 @@ impl Runtime {
                 vetting_actions::apply_answers(state, config, answers);
                 // A manifest in is a fresh reading of how its community vets: say a
                 // switch, and decide a ticket that was waiting on it.
-                vetting_actions::settle_pending_tickets(state, config, save, chrono::Utc::now());
+                vetting_actions::settle_pending_tickets(state, config, save, SystemTime::now());
             }
             didcomm::DIDCommEvent::TrustPingReceived {
                 from,

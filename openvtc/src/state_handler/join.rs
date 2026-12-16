@@ -10,6 +10,7 @@
 use openvtc_core::config::account::{CommunityRecord, PersonaId};
 use openvtc_core::config::community_context::{ContextKind, ContextOption};
 use serde_json::Value;
+use std::time::SystemTime;
 
 use crate::state_handler::setup_sequence::{Completion, MessageType};
 
@@ -87,7 +88,7 @@ pub enum WalletPhase {
     /// The session is open: the code to scan.
     Scan {
         wallet_uri: String,
-        expires_at: chrono::DateTime<chrono::Utc>,
+        expires_at: SystemTime,
         /// The wallet has fetched the request: it is up to the holder now.
         retrieved: bool,
     },

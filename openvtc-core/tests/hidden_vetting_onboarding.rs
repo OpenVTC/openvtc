@@ -23,6 +23,7 @@ use openvtc_core::vetting::hidden::{self, HiddenParams, Mode};
 use openvtc_core::vetting::pcs_vta;
 use openvtc_core::vetting::wire::pcs::{RootResponse, TokensResponse};
 use serde_json::{Value, json};
+use std::time::SystemTime;
 use vta_sdk::client::{ClientIdentity, CreateContextRequest, VtaClient};
 use vta_sdk::protocols::vetting::VETTED_PREDICATE;
 use vta_sdk::provision_client::EphemeralSetupKey;
@@ -75,7 +76,7 @@ fn published_criterion(vtc: &Vtc) -> Value {
 
 /// What a vetter's statement says, as the desk builds it (`hidden::statement_meta`).
 fn statement_meta(vtc: &Vtc, card: &str) -> Value {
-    let today = chrono::Utc::now().date_naive();
+    let today = openvtc_core::time_fmt::utc_date(SystemTime::now());
     json!({
         "community": COMMUNITY,
         "requirementsDigest": vtc.requirements_digest(),
@@ -86,7 +87,7 @@ fn statement_meta(vtc: &Vtc, card: &str) -> Value {
         "identityCommitment": "z3Commitment",
         "cardDigestMultibase": card,
         "validFrom": today.to_string(),
-        "validUntil": (today + chrono::Duration::days(90)).to_string(),
+        "validUntil": (today + openvtc_core::time_fmt::days(90)).to_string(),
     })
 }
 
@@ -287,7 +288,10 @@ async fn an_applicant_is_admitted_with_every_pcs_key_in_the_vta() {
     .expect("the VTA proves");
     let submission: SubmissionWire = serde_json::from_value(proof).unwrap();
     let decision = vtc
-        .submit(&submission.to_submission().unwrap(), chrono::Utc::now())
+        .submit(
+            &submission.to_submission().unwrap(),
+            SystemTime::now().into(),
+        )
         .expect("the community verifies the proof");
     assert!(
         decision.evaluation.satisfied(),

@@ -17,7 +17,6 @@ use std::sync::Arc;
 use affinidi_tdk::TDK;
 use affinidi_tdk::did_resolver::DIDCacheClient;
 use affinidi_tdk::messaging::{ATM, profiles::ATMProfile};
-use chrono::Utc;
 use openvtc_core::CredentialKind;
 use openvtc_core::config::account::PersonaId;
 use openvtc_core::config::{Config, KeyBackend};
@@ -28,6 +27,7 @@ use openvtc_core::witness::{
     WitnessError, WitnessRecord, WitnessRequest, WitnessRoute, Witnessed,
 };
 use serde_json::Value;
+use std::time::SystemTime;
 use tokio::sync::mpsc::UnboundedSender;
 use vta_sdk::client::VtaClient;
 use vta_sdk::protocols::app_state::WriteOutcome;
@@ -57,7 +57,7 @@ pub(crate) fn relationship_persona(config: &Config, rel: &Relationship) -> Optio
 /// by our DID in the relationship to theirs, carrying its own `id` (the VTA names it by vault
 /// handle), within its validity period. The newest, if several.
 fn issued_vrc(config: &Config, remote_p_did: &str, rel: &Relationship) -> Option<Value> {
-    let now = Utc::now();
+    let now = SystemTime::now();
     config
         .private
         .vrcs_issued
@@ -67,8 +67,10 @@ fn issued_vrc(config: &Config, remote_p_did: &str, rel: &Relationship) -> Option
             vrc.issuer() == rel.our_did.as_str()
                 && vrc.subject() == rel.remote_did.as_str()
                 && vrc.id().is_some()
-                && vrc.valid_from() <= now
-                && vrc.valid_until().is_none_or(|until| now < until)
+                && SystemTime::from(vrc.valid_from()) <= now
+                && vrc
+                    .valid_until()
+                    .is_none_or(|until| now < SystemTime::from(until))
         })
         .max_by_key(|vrc| vrc.valid_from())
         .and_then(|vrc| serde_json::to_value(vrc.as_ref()).ok())
@@ -241,7 +243,7 @@ impl WitnessJob {
         let result = self.witness().await.map(|witnessed| WitnessRecord {
             remote_p_did,
             relationship_did,
-            witnessed_at: Utc::now(),
+            witnessed_at: SystemTime::now(),
             witnessed,
         });
         let sync_failure = match &result {
@@ -422,7 +424,7 @@ pub(crate) fn witness_choices(config: &Config, persona: PersonaId) -> Vec<Witnes
                     .agent_name_for(&r.witnessed.witness)
                     .map_or_else(|| r.witnessed.witness.clone(), str::to_string),
                 counterparty,
-                witnessed_at: r.witnessed_at.format("%Y-%m-%d %H:%M").to_string(),
+                witnessed_at: openvtc_core::time_fmt::date_time(r.witnessed_at),
                 digest: r.witnessed.vwc_digest_multibase.clone(),
             }
         })
@@ -507,6 +509,7 @@ mod tests {
     use openvtc_core::config::account::CommunityRecord;
     use openvtc_core::relationships::Relationship as RelRecord;
     use serde_json::json;
+    use std::time::Duration;
 
     const PERSONA: &str = "did:webvh:QmScidPersona:example.com:alice";
     const OURS: &str = "did:peer:2.Vz6MkOurRelationshipKey";
@@ -537,7 +540,7 @@ mod tests {
                 our_did: Arc::new(OURS.to_string()),
                 remote_p_did: Arc::new(THEIR_PERSONA.to_string()),
                 remote_did: Arc::new(THEIRS.to_string()),
-                created: Utc::now(),
+                created: SystemTime::now(),
                 state: RelationshipState::Established,
                 our_persona: Some(persona),
                 needs_reestablishment: false,
@@ -551,7 +554,7 @@ mod tests {
             OURS,
             openvtc_core::dtg::relationship_issuer_scope(false),
             subject,
-            Utc::now() - chrono::TimeDelta::minutes(1),
+            SystemTime::now() - Duration::from_mins(1),
             None,
         );
         let mut secret = Secret::generate_ed25519(None, Some(&[3u8; 32]));
@@ -572,9 +575,9 @@ mod tests {
             "community".into(),
             persona,
             uuid::Uuid::new_v4(),
-            Utc::now(),
+            SystemTime::now(),
         );
-        record.activate(Utc::now());
+        record.activate(SystemTime::now());
         record.credentials.insert(
             CredentialKind::Membership,
             json!({ "id": "urn:uuid:vmc-1", "credentialSubject": { "id": member } }),
@@ -736,7 +739,7 @@ mod tests {
             result: Ok(WitnessRecord {
                 remote_p_did: THEIR_PERSONA.into(),
                 relationship_did: OURS.into(),
-                witnessed_at: Utc::now(),
+                witnessed_at: SystemTime::now(),
                 witnessed: Witnessed {
                     session_id: "urn:uuid:s".into(),
                     credential_id: "vwc-1".into(),

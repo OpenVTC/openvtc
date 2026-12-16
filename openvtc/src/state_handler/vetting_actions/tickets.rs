@@ -8,13 +8,14 @@
 //! handed, from the loop's sweep and its inbound arm.
 
 use crate::state_handler::main_page::status::Status;
-use chrono::{DateTime, Utc};
 use openvtc_core::config::Config;
 use openvtc_core::vetting::VettingBook;
 use openvtc_core::vetting::mode::{ModeFailure, VetterMode};
 use openvtc_core::vetting::queries::QUERY_TIMEOUT;
 use openvtc_core::vetting::tickets::{DEFAULT_VALIDITY, Ticket};
 use openvtc_core::vetting::wire;
+use std::time::Duration;
+use std::time::SystemTime;
 
 use super::desk::Asked;
 use super::dispatch::{back, panel, show};
@@ -73,7 +74,7 @@ pub(super) fn plan_delete_ticket(
 fn ticket_refusal(
     book: &VettingBook,
     membership: &VettingMembership,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> Option<String> {
     let (_, true) = pcs_tokens_line(book, &membership.community, membership.persona, now)? else {
         return None;
@@ -98,8 +99,8 @@ fn ticket_refusal(
 /// The longest a ticket waits on its community's answer about how it vets. The question's own
 /// reply window ([`QUERY_TIMEOUT`]) normally ends it first, as "no answer"; this is the bound
 /// that holds even if that never fires (R1.2).
-fn ticket_check_wait() -> chrono::Duration {
-    QUERY_TIMEOUT + chrono::Duration::seconds(5)
+fn ticket_check_wait() -> Duration {
+    QUERY_TIMEOUT + Duration::from_secs(5)
 }
 
 /// Where a pending ticket stands.
@@ -125,7 +126,7 @@ pub(crate) enum TicketCheck {
 pub(crate) fn ticket_check(
     book: &VettingBook,
     pending: &PendingTicket,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> TicketCheck {
     let reading = book.vetter_mode(&pending.membership.community);
     match reading.read_since(pending.asked_at) {
@@ -136,7 +137,8 @@ pub(crate) fn ticket_check(
         },
         None => {
             let failure = reading.failed_since(pending.asked_at).cloned().or_else(|| {
-                (now - pending.asked_at >= ticket_check_wait()).then_some(ModeFailure::Unanswered)
+                (openvtc_core::time_fmt::since(now, pending.asked_at) >= ticket_check_wait())
+                    .then_some(ModeFailure::Unanswered)
             });
             match failure {
                 Some(failure) => TicketCheck::Refused(ticket_unconfirmed(
@@ -156,7 +158,7 @@ fn ticket_unconfirmed(
     name: &str,
     failure: &ModeFailure,
     reading: &openvtc_core::vetting::mode::ModeReading,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> String {
     format!(
         "No ticket issued: could not confirm how {name} vets now — {}. Last known: {}. A ticket \
@@ -207,7 +209,7 @@ pub(super) fn plan_issue_ticket(
     if !claimable(state, busy) {
         return VettingEffect::none();
     }
-    let now = Utc::now();
+    let now = SystemTime::now();
     let community = membership.community.clone();
     let protocol = config.private.vetting.protocol_for(&community);
     let document = match wire::manifest_request(&did, &community, protocol) {
@@ -297,7 +299,7 @@ fn mint_ticket(
     pending: &PendingTicket,
     mode: VetterMode,
     lead: Option<&str>,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) {
     let membership = &pending.membership;
     let mut ticket = Ticket::issue(
@@ -348,7 +350,7 @@ pub(crate) fn settle_pending_tickets(
     state: &mut State,
     config: &mut Config,
     save: &mut SaveScheduler,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) {
     let switches = config.private.vetting.take_mode_switches();
     let said: Vec<String> = switches
@@ -433,9 +435,10 @@ mod tests {
         first_vtc_book, hidden_vetter_book, manifest_payload, pending_for, read_as,
     };
     use crate::state_handler::vetting_actions::words::{mode_note, standing_tokens};
-    use chrono::Utc;
     use openvtc_core::vetting::VettingBook;
     use openvtc_core::vetting::mode::{ModeFailure, VetterMode};
+    use std::time::Duration;
+    use std::time::SystemTime;
 
     /// A community that switched from PCS ZKP to named vetting gets a named ticket, with no
     /// enrolment gate — even though this vetter's PCS ZKP enrolment would have refused one — and
@@ -443,14 +446,14 @@ mod tests {
     #[test]
     fn a_switch_to_named_vetting_issues_a_named_ticket_with_no_gate() {
         let community = "did:web:first-vtc.example";
-        let now = Utc::now();
-        let asked = now - chrono::Duration::seconds(2);
+        let now = SystemTime::now();
+        let asked = now - Duration::from_secs(2);
         let (mut book, persona) = hidden_vetter_book(0, false);
         read_as(
             &mut book,
             community,
             VetterMode::PcsZkp,
-            now - chrono::Duration::days(3),
+            now - openvtc_core::time_fmt::days(3),
         );
         let pending = pending_for(persona, asked);
         assert_eq!(
@@ -496,16 +499,16 @@ mod tests {
     #[test]
     fn a_switch_to_pcs_zkp_gates_the_ticket() {
         let community = "did:web:first-vtc.example";
-        let now = Utc::now();
+        let now = SystemTime::now();
         let (mut book, persona) = hidden_vetter_book(0, false);
         book.hidden_vetter.clear();
         read_as(
             &mut book,
             community,
             VetterMode::Named,
-            now - chrono::Duration::days(1),
+            now - openvtc_core::time_fmt::days(1),
         );
-        let pending = pending_for(persona, now - chrono::Duration::seconds(1));
+        let pending = pending_for(persona, now - Duration::from_secs(1));
         book.learn_mode(
             community,
             &manifest_payload(true),
@@ -529,14 +532,14 @@ mod tests {
     #[test]
     fn a_failed_mode_read_is_said_not_assumed() {
         let community = "did:web:first-vtc.example";
-        let now = Utc::now();
-        let asked = now - chrono::Duration::seconds(31);
+        let now = SystemTime::now();
+        let asked = now - Duration::from_secs(31);
         let (mut book, persona) = hidden_vetter_book(3, true);
         read_as(
             &mut book,
             community,
             VetterMode::PcsZkp,
-            now - chrono::Duration::hours(2),
+            now - Duration::from_hours(2),
         );
         let pending = pending_for(persona, asked);
         book.mode_failed(community, ModeFailure::Unanswered, now);
@@ -572,11 +575,11 @@ mod tests {
             &mut book,
             community,
             VetterMode::PcsZkp,
-            now - chrono::Duration::hours(2),
+            now - Duration::from_hours(2),
         );
-        let pending = pending_for(persona, now - chrono::Duration::seconds(10));
+        let pending = pending_for(persona, now - Duration::from_secs(10));
         assert_eq!(ticket_check(&book, &pending, now), TicketCheck::Waiting);
-        let pending = pending_for(persona, now - chrono::Duration::seconds(60));
+        let pending = pending_for(persona, now - Duration::from_secs(60));
         assert!(matches!(
             ticket_check(&book, &pending, now),
             TicketCheck::Refused(_)
@@ -589,7 +592,7 @@ mod tests {
     #[test]
     fn a_lost_enrolment_is_said_once_in_full_with_the_next_label_date() {
         let community = "did:web:first-vtc.example";
-        let now = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 10, 5, 15, 14, 0).unwrap();
+        let now = openvtc_core::time_fmt::utc_ymd_hms(2026, 10, 5, 15, 14, 0).unwrap();
         let membership = |persona| VettingMembership {
             community: community.into(),
             name: "first-vtc".into(),
@@ -642,7 +645,7 @@ mod tests {
     fn no_ticket_is_issued_for_requests_that_cannot_be_attested() {
         // Pinned, as in `t_without_tokens_gets_them_when_it_can`: how many windows are owed
         // depends on the date, so a wall-clock `now` made this pass only on 2026-10-05.
-        let now = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 10, 5, 15, 14, 0).unwrap();
+        let now = openvtc_core::time_fmt::utc_ymd_hms(2026, 10, 5, 15, 14, 0).unwrap();
         let membership = |persona| VettingMembership {
             community: "did:web:first-vtc.example".into(),
             name: "first-vtc".into(),
@@ -719,7 +722,7 @@ mod tests {
             !config
                 .private
                 .vetting
-                .manifest_recently_asked("did:web:vtc", Utc::now())
+                .manifest_recently_asked("did:web:vtc", SystemTime::now())
         );
     }
 
@@ -734,7 +737,7 @@ mod tests {
             vec![],
             1,
             DEFAULT_VALIDITY,
-            Utc::now(),
+            SystemTime::now(),
         );
         config.private.vetting.tickets.push(ticket.clone());
         state.main_page.content_panel.vetting.selected = 4;

@@ -13,6 +13,7 @@ pub(in crate::ui::pages::main) mod keys;
 
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
+use std::time::SystemTime;
 
 use crate::colors::{
     COLOR_DARK_GRAY, COLOR_ORANGE, COLOR_SOFT_PURPLE, COLOR_SUCCESS, COLOR_TEXT_DEFAULT,
@@ -148,8 +149,8 @@ fn error(lines: &mut Vec<Line<'static>>, text: &str) {
     );
 }
 
-fn date(at: &chrono::DateTime<chrono::Utc>) -> String {
-    at.format("%Y-%m-%d").to_string()
+fn date(at: &SystemTime) -> String {
+    openvtc_core::time_fmt::date(at)
 }
 
 impl Panel for ReposPanel {
@@ -193,7 +194,7 @@ impl Panel for ReposPanel {
             ReposPhase::Loaded => {}
         }
 
-        render_break_glass(&mut lines, view, chrono::Utc::now());
+        render_break_glass(&mut lines, view, SystemTime::now());
 
         match &view.screen {
             ReposScreen::List => render_list(&mut lines, view, &state.repos.linked),
@@ -242,11 +243,7 @@ const BREAK_GLASS_LISTED: usize = 5;
 /// The VTC chooses who receives these records (`git-ns/view` 0.4 returns them
 /// to every administrator of the namespace, the resource's owners and the
 /// subject), so the banner shows every one the view holds.
-fn render_break_glass(
-    lines: &mut Vec<Line<'static>>,
-    view: &ReposView,
-    now: chrono::DateTime<chrono::Utc>,
-) {
+fn render_break_glass(lines: &mut Vec<Line<'static>>, view: &ReposView, now: SystemTime) {
     let alerts = view.break_glass(now);
     if alerts.is_empty() {
         return;
@@ -269,7 +266,12 @@ fn render_break_glass(
         };
         let pending = a
             .pending_until
-            .map(|e| format!(" · takes effect {}", e.format("%Y-%m-%d %H:%M UTC")))
+            .map(|e| {
+                format!(
+                    " · takes effect {}",
+                    openvtc_core::time_fmt::date_time_utc(e)
+                )
+            })
             .unwrap_or_default();
         lines.push(Line::from(vec![
             Span::styled("    ● ", alarm),
@@ -278,7 +280,7 @@ fn render_break_glass(
                 if a.mine { "yourself" } else { "themselves" },
                 a.right,
                 a.resource,
-                a.at.format("%Y-%m-%d %H:%M UTC"),
+                openvtc_core::time_fmt::date_time_utc(a.at),
             )),
         ]));
         lines.push(Line::from(dim(format!(
@@ -458,7 +460,12 @@ fn render_accounts(lines: &mut Vec<Line<'static>>, view: &ReposView, linked: &[L
                 }
                 let expiry = link
                     .expires_at
-                    .map(|e| format!("; the attempt lapses at {}", e.format("%H:%M UTC")))
+                    .map(|e| {
+                        format!(
+                            "; the attempt lapses at {}",
+                            openvtc_core::time_fmt::time_utc(e)
+                        )
+                    })
                     .unwrap_or_default();
                 lines.push(Line::from(dim(format!(
                     "    Waiting for {} to confirm — checking every {}s{expiry}.",

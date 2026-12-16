@@ -6,7 +6,6 @@ use std::sync::Arc;
 use crate::state_handler::setup_sequence::vta;
 use affinidi_tdk::{TDK, didcomm::Message, secrets_resolver::secrets::Secret};
 use anyhow::Result;
-use chrono::Utc;
 use openvtc_core::didcomm::Messaging;
 use openvtc_core::{
     config::{Config, account::RelationshipIdentifierDefault, secured_config::KeyInfoConfig},
@@ -15,6 +14,7 @@ use openvtc_core::{
     tasks::TaskType,
 };
 use serde_json::json;
+use std::time::SystemTime;
 use tracing::info;
 use uuid::Uuid;
 
@@ -1045,7 +1045,7 @@ async fn prepare_submit(
             our_did: Arc::clone(&persona_did),
             remote_p_did: Arc::clone(&respondent_arc),
             remote_did: Arc::clone(&respondent_arc),
-            created: Utc::now(),
+            created: SystemTime::now(),
             state: RelationshipState::RequestSent,
             // Tag the relationship with the working community's persona (D10) so
             // it scopes to the right community on the main page (R-C-6).
@@ -1525,7 +1525,7 @@ mod tests {
             our_did: config.persona_did_arc(),
             remote_p_did: Arc::clone(&key),
             remote_did: Arc::clone(&key),
-            created: Utc::now(),
+            created: SystemTime::now(),
             state: RelationshipState::Established,
             our_persona: config.active_persona,
             needs_reestablishment: false,
@@ -1544,7 +1544,7 @@ mod tests {
             remote_p_did: Arc::clone(&key),
             // Their pairwise DID, not their persona DID.
             remote_did: Arc::new(format!("{remote_p_did}-rdid")),
-            created: Utc::now(),
+            created: SystemTime::now(),
             state: RelationshipState::Established,
             our_persona: config.active_persona,
             needs_reestablishment: false,
@@ -1622,7 +1622,7 @@ mod tests {
                 format!("openvtc/{vtc}"),
                 persona,
                 Uuid::new_v4(),
-                Utc::now(),
+                SystemTime::now(),
             );
             record.status = CommunityStatus::Active;
             record.relationship_identifier_default = declared;
@@ -1774,7 +1774,7 @@ mod tests {
                 our_did: Arc::clone(respondent),
                 remote_p_did: Arc::clone(respondent),
                 remote_did: Arc::clone(respondent),
-                created: Utc::now(),
+                created: SystemTime::now(),
                 state: RelationshipState::RequestSent,
                 our_persona: None,
                 needs_reestablishment: false,
@@ -1800,7 +1800,7 @@ mod tests {
                 path: KeySourceMaterial::Derived {
                     path: "m/3'/1'/1'/0'".to_string(),
                 },
-                create_time: Utc::now(),
+                create_time: SystemTime::now(),
                 purpose: KeyTypes::RelationshipVerification,
             },
         )];
@@ -1946,7 +1946,7 @@ mod tests {
                         path: KeySourceMaterial::Derived {
                             path: "m/3'/1'/1'/0'".to_string(),
                         },
-                        create_time: Utc::now(),
+                        create_time: SystemTime::now(),
                         purpose: KeyTypes::RelationshipVerification,
                     },
                 )],
@@ -2035,7 +2035,7 @@ mod tests {
                 path: KeySourceMaterial::Derived {
                     path: "m/0'".to_string(),
                 },
-                create_time: Utc::now(),
+                create_time: SystemTime::now(),
                 purpose: KeyTypes::PersonaSigning,
             },
         );

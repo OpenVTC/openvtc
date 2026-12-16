@@ -32,6 +32,7 @@
 
 use crate::config::account::PersonaId;
 use serde::{Deserialize, Serialize};
+use std::time::SystemTime;
 
 /// Why one persona could not be brought up.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,7 +125,8 @@ pub struct DegradedPersona {
     pub label: Option<String>,
     /// When the account says it was created — the newest degraded persona is
     /// almost always the one a crash interrupted.
-    pub created_at: chrono::DateTime<chrono::Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub created_at: SystemTime,
     /// Why it could not be loaded.
     pub reason: DegradedReason,
 }
@@ -248,7 +250,7 @@ mod tests {
             persona_id: PersonaId(Uuid::nil()),
             did: "did:webvh:Qm:example.com:alice".to_string(),
             label: Some("Alice".to_string()),
-            created_at: chrono::Utc::now(),
+            created_at: SystemTime::now(),
             reason,
         }
     }

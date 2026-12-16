@@ -33,9 +33,9 @@
 //! by the members it relates to and vets, and possibly by other communities.
 
 use affinidi_tdk::secrets_resolver::secrets::Secret;
-use chrono::Utc;
 use dtg_credentials::DTGCredential;
 use serde_json::Value;
+use std::time::SystemTime;
 use uuid::Uuid;
 use vta_sdk::protocols::members::{MEMBER_VMC_TYPE, MemberVmcBody};
 
@@ -111,13 +111,14 @@ pub async fn build_member_vmc(
     let valid_until = grant
         .get("validUntil")
         .and_then(Value::as_str)
-        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
-        .map(|t| t.with_timezone(&Utc));
+        .and_then(|t| affinidi_time::parse_rfc3339(t).ok())
+        // `dtg-credentials` takes its own `DateTime<Utc>`, which converts from `SystemTime`.
+        .map(Into::into);
     let mut vmc = DTGCredential::new_member_vmc_for(
         grant,
         member_did,
         crate::dtg::MEMBER_IDENTIFIER_SCOPE,
-        Utc::now(),
+        SystemTime::now().into(),
         valid_until,
     )
     .map_err(|e| {

@@ -42,14 +42,14 @@ pub fn duration_words(iso: &str) -> String {
     let Some(duration) = parse_iso8601_duration(iso) else {
         return iso.to_string();
     };
-    let duration = crate::time_compat::from_std(duration);
-    let plural = |n: i64, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
-    if duration.num_days() >= 1 && duration.num_hours() % 24 == 0 {
-        plural(duration.num_days(), "day")
-    } else if duration.num_hours() >= 1 {
-        plural(duration.num_hours(), "hour")
+    use crate::time_fmt::{whole_days, whole_hours, whole_minutes};
+    let plural = |n: u64, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+    if whole_days(duration) >= 1 && whole_hours(duration).is_multiple_of(24) {
+        plural(whole_days(duration), "day")
+    } else if whole_hours(duration) >= 1 {
+        plural(whole_hours(duration), "hour")
     } else {
-        plural(duration.num_minutes().max(1), "minute")
+        plural(whole_minutes(duration).max(1), "minute")
     }
 }
 

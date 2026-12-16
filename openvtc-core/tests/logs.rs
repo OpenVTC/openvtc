@@ -2,6 +2,7 @@
 
 use openvtc_core::logs::{LogFamily, Logs};
 use std::collections::VecDeque;
+use std::time::SystemTime;
 
 #[test]
 fn default_logs_is_empty_with_the_current_limit() {
@@ -93,9 +94,9 @@ fn log_family_display() {
 #[test]
 fn log_entry_has_timestamp() {
     let mut logs = Logs::default();
-    let before = chrono::Utc::now();
+    let before = SystemTime::now();
     logs.insert(LogFamily::Config, "timed".to_string());
-    let after = chrono::Utc::now();
+    let after = SystemTime::now();
 
     let entry = &logs.messages[0];
     assert!(entry.created >= before && entry.created <= after);

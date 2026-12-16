@@ -13,7 +13,7 @@
 //! when it answers something we asked. Anything else still reaches the join
 //! handler, which owns the other errors a community sends.
 
-use chrono::{DateTime, Duration, Utc};
+use std::time::{Duration, SystemTime};
 use vta_sdk::protocols::vetting::{
     VETTING_REQUEST_ERR_CAPACITY, VETTING_REQUEST_ERR_DECLINED, VETTING_REQUEST_ERR_INVALID_TICKET,
     VETTING_REQUEST_ERR_METHOD_UNAVAILABLE, VETTING_REQUEST_ERR_NOT_ELIGIBLE,
@@ -28,7 +28,7 @@ use crate::config::account::PersonaId;
 
 /// How long a question waits before the person asking is told there was no
 /// answer (R1.2: a quiet community is an error, not a hang).
-pub const QUERY_TIMEOUT: Duration = Duration::seconds(30);
+pub const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// What was asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,7 +105,7 @@ pub struct CommunityQuery {
     /// What was asked.
     pub kind: QueryKind,
     /// When.
-    pub sent_at: DateTime<Utc>,
+    pub sent_at: SystemTime,
 }
 
 /// An answer to a [`CommunityQuery`], for whoever asked. Nothing here is
@@ -138,14 +138,14 @@ pub enum CommunityAnswer {
         /// Whether it lists us.
         listed: bool,
         /// When it stored the profile.
-        updated_at: DateTime<Utc>,
+        updated_at: SystemTime,
     },
     /// The community is delivering our vetter credential again.
     Resent {
         /// The community.
         community: String,
         /// The credential's `validUntil`.
-        valid_until: DateTime<Utc>,
+        valid_until: SystemTime,
     },
     /// The community issued the challenge a hidden-vetting submission binds, and it is now on
     /// the application. Carried as an answer, not only as a notice, so a join waiting on it can
@@ -364,10 +364,10 @@ impl VettingBook {
     }
 
     /// Remove and return every question unanswered for `after`.
-    pub fn expire_queries(&mut self, now: DateTime<Utc>, after: Duration) -> Vec<CommunityQuery> {
+    pub fn expire_queries(&mut self, now: SystemTime, after: Duration) -> Vec<CommunityQuery> {
         let (expired, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queries)
             .into_iter()
-            .partition(|q| now - q.sent_at >= after);
+            .partition(|q| crate::time_fmt::since(now, q.sent_at) >= after);
         self.queries = rest;
         expired
     }
@@ -377,7 +377,7 @@ impl VettingBook {
 mod tests {
     use super::*;
 
-    fn query(id: &str, community: &str, kind: QueryKind, sent_at: DateTime<Utc>) -> CommunityQuery {
+    fn query(id: &str, community: &str, kind: QueryKind, sent_at: SystemTime) -> CommunityQuery {
         CommunityQuery {
             document_id: id.into(),
             community: community.into(),
@@ -389,7 +389,7 @@ mod tests {
 
     #[test]
     fn a_reply_takes_only_the_question_it_threads_on() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut book = VettingBook::default();
         book.ask(query("q1", "did:web:a", QueryKind::VetterList, now));
         book.ask(query("q2", "did:web:a", QueryKind::VetterProfile, now));
@@ -417,7 +417,7 @@ mod tests {
 
     #[test]
     fn a_manifest_answers_every_question_about_it() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut book = VettingBook::default();
         book.ask(query("m1", "did:web:a", QueryKind::Manifest, now));
         book.ask(query("m2", "did:web:a", QueryKind::Manifest, now));
@@ -429,7 +429,7 @@ mod tests {
 
     #[test]
     fn unanswered_questions_expire_and_are_not_persisted() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut book = VettingBook::default();
         book.ask(query(
             "old",

@@ -20,7 +20,6 @@ use std::time::Duration;
 
 use affinidi_tdk::dids::{DID, PeerKeyRole};
 use async_trait::async_trait;
-use chrono::{TimeDelta, Utc};
 use dtg_credentials::{DTGCredential, IssuerScope};
 use openvtc_core::specs::witness::session;
 use openvtc_core::witness::{
@@ -29,6 +28,7 @@ use openvtc_core::witness::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::time::SystemTime;
 use trust_tasks_rs::{ErrorPayload, TrustTask};
 use vta_sdk::client::{ClientIdentity, CreateContextRequest, CreateKeyRequest, VtaClient};
 use vta_sdk::keys::KeyType;
@@ -111,7 +111,7 @@ impl TestWitness {
                 IssuerScope::Public,
                 &vrc,
                 &session_document,
-                Utc::now(),
+                SystemTime::now().into(),
                 None,
                 None,
             )
@@ -133,7 +133,7 @@ impl TestWitness {
         let mut reply = doc.respond_with(urn(), payload);
         reply.issuer = Some(self.did().to_string());
         reply.recipient = Some(sender.to_string());
-        reply.issued_at = Some(openvtc_core::time_compat::now_timestamp());
+        reply.issued_at = Some(openvtc_core::time_fmt::now_timestamp());
         sign_in_place_with(&mut reply, &holder(&self.key))
             .await
             .expect("sign the answer");
@@ -145,7 +145,7 @@ impl TestWitness {
         let mut reply: TrustTask<Value> =
             serde_json::from_value(serde_json::to_value(reply).unwrap()).unwrap();
         reply.issuer = Some(self.did().to_string());
-        reply.issued_at = Some(openvtc_core::time_compat::now_timestamp());
+        reply.issued_at = Some(openvtc_core::time_fmt::now_timestamp());
         sign_in_place_with(&mut reply, &holder(&self.key))
             .await
             .expect("sign the refusal");
@@ -310,7 +310,7 @@ impl World {
             &relationship,
             openvtc_core::dtg::relationship_issuer_scope(false),
             &counterparty,
-            Utc::now() - TimeDelta::minutes(5),
+            SystemTime::now() - Duration::from_mins(5),
             None,
         );
         vrc.sign(&v_secret, None).await.expect("sign the VRC");
@@ -332,7 +332,7 @@ impl World {
             self.community.did.clone(),
             dtg_credentials::IssuerScope::Public,
             member.to_string(),
-            Utc::now() - TimeDelta::days(1),
+            (SystemTime::now() - openvtc_core::time_fmt::days(1)).into(),
             None,
             false,
         )
@@ -469,7 +469,7 @@ async fn a_relationship_is_witnessed_through_the_vta() {
     let record = witness::WitnessRecord {
         remote_p_did: w.counterparty.clone(),
         relationship_did: w.relationship.clone(),
-        witnessed_at: Utc::now(),
+        witnessed_at: SystemTime::now(),
         witnessed: witnessed.clone(),
     };
     let (none, no_evidence) = witness::personhood_evidence([&record], &[]);

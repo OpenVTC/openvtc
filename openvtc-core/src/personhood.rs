@@ -50,9 +50,9 @@ use affinidi_tdk::{
     messaging::{ATM, profiles::ATMProfile},
     secrets_resolver::secrets::Secret,
 };
-use chrono::Utc;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::time::SystemTime;
 use uuid::Uuid;
 
 use crate::errors::OpenVTCError;
@@ -446,7 +446,7 @@ pub struct ChallengeReply {
     /// The nonce to sign against.
     pub challenge_id: Uuid,
     /// When the community stops accepting a presentation for it.
-    pub expires_at: chrono::DateTime<Utc>,
+    pub expires_at: SystemTime,
     /// The code to say out loud, derived locally from [`Self::challenge_id`].
     pub match_code: String,
 }
@@ -473,9 +473,11 @@ pub fn parse_challenge_reply(body: &Value) -> Result<ChallengeReply, OpenVTCErro
     let expires_at = payload
         .get("expiresAt")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| OpenVTCError::Config("challenge reply has no expiresAt".into()))?
-        .parse::<chrono::DateTime<Utc>>()
-        .map_err(|e| OpenVTCError::Config(format!("expiresAt is not a timestamp: {e}")))?;
+        .ok_or_else(|| OpenVTCError::Config("challenge reply has no expiresAt".into()))
+        .and_then(|s| {
+            affinidi_time::parse_rfc3339(s)
+                .map_err(|e| OpenVTCError::Config(format!("expiresAt is not a timestamp: {e}")))
+        })?;
 
     let derived = match_code(&challenge_id);
     if let Some(theirs) = payload.get("ext").and_then(match_code_from_reply)

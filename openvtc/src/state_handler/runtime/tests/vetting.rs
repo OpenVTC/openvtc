@@ -9,6 +9,7 @@
 //! then applied.
 
 use std::time::Duration;
+use std::time::SystemTime;
 
 use openvtc_core::config::account::PersonaId;
 use openvtc_core::vetting::queries::QueryKind;
@@ -64,7 +65,7 @@ fn application(rt: &mut Runtime, persona: PersonaId) -> String {
         .config
         .private
         .vetting
-        .start_application(VTC, persona, &did, chrono::Utc::now())
+        .start_application(VTC, persona, &did, SystemTime::now())
         .expect("an application")
         .id
         .clone();
@@ -566,7 +567,7 @@ fn learn_first_vtc(rt: &mut Runtime) -> String {
     let (parsed, meta) =
         openvtc_core::vetting::protocol::read_manifest(protocol, &payload).unwrap();
     let book = &mut rt.config.private.vetting;
-    let now = chrono::Utc::now();
+    let now = SystemTime::now();
     book.learn_manifest_in(&community, &parsed, Some(protocol), &meta, now);
     book.learn_mode(&community, &payload, None, now);
     community
@@ -581,12 +582,7 @@ async fn switching_path_saves_the_application_and_says_what_it_uses() {
         .config
         .private
         .vetting
-        .start_application(
-            &community,
-            persona,
-            "did:key:zApplicant",
-            chrono::Utc::now(),
-        )
+        .start_application(&community, persona, "did:key:zApplicant", SystemTime::now())
         .unwrap()
         .id
         .clone();
@@ -788,7 +784,7 @@ async fn a_profile_vetting_by_no_method_is_refused_on_its_form() {
 // ---- event mode, resend ----
 
 fn event_offer(rt: &mut Runtime, persona: PersonaId) {
-    let today = chrono::Utc::now().date_naive();
+    let today = openvtc_core::time_fmt::utc_date(SystemTime::now());
     rt.state.main_page.content_panel.vetting.event_offers = vec![EventOffer {
         community: VTC.into(),
         community_name: "VTC".into(),
@@ -931,8 +927,8 @@ async fn asking_for_a_resend_files_the_question_and_a_failed_send_forgets_it() {
 // failure path whose outcome is then applied.
 
 mod faces {
-    use chrono::Utc;
     use openvtc_core::vetting::applicant::{OpenSession, OutboundRequest, RequestState};
+    use std::time::SystemTime;
     use vta_sdk::protocols::vetting::VettingMethod;
 
     use super::*;
@@ -1002,11 +998,7 @@ mod faces {
 
     /// An application with an open session from [`VETTER`], expiring at
     /// `expires_at`.
-    fn with_session(
-        rt: &mut Runtime,
-        persona: PersonaId,
-        expires_at: chrono::DateTime<Utc>,
-    ) -> String {
+    fn with_session(rt: &mut Runtime, persona: PersonaId, expires_at: SystemTime) -> String {
         let id = application(rt, persona);
         let app = rt
             .config
@@ -1034,8 +1026,8 @@ mod faces {
             },
             eligibility: None,
             grant_status: None,
-            sent_at: Utc::now(),
-            updated_at: Utc::now(),
+            sent_at: SystemTime::now(),
+            updated_at: SystemTime::now(),
         });
         id
     }
@@ -1056,8 +1048,8 @@ mod faces {
         }
     }
 
-    fn later() -> chrono::DateTime<Utc> {
-        Utc::now() + chrono::Duration::hours(1)
+    fn later() -> SystemTime {
+        SystemTime::now() + Duration::from_hours(1)
     }
 
     // ---- choose a face (list the faces) ----
@@ -1484,7 +1476,7 @@ mod faces {
         let (mut rt, _h) = runtime().await;
         connect(&mut rt);
         let persona = fixtures::persona_with_keys(&mut rt, "did:key:zApplicant").await;
-        let id = with_session(&mut rt, persona, Utc::now() - chrono::Duration::minutes(1));
+        let id = with_session(&mut rt, persona, SystemTime::now() - Duration::from_mins(1));
         card(&mut rt, &id, None);
 
         act(&mut rt, VettingAction::Submit).await;
@@ -1641,7 +1633,7 @@ fn desk_request(rt: &mut Runtime, persona: PersonaId) -> String {
     )
     .expect("a request");
     let request_id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now();
+    let now = SystemTime::now();
     rt.config.private.vetting.desk.push(DeskEntry {
         request_id: request_id.clone(),
         request_document_id: uuid::Uuid::new_v4().to_string(),
@@ -1890,7 +1882,7 @@ fn card_received(rt: &mut Runtime, request_id: &str, vetter: &str) {
         &serde_json::json!({}),
     )
     .expect("a session document");
-    let now = chrono::Utc::now();
+    let now = SystemTime::now();
     let entry = rt
         .config
         .private
@@ -1904,7 +1896,7 @@ fn card_received(rt: &mut Runtime, request_id: &str, vetter: &str) {
             method: vta_sdk::protocols::vetting::VettingMethod::PriorAcquaintance,
             required_claims: Vec::new(),
             optional_claims: Vec::new(),
-            expires_at: now + chrono::Duration::hours(1),
+            expires_at: now + Duration::from_hours(1),
             match_code: "1234".into(),
             document: Some(Box::new(serde_json::to_value(&document).unwrap())),
         },
@@ -2160,7 +2152,7 @@ async fn declining_saves_and_sends_and_a_failed_send_reopens_the_request() {
 /// A statement `persona` signed about [`APPLICANT`], on record. Returns its id.
 fn issued_statement(rt: &mut Runtime, persona: PersonaId) -> String {
     let id = format!("urn:uuid:{}", uuid::Uuid::new_v4());
-    let now = chrono::Utc::now();
+    let now = SystemTime::now();
     rt.config
         .private
         .vetting
@@ -2173,7 +2165,7 @@ fn issued_statement(rt: &mut Runtime, persona: PersonaId) -> String {
             persona,
             method: vta_sdk::protocols::vetting::VettingMethod::InPerson,
             issued_at: now,
-            valid_until: now + chrono::Duration::days(365),
+            valid_until: now + openvtc_core::time_fmt::days(365),
             withdrawal: None,
         });
     rt.state.main_page.sync_from_config(&rt.config);
@@ -2273,7 +2265,7 @@ async fn withdrawing_saves_and_sends_and_a_failed_send_puts_it_back() {
 
 /// A live vetter grant from [`VTC`] for `persona`.
 fn vetter_grant(rt: &mut Runtime, persona: PersonaId) {
-    let now = chrono::Utc::now();
+    let now = SystemTime::now();
     rt.config
         .private
         .vetting
@@ -2282,7 +2274,7 @@ fn vetter_grant(rt: &mut Runtime, persona: PersonaId) {
             community: VTC.into(),
             persona,
             credential_id: None,
-            valid_until: Some(now + chrono::Duration::days(90)),
+            valid_until: Some(now + openvtc_core::time_fmt::days(90)),
             received_at: now,
             credential: serde_json::json!({}),
         });
@@ -2312,7 +2304,7 @@ async fn opening_the_desk_asks_each_stale_community_how_it_vets() {
     assert!(matches!(page(&rt).mode, VettingMode::List));
     assert_eq!(manifests_asked(&rt), 1);
     let book = &rt.config.private.vetting;
-    assert!(book.manifest_recently_asked(VTC, chrono::Utc::now()));
+    assert!(book.manifest_recently_asked(VTC, SystemTime::now()));
     assert_eq!(
         book.vetter_refresh_failures, 0,
         "a send that went resets the count"
@@ -2345,7 +2337,7 @@ async fn opening_the_desk_without_keys_counts_the_failed_ask_and_asks_again_soon
     assert_eq!(manifests_asked(&rt), 0);
     let book = &rt.config.private.vetting;
     assert!(
-        !book.manifest_recently_asked(VTC, chrono::Utc::now()),
+        !book.manifest_recently_asked(VTC, SystemTime::now()),
         "an unsent question holds nothing back"
     );
     assert_eq!(book.vetter_refresh_failures, 1);
@@ -2420,7 +2412,7 @@ fn rebound_engine(rt: &mut Runtime, persona: PersonaId) {
     held.last_refusal = Some(HiddenRefusal {
         what: "your hidden-vetting credential".into(),
         code: "vtc/vetting/vetters/pcs-root:identifierRebound".into(),
-        at: chrono::Utc::now(),
+        at: SystemTime::now(),
     });
     rt.config.private.vetting.hidden_vetter.push(held);
 }
@@ -2440,7 +2432,7 @@ async fn refreshing_the_vetter_side_asks_which_key_a_rebound_community_holds() {
     assert!(key_check_started(&rt));
     assert!(asked(&rt, QueryKind::PcsBinding));
     assert!(
-        !rt.config.private.vetting.hidden_vetter[0].binding_read_due(chrono::Utc::now()),
+        !rt.config.private.vetting.hidden_vetter[0].binding_read_due(SystemTime::now()),
         "asked: not again until the re-ask interval"
     );
     assert!(rt.save.is_pending());
@@ -2460,7 +2452,7 @@ async fn a_binding_question_without_keys_says_so_and_is_unfiled() {
     // the time it was asked, so it is not asked again before the re-ask
     // interval.
     assert!(!asked(&rt, QueryKind::PcsBinding));
-    assert!(!rt.config.private.vetting.hidden_vetter[0].binding_read_due(chrono::Utc::now()));
+    assert!(!rt.config.private.vetting.hidden_vetter[0].binding_read_due(SystemTime::now()));
     assert!(rt.save.is_pending());
     let s = status(&rt);
     assert_eq!(s.severity, Severity::Error);
@@ -2483,14 +2475,7 @@ async fn a_binding_question_without_keys_says_so_and_is_unfiled() {
 // ============================================================================
 
 fn ticket(rt: &mut Runtime, persona: PersonaId) -> Ticket {
-    let ticket = Ticket::issue(
-        VTC,
-        persona,
-        vec![],
-        1,
-        DEFAULT_VALIDITY,
-        chrono::Utc::now(),
-    );
+    let ticket = Ticket::issue(VTC, persona, vec![], 1, DEFAULT_VALIDITY, SystemTime::now());
     rt.config.private.vetting.tickets.push(ticket.clone());
     rt.state.main_page.sync_from_config(&rt.config);
     ticket
@@ -2558,7 +2543,7 @@ fn mode_failed(rt: &Runtime) -> bool {
         .private
         .vetting
         .vetter_mode(VTC)
-        .failed_since(chrono::Utc::now() - chrono::Duration::minutes(1))
+        .failed_since(SystemTime::now() - Duration::from_mins(1))
         .is_some()
 }
 
@@ -2571,7 +2556,7 @@ async fn a_ticket_while_another_waits_on_its_answer_says_so() {
         Some(crate::state_handler::main_page::content::PendingTicket {
             membership: membership(persona),
             uses: 1,
-            asked_at: chrono::Utc::now(),
+            asked_at: SystemTime::now(),
         });
 
     act(&mut rt, VettingAction::Submit).await;
@@ -2617,7 +2602,7 @@ async fn a_ticket_while_busy_asks_nothing() {
         !rt.config
             .private
             .vetting
-            .manifest_recently_asked(VTC, chrono::Utc::now())
+            .manifest_recently_asked(VTC, SystemTime::now())
     );
     assert!(page(&rt).pending_ticket.is_none());
 }
@@ -2695,6 +2680,7 @@ mod hidden {
     use openvtc_core::vetting::hidden::{Due, HiddenParams, SUITE};
     use openvtc_core::vetting::pcs_vta::PcsError;
     use openvtc_core::vetting::wire::pcs::{RootRequest, TokensRequest};
+    use std::time::SystemTime;
 
     fn params() -> HiddenParams {
         HiddenParams {
@@ -2733,12 +2719,12 @@ mod hidden {
 
     /// A live vetter grant from [`VTC`] for `persona`.
     fn grant(rt: &mut Runtime, persona: PersonaId) {
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         rt.config.private.vetting.vetter_grants.push(VetterGrant {
             community: VTC.into(),
             persona,
             credential_id: None,
-            valid_until: Some(now + chrono::Duration::days(90)),
+            valid_until: Some(now + openvtc_core::time_fmt::days(90)),
             received_at: now,
             credential: serde_json::Value::Null,
         });
@@ -2826,7 +2812,7 @@ mod hidden {
     fn reads_as_hidden(rt: &mut Runtime) {
         use openvtc_core::vetting::book::KnownCommunity;
         use openvtc_core::vetting::mode::{ModeRead, VetterMode};
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         rt.config.private.vetting.communities.push(KnownCommunity {
             community: VTC.into(),
             branding: Default::default(),
@@ -2847,7 +2833,7 @@ mod hidden {
         rt.config.private.vetting.hidden_vetter[0].last_refusal = Some(HiddenRefusal {
             what: "enrol".into(),
             code: "vtc/pcs:identifierRebound".into(),
-            at: chrono::Utc::now(),
+            at: SystemTime::now(),
         });
     }
 
@@ -3172,7 +3158,7 @@ mod hidden {
         let book = &mut rt.config.private.vetting;
         book.pcs_inbox.push(item.clone());
         book.pcs_failures = 3;
-        book.pcs_retry_at = Some(chrono::Utc::now());
+        book.pcs_retry_at = Some(SystemTime::now());
 
         answered(
             &mut rt,
@@ -3324,7 +3310,7 @@ mod hidden {
     /// A request on the desk, accepted, its card not in yet.
     fn desk_request(rt: &mut Runtime, persona: PersonaId) -> String {
         use openvtc_core::vetting::vetter::{DeskEntry, DeskState};
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         let request = request::v0_1::Payload::try_from(
             request::v0_1::Payload::builder()
                 .community(VTC)
@@ -3419,7 +3405,7 @@ mod hidden {
         let persona = fixtures::persona_with_keys(&mut rt, "did:key:zVetter").await;
         engine(&mut rt, persona);
         rebound(&mut rt);
-        assert!(rt.config.private.vetting.hidden_vetter[0].recheck_key(chrono::Utc::now()));
+        assert!(rt.config.private.vetting.hidden_vetter[0].recheck_key(SystemTime::now()));
 
         answered(
             &mut rt,

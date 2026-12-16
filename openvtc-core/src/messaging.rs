@@ -476,7 +476,7 @@ pub fn handle_join_submit_receipt(
     // the VTC's, which is what makes this join askable-about later.
     record.confirm_request_id(body.request_id);
     // The receipt is the VTC's acknowledgement that the submit arrived.
-    record.mark_acknowledged(chrono::Utc::now());
+    record.mark_acknowledged(SystemTime::now());
     info!(
         vtc = %from_did,
         vtc_request_id = %body.request_id,
@@ -600,7 +600,7 @@ fn trust_task_reply_payload(body: &Value) -> Value {
 fn record_credential_delivery(
     record: &mut crate::config::account::CommunityRecord,
     body: &JoinRequestStatusResponseBody,
-    now: chrono::DateTime<chrono::Utc>,
+    now: SystemTime,
 ) -> bool {
     use crate::config::account::{CredentialDelivery, CredentialResendAnswer};
     use vta_sdk::protocols::join_requests::CredentialResend;
@@ -612,7 +612,7 @@ fn record_credential_delivery(
     let last_answer = match body.credential_resend {
         Some(CredentialResend::Queued) => Some(CredentialResendAnswer::Queued { at: now }),
         Some(CredentialResend::RateLimited) => Some(CredentialResendAnswer::RateLimited {
-            retry_after: body.retry_after.map(crate::time_compat::from_system),
+            retry_after: body.retry_after,
         }),
         Some(CredentialResend::NotNeeded) => Some(CredentialResendAnswer::NotNeeded),
         None => previous.as_ref().and_then(|d| d.last_answer.clone()),
@@ -694,7 +694,7 @@ pub fn handle_join_status_response(
             // Not `activate`: the membership becomes Active when its credential
             // arrives and verifies, which is also what closes the join and
             // sends our reciprocal VMC.
-            let now = chrono::Utc::now();
+            let now = SystemTime::now();
             // Both stamps: `receipt_at` says the VTC answered at all, and
             // `approved_at` says it decided in our favour — which is what lets
             // a lost credential read as a delivery problem rather than a
@@ -720,7 +720,7 @@ pub fn handle_join_status_response(
                 code: body.code.clone(),
                 reason: body.reason.clone(),
                 decided_by: None,
-                decided_at: body.decided_at.map(crate::time_compat::from_system),
+                decided_at: body.decided_at,
                 disposition: None,
             });
             info!(
@@ -748,7 +748,7 @@ pub fn handle_join_status_response(
             // "More info required" — stays Pending (still raises actions-required);
             // evaluating `needs` / presenting the DCQL is deferred to D4. The VTC
             // responded, so the submit was acknowledged (not dropped).
-            let changed = record.mark_acknowledged(chrono::Utc::now());
+            let changed = record.mark_acknowledged(SystemTime::now());
             info!(
                 vtc = %from_did,
                 needs = ?body.needs,
@@ -762,7 +762,7 @@ pub fn handle_join_status_response(
         "pending" => {
             // Still undecided, but the VTC knows the request — so the submit
             // arrived, and the "no response" warning no longer applies.
-            let changed = record.mark_acknowledged(chrono::Utc::now());
+            let changed = record.mark_acknowledged(SystemTime::now());
             debug!(vtc = %from_did, "status-response: still pending at the VTC");
             StatusOutcome {
                 changed,
@@ -820,7 +820,7 @@ pub fn handle_join_verdict(
         VerdictEffect::Allow => {
             // Not `activate`: only the verified membership credential admits.
             let changed = record.confirm_request_id(body.request_id)
-                | record.mark_acknowledged(chrono::Utc::now());
+                | record.mark_acknowledged(SystemTime::now());
             info!(vtc = %from_did, "join allowed by VTC — awaiting the membership credential");
             StatusOutcome {
                 changed,
@@ -835,7 +835,7 @@ pub fn handle_join_verdict(
             // decision evidence (issue #240). No decision time on the verdict
             // wire, so `decided_at` stays absent here.
             record.confirm_request_id(body.request_id);
-            record.mark_acknowledged(chrono::Utc::now());
+            record.mark_acknowledged(SystemTime::now());
             record.reject(DecisionEvidence {
                 code: body.verdict.with.code.clone(),
                 reason: body.verdict.with.reason.clone(),
@@ -865,7 +865,7 @@ pub fn handle_join_verdict(
             // no handle to ask about it with — the answer arrives only if the
             // VTC volunteers it.
             let changed = record.confirm_request_id(body.request_id)
-                | record.mark_acknowledged(chrono::Utc::now());
+                | record.mark_acknowledged(SystemTime::now());
             info!(
                 vtc = %from_did,
                 queue = body.verdict.with.queue.as_deref().unwrap_or(""),
@@ -881,7 +881,7 @@ pub fn handle_join_verdict(
             // stays Pending. Adopt its request id for the same reason `Refer`
             // does: this join outlives the exchange that produced it.
             let changed = record.confirm_request_id(body.request_id)
-                | record.mark_acknowledged(chrono::Utc::now());
+                | record.mark_acknowledged(SystemTime::now());
             info!(
                 vtc = %from_did,
                 needs = ?body.verdict.with.needs,
@@ -1192,7 +1192,7 @@ pub fn handle_join_trust_task_error(
         // failure. Surface it, but keep the join recoverable (stays Pending) so a
         // corrected retry can still succeed. The VTC did respond, so the submit
         // was acknowledged (not silently dropped).
-        let changed = record.mark_acknowledged(chrono::Utc::now());
+        let changed = record.mark_acknowledged(SystemTime::now());
         warn!(
             vtc = %from_did,
             code = %code,
@@ -1257,7 +1257,7 @@ pub async fn verify_removal_notice(
     account: &Account,
     resolver: &affinidi_did_resolver_cache_sdk::DIDCacheClient,
     seen: &mut crate::operational::SeenDocuments,
-    now: chrono::DateTime<chrono::Utc>,
+    now: SystemTime,
 ) -> Result<VerifiedRemovalNotice, RemovalNoticeError> {
     let ours: Vec<&str> = account.personas.values().map(|p| p.did.as_str()).collect();
     let verified = crate::operational::verify_operational(
@@ -1287,7 +1287,7 @@ pub fn bind_removal_notice(
     account: &Account,
     seen: &mut crate::operational::SeenDocuments,
     verified: Result<crate::operational::VerifiedOperational, crate::operational::OperationalError>,
-    now: chrono::DateTime<chrono::Utc>,
+    now: SystemTime,
 ) -> Result<VerifiedRemovalNotice, RemovalNoticeError> {
     let document = &message.body;
     let body: RemovalNoticeBody = document
@@ -1368,9 +1368,7 @@ pub fn handle_member_removal_notice(
     }
     // `decided_at` is RFC 3339 on the wire; keep the rest of the evidence even if
     // it fails to parse rather than dropping the whole notice.
-    let decided_at = chrono::DateTime::parse_from_rfc3339(&body.decided_at)
-        .map(|d| d.with_timezone(&chrono::Utc))
-        .ok();
+    let decided_at = affinidi_time::parse_rfc3339(&body.decided_at).ok();
     let code = match body.code {
         RemovalCode::AdminRemoved => "adminRemoved",
         RemovalCode::Purged => "purged",
@@ -1605,7 +1603,7 @@ pub fn handle_credential_issue(
         crate::config::account::CommunityStatus::Pending { request_id }
             if kind.activates_membership() =>
         {
-            record.activate(chrono::Utc::now());
+            record.activate(SystemTime::now());
             Some((persona_id, request_id))
         }
         _ => None,
@@ -1756,7 +1754,7 @@ pub async fn verify_vrc_proof(tdk: &TDK, vrc: &DTGCredential) -> Result<(), Stri
 pub async fn verify_inbound_vrc(
     tdk: &TDK,
     vrc: &DTGCredential,
-    now: chrono::DateTime<chrono::Utc>,
+    now: SystemTime,
 ) -> Result<(), String> {
     use crate::issued_credential::{IssuedCredentialError, check_status, check_validity_window};
 
@@ -1791,10 +1789,7 @@ pub async fn verify_inbound_vrc(
 /// # Errors
 ///
 /// What is wrong with its window.
-pub fn vrc_in_validity_window(
-    vrc: &DTGCredential,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Result<(), String> {
+pub fn vrc_in_validity_window(vrc: &DTGCredential, now: SystemTime) -> Result<(), String> {
     let document =
         serde_json::to_value(vrc).map_err(|e| format!("the credential could not be read: {e}"))?;
     crate::issued_credential::check_validity_window(&document, now).map_err(|e| e.to_string())
@@ -1941,6 +1936,7 @@ pub fn create_finalize_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
     // Asserted on throughout, but not named by the handlers themselves:
     // they go through `CommunityRecord`'s transitions rather than assigning a
     // status directly.
@@ -2170,7 +2166,7 @@ mod tests {
     // --- join submit-receipt reconciliation ---
 
     use crate::config::account::{Account, CommunityRecord, PersonaId, PersonaRecord};
-    use chrono::Utc;
+    use std::time::SystemTime;
     use vta_sdk::protocols::credential_exchange::ISSUE as CREDENTIAL_ISSUE_TYPE;
     use vta_sdk::protocols::join_requests::{
         JOIN_REQUEST_STATUS_RESPONSE_TYPE, JOIN_REQUEST_SUBMIT_RECEIPT_TYPE,
@@ -2191,7 +2187,7 @@ mod tests {
             "openvtc/x".to_string(),
             PersonaId::new(),
             placeholder,
-            Utc::now(),
+            SystemTime::now(),
         ));
         acct
     }
@@ -2429,7 +2425,7 @@ mod tests {
         // renew rescue read.
         assert!(rec.approved_at.is_some());
         assert!(rec.approved_awaiting_credential() && rec.can_renew());
-        assert!(!rec.pending_unacknowledged(chrono::Utc::now() + chrono::TimeDelta::days(1)));
+        assert!(!rec.pending_unacknowledged(SystemTime::now() + crate::time_fmt::days(1)));
 
         // A repeat poll changes nothing.
         let again =
@@ -2494,7 +2490,7 @@ mod tests {
             vtc,
         );
         let expected = Some(CredentialResendAnswer::RateLimited {
-            retry_after: Some(retry.parse().unwrap()),
+            retry_after: Some(affinidi_time::parse_rfc3339(retry).unwrap()),
         });
         assert_eq!(
             only(&acct, vtc)
@@ -2704,7 +2700,7 @@ mod tests {
             "type": vta_sdk::protocols::members::MEMBER_REMOVAL_NOTICE_TYPE,
             "issuer": vtc,
             "recipient": persona,
-            "issuedAt": Utc::now().to_rfc3339(),
+            "issuedAt": crate::time_fmt::rfc3339_offset(SystemTime::now()),
             "payload": {
                 "did": persona,
                 "code": "adminRemoved",
@@ -2750,7 +2746,8 @@ mod tests {
         let auth = |doc| sign_for(doc, &signers, Purpose::Authentication);
         macro_rules! run {
             ($m:expr, $from:expr) => {
-                verify_removal_notice(&$m, &$from, &acct, &resolver, &mut seen, Utc::now()).await
+                verify_removal_notice(&$m, &$from, &acct, &resolver, &mut seen, SystemTime::now())
+                    .await
             };
         }
 
@@ -2850,8 +2847,9 @@ mod tests {
 
         // Too old for the delivery window: refused.
         let mut stale = notice_document(&vtc, persona);
-        stale["issuedAt"] =
-            serde_json::json!((Utc::now() - chrono::TimeDelta::days(40)).to_rfc3339());
+        stale["issuedAt"] = serde_json::json!(crate::time_fmt::rfc3339_offset(
+            SystemTime::now() - crate::time_fmt::days(40)
+        ));
         let stale = auth(stale).await;
         assert_eq!(
             run!(notice_message(&vtc, stale), vtc).unwrap_err(),
@@ -2867,7 +2865,10 @@ mod tests {
         let vtc = "did:webvh:example:vtc";
         let persona = "did:webvh:example:persona";
         let mut acct = account_with_persona(vtc, persona);
-        acct.memberships_mut().next().unwrap().activate(Utc::now());
+        acct.memberships_mut()
+            .next()
+            .unwrap()
+            .activate(SystemTime::now());
 
         let out = handle_member_removal_notice(
             &mut acct,
@@ -2907,7 +2908,10 @@ mod tests {
         let vtc = "did:webvh:example:vtc";
         let persona = "did:webvh:example:persona";
         let mut acct = account_with_persona(vtc, persona);
-        acct.memberships_mut().next().unwrap().activate(Utc::now());
+        acct.memberships_mut()
+            .next()
+            .unwrap()
+            .activate(SystemTime::now());
 
         handle_member_removal_notice(
             &mut acct,
@@ -2933,7 +2937,10 @@ mod tests {
     fn removal_notice_for_unknown_persona_is_ignored() {
         let vtc = "did:webvh:example:vtc";
         let mut acct = account_with_persona(vtc, "did:webvh:example:persona");
-        acct.memberships_mut().next().unwrap().activate(Utc::now());
+        acct.memberships_mut()
+            .next()
+            .unwrap()
+            .activate(SystemTime::now());
 
         let out = handle_member_removal_notice(
             &mut acct,
@@ -3255,7 +3262,7 @@ mod tests {
             "openvtc/x".into(),
             pa,
             rid_a,
-            Utc::now(),
+            SystemTime::now(),
         ));
         acct.add_membership(CommunityRecord::new_pending(
             vtc.into(),
@@ -3263,7 +3270,7 @@ mod tests {
             "openvtc/x".into(),
             pb,
             rid_b,
-            Utc::now(),
+            SystemTime::now(),
         ));
 
         let out = handle_join_verdict(
@@ -3643,7 +3650,7 @@ mod tests {
         let vtc_request_id = Uuid::new_v4();
         let mut acct = pending_account(vtc, placeholder);
         assert_eq!(
-            acct.pollable_pending(Utc::now())[0].request_id,
+            acct.pollable_pending(SystemTime::now())[0].request_id,
             None,
             "unconfirmed: the poll goes out id-less"
         );
@@ -3668,15 +3675,13 @@ mod tests {
         assert!(rec.approved_awaiting_credential());
         assert!(
             rec.wants_credential_resend(
-                Utc::now()
-                    + chrono::TimeDelta::seconds(
-                        crate::config::account::CREDENTIAL_RESEND_GRACE_SECS + 1
-                    )
+                SystemTime::now()
+                    + Duration::from_secs(crate::config::account::CREDENTIAL_RESEND_GRACE_SECS + 1)
             ),
             "a later poll asks for the credentials that never arrived"
         );
         assert_eq!(
-            acct.pollable_pending(Utc::now())[0].request_id,
+            acct.pollable_pending(SystemTime::now())[0].request_id,
             Some(vtc_request_id),
             "and quotes the community's id from now on"
         );
@@ -3721,7 +3726,7 @@ mod tests {
                 key_refs: Vec::new(),
                 mediator_did: None,
                 origin_context_id: String::new(),
-                created_at: Utc::now(),
+                created_at: SystemTime::now(),
                 label: None,
             },
         );
@@ -3731,7 +3736,7 @@ mod tests {
             "openvtc/y".to_string(),
             bob_id,
             Uuid::new_v4(),
-            Utc::now(),
+            SystemTime::now(),
         ));
         let to = |m: Message, who: Option<&str>| Message {
             to: who.map(|d| vec![d.to_string()]),
@@ -3783,7 +3788,7 @@ mod tests {
                 key_refs: Vec::new(),
                 mediator_did: None,
                 origin_context_id: String::new(),
-                created_at: Utc::now(),
+                created_at: SystemTime::now(),
                 label: None,
             },
         );
@@ -3793,7 +3798,7 @@ mod tests {
             "openvtc/x".to_string(),
             pid,
             Uuid::new_v4(),
-            Utc::now(),
+            SystemTime::now(),
         ));
         acct
     }
@@ -4141,11 +4146,11 @@ mod tests {
                 let rec = acct.memberships_mut().next().unwrap();
                 match end {
                     "left" => {
-                        rec.activate(Utc::now());
+                        rec.activate(SystemTime::now());
                         rec.leave();
                     }
                     "removed" => {
-                        rec.activate(Utc::now());
+                        rec.activate(SystemTime::now());
                         rec.remove(DecisionEvidence::default());
                     }
                     "rejected" => rec.reject(DecisionEvidence::default()),
@@ -4326,7 +4331,7 @@ mod tests {
             our_did: Arc::new("did:webvh:example:us".to_string()),
             remote_did: Arc::new(remote_r.to_string()),
             remote_p_did: Arc::new(remote_p.to_string()),
-            created: Utc::now(),
+            created: SystemTime::now(),
             state,
             our_persona: None,
             needs_reestablishment: false,
@@ -4346,7 +4351,7 @@ mod tests {
             dtg_credentials::IssuerScope::Pairwise,
             // The DID `relationship()` says we use.
             "did:webvh:example:us".to_string(),
-            Utc::now(),
+            SystemTime::now().into(),
             None,
         )
     }
@@ -4364,7 +4369,7 @@ mod tests {
             sender.to_string(),
             dtg_credentials::IssuerScope::Pairwise,
             "did:webvh:example:someone-else".to_string(),
-            Utc::now(),
+            SystemTime::now().into(),
             None,
         );
         let err = vet_vrc_issued(&rels, &Tasks::default(), &vrc, &from, None)
@@ -4386,7 +4391,7 @@ mod tests {
             DID::generate_did_key(KeyType::Ed25519).expect("did:key generates");
         let mut vrc = unsigned_vrc(&issuer_did);
         vrc.sign(&issuer_secret, None).await.expect("signs");
-        verify_inbound_vrc(&tdk, &vrc, Utc::now())
+        verify_inbound_vrc(&tdk, &vrc, SystemTime::now())
             .await
             .expect("a current, signed VRC with no status passes");
     }
@@ -4398,13 +4403,13 @@ mod tests {
         let tdk = test_tdk().await;
         let (issuer_did, issuer_secret) =
             DID::generate_did_key(KeyType::Ed25519).expect("did:key generates");
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut expired = DTGCredential::new_vrc(
             issuer_did.clone(),
             dtg_credentials::IssuerScope::Pairwise,
             "did:webvh:example:us".to_string(),
-            now - chrono::TimeDelta::days(30),
-            Some(now - chrono::TimeDelta::days(1)),
+            (now - crate::time_fmt::days(30)).into(),
+            Some((now - crate::time_fmt::days(1)).into()),
         );
         expired.sign(&issuer_secret, None).await.expect("signs");
         let err = verify_inbound_vrc(&tdk, &expired, now).await.unwrap_err();
@@ -4415,7 +4420,7 @@ mod tests {
             issuer_did,
             dtg_credentials::IssuerScope::Pairwise,
             "did:webvh:example:us".to_string(),
-            now + chrono::TimeDelta::days(30),
+            (now + crate::time_fmt::days(30)).into(),
             None,
         );
         future.sign(&issuer_secret, None).await.expect("signs");
@@ -4438,7 +4443,7 @@ mod tests {
             "statusListCredential": "https://127.0.0.1:1/status/revocation",
         }));
         vrc.sign(&issuer_secret, None).await.expect("signs");
-        let err = verify_inbound_vrc(&tdk, &vrc, Utc::now())
+        let err = verify_inbound_vrc(&tdk, &vrc, SystemTime::now())
             .await
             .unwrap_err();
         assert!(

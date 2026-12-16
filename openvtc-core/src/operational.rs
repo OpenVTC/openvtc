@@ -42,14 +42,14 @@
 use std::collections::BTreeMap;
 
 use affinidi_did_resolver_cache_sdk::DIDCacheClient;
-use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::time::{Duration, SystemTime};
 
 use crate::proof_check::{self, ProofError, Purpose};
 
 /// Clock skew allowed on `issuedAt`.
-pub const ISSUED_AT_SKEW: TimeDelta = TimeDelta::minutes(5);
+pub const ISSUED_AT_SKEW: Duration = Duration::from_mins(5);
 
 /// The longest document id accepted.
 pub const MAX_DOCUMENT_ID_CHARS: usize = 256;
@@ -86,10 +86,10 @@ impl OperationalKind {
 
     /// The oldest an `issuedAt` may be.
     #[must_use]
-    pub fn max_age(self) -> TimeDelta {
+    pub fn max_age(self) -> Duration {
         match self {
-            OperationalKind::RemovalNotice => TimeDelta::days(30) + TimeDelta::days(1),
-            OperationalKind::CommunityAnswer => TimeDelta::days(1),
+            OperationalKind::RemovalNotice => crate::time_fmt::days(30) + crate::time_fmt::days(1),
+            OperationalKind::CommunityAnswer => crate::time_fmt::days(1),
         }
     }
 }
@@ -156,8 +156,8 @@ pub enum OperationalError {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SeenDocuments {
     /// issuer → id → when it may be forgotten.
-    #[serde(default)]
-    entries: BTreeMap<String, BTreeMap<String, DateTime<Utc>>>,
+    #[serde(default, with = "crate::time_fmt::serde_rfc3339_nested_map")]
+    entries: BTreeMap<String, BTreeMap<String, SystemTime>>,
     /// Bumped on every change, so a caller can tell the set needs saving.
     #[serde(skip)]
     revision: u64,
@@ -179,7 +179,7 @@ impl SeenDocuments {
 
     /// Whether `issuer` already sent a document `id` (not yet forgotten).
     #[must_use]
-    pub fn contains(&self, issuer: &str, id: &str, now: DateTime<Utc>) -> bool {
+    pub fn contains(&self, issuer: &str, id: &str, now: SystemTime) -> bool {
         self.entries
             .get(issuer)
             .and_then(|ids| ids.get(id))
@@ -187,7 +187,7 @@ impl SeenDocuments {
     }
 
     /// Drop entries whose window has passed — and only those.
-    fn prune(&mut self, now: DateTime<Utc>) {
+    fn prune(&mut self, now: SystemTime) {
         let before: usize = self.entries.values().map(BTreeMap::len).sum();
         for ids in self.entries.values_mut() {
             ids.retain(|_, until| *until > now);
@@ -204,17 +204,11 @@ impl SeenDocuments {
     /// # Errors
     ///
     /// [`OperationalError::Replayed`] or [`OperationalError::QuotaExceeded`].
-    pub fn check(
-        &self,
-        issuer: &str,
-        id: &str,
-        now: DateTime<Utc>,
-    ) -> Result<(), OperationalError> {
+    pub fn check(&self, issuer: &str, id: &str, now: SystemTime) -> Result<(), OperationalError> {
         if self.contains(issuer, id, now) {
             return Err(OperationalError::Replayed);
         }
-        let live =
-            |ids: &BTreeMap<String, DateTime<Utc>>| ids.values().filter(|u| **u > now).count();
+        let live = |ids: &BTreeMap<String, SystemTime>| ids.values().filter(|u| **u > now).count();
         match self.entries.get(issuer) {
             Some(ids) if live(ids) >= MAX_SEEN_PER_ISSUER => Err(OperationalError::QuotaExceeded),
             None if self.entries.values().filter(|ids| live(ids) > 0).count()
@@ -237,8 +231,8 @@ impl SeenDocuments {
         &mut self,
         issuer: &str,
         id: &str,
-        forget_after: DateTime<Utc>,
-        now: DateTime<Utc>,
+        forget_after: SystemTime,
+        now: SystemTime,
     ) -> Result<(), OperationalError> {
         self.prune(now);
         self.check(issuer, id, now)?;
@@ -259,7 +253,7 @@ pub struct VerifiedOperational {
     issuer: String,
     id: String,
     recipient: String,
-    forget_after: DateTime<Utc>,
+    forget_after: SystemTime,
 }
 
 impl VerifiedOperational {
@@ -275,7 +269,7 @@ impl VerifiedOperational {
     /// # Errors
     ///
     /// As [`SeenDocuments::check`].
-    pub fn check(&self, seen: &SeenDocuments, now: DateTime<Utc>) -> Result<(), OperationalError> {
+    pub fn check(&self, seen: &SeenDocuments, now: SystemTime) -> Result<(), OperationalError> {
         seen.check(&self.issuer, &self.id, now)
     }
 
@@ -284,11 +278,7 @@ impl VerifiedOperational {
     /// # Errors
     ///
     /// As [`SeenDocuments::record`].
-    pub fn commit(
-        self,
-        seen: &mut SeenDocuments,
-        now: DateTime<Utc>,
-    ) -> Result<(), OperationalError> {
+    pub fn commit(self, seen: &mut SeenDocuments, now: SystemTime) -> Result<(), OperationalError> {
         seen.record(&self.issuer, &self.id, self.forget_after, now)
     }
 }
@@ -308,7 +298,7 @@ pub async fn verify_operational(
     typ: &str,
     resolver: &DIDCacheClient,
     seen: &SeenDocuments,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> Result<VerifiedOperational, OperationalError> {
     let verified = check_envelope(document, sender, our_dids, typ, seen, now)?;
     proof_check::verify_signed(document, sender, resolver, &[Purpose::Authentication]).await?;
@@ -327,7 +317,7 @@ pub fn verify_operational_with(
     our_dids: &[&str],
     typ: &str,
     seen: &SeenDocuments,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> Result<VerifiedOperational, OperationalError> {
     let verified = check_envelope(document, sender, our_dids, typ, seen, now)?;
     proof_check::verify_proofs(document, sender, sender_doc, &[Purpose::Authentication])?;
@@ -341,7 +331,7 @@ fn check_envelope(
     our_dids: &[&str],
     typ: &str,
     seen: &SeenDocuments,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> Result<VerifiedOperational, OperationalError> {
     let obj = document.as_object().ok_or(OperationalError::NotADocument)?;
     if !obj.contains_key("payload") {
@@ -401,11 +391,10 @@ fn check_envelope(
     })
 }
 
-fn timestamp(value: Option<&Value>) -> Option<DateTime<Utc>> {
+fn timestamp(value: Option<&Value>) -> Option<SystemTime> {
     value
         .and_then(Value::as_str)
-        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-        .map(|t| t.with_timezone(&Utc))
+        .and_then(|s| affinidi_time::parse_rfc3339(s).ok())
 }
 
 /// Test fixtures: an operational document signed as a community signs one.
@@ -425,7 +414,7 @@ pub(crate) mod test_support {
             "type": TEST_TYPE,
             "issuer": issuer,
             "recipient": recipient,
-            "issuedAt": Utc::now().to_rfc3339(),
+            "issuedAt": crate::time_fmt::rfc3339_offset(SystemTime::now()),
             "payload": payload,
         })
     }
@@ -464,7 +453,7 @@ mod tests {
         doc: &affinidi_tdk::did_common::Document,
         seen: &SeenDocuments,
     ) -> Result<VerifiedOperational, OperationalError> {
-        verify_operational_with(d, VTC, doc, &[ME], TEST_TYPE, seen, Utc::now())
+        verify_operational_with(d, VTC, doc, &[ME], TEST_TYPE, seen, SystemTime::now())
     }
 
     #[tokio::test]
@@ -478,7 +467,7 @@ mod tests {
         assert!(seen.is_empty());
         assert!(verify(&d, &doc, &seen).is_ok());
         let rev = seen.revision();
-        v.commit(&mut seen, Utc::now()).unwrap();
+        v.commit(&mut seen, SystemTime::now()).unwrap();
         assert_ne!(seen.revision(), rev, "a commit is a change to persist");
         assert_eq!(verify(&d, &doc, &seen), Err(OperationalError::Replayed));
     }
@@ -501,7 +490,7 @@ mod tests {
             &[ME],
             vta_sdk::protocols::members::MEMBER_REMOVAL_NOTICE_TYPE,
             &seen,
-            Utc::now(),
+            SystemTime::now(),
         );
         assert_eq!(as_notice, Err(OperationalError::WrongType));
 
@@ -572,12 +561,16 @@ mod tests {
         );
 
         let mut old = document(VTC, ME, json!({}));
-        old["issuedAt"] = json!((Utc::now() - TimeDelta::days(2)).to_rfc3339());
+        old["issuedAt"] = json!(crate::time_fmt::rfc3339_offset(
+            SystemTime::now() - crate::time_fmt::days(2)
+        ));
         let old = sign(old, &op).await;
         assert_eq!(verify(&old, &doc, &seen), Err(OperationalError::TooOld));
 
         let mut future = document(VTC, ME, json!({}));
-        future["issuedAt"] = json!((Utc::now() + TimeDelta::hours(1)).to_rfc3339());
+        future["issuedAt"] = json!(crate::time_fmt::rfc3339_offset(
+            SystemTime::now() + Duration::from_hours(1)
+        ));
         let future = sign(future, &op).await;
         assert_eq!(
             verify(&future, &doc, &seen),
@@ -585,7 +578,9 @@ mod tests {
         );
 
         let mut expired = document(VTC, ME, json!({}));
-        expired["expiresAt"] = json!((Utc::now() - TimeDelta::minutes(1)).to_rfc3339());
+        expired["expiresAt"] = json!(crate::time_fmt::rfc3339_offset(
+            SystemTime::now() - Duration::from_mins(1)
+        ));
         let expired = sign(expired, &op).await;
         assert_eq!(
             verify(&expired, &doc, &seen),
@@ -610,8 +605,8 @@ mod tests {
     /// with another's, and a flood from one issuer cannot touch another's.
     #[test]
     fn ids_are_per_issuer_and_quotas_refuse_rather_than_evict() {
-        let now = Utc::now();
-        let later = now + TimeDelta::days(30);
+        let now = SystemTime::now();
+        let later = now + crate::time_fmt::days(30);
         let mut seen = SeenDocuments::default();
         seen.record(VTC, "genuine", later, now).unwrap();
         assert!(seen.record("did:web:other", "genuine", later, now).is_ok());
@@ -619,7 +614,7 @@ mod tests {
         // Fill one issuer to its bound: the next is refused, nothing evicted.
         let flood = "did:web:flood.example";
         for i in 0..MAX_SEEN_PER_ISSUER {
-            seen.record(flood, &format!("f{i}"), now + TimeDelta::minutes(1), now)
+            seen.record(flood, &format!("f{i}"), now + Duration::from_mins(1), now)
                 .unwrap();
         }
         assert_eq!(
@@ -637,7 +632,7 @@ mod tests {
         );
 
         // Once the flood's window passes, it ages out — and only then.
-        let after = now + TimeDelta::minutes(2);
+        let after = now + Duration::from_mins(2);
         assert!(seen.record(flood, "one-more", later, after).is_ok());
         assert!(seen.contains(VTC, "genuine", after));
     }
@@ -645,17 +640,17 @@ mod tests {
     #[test]
     fn remembered_ids_are_forgotten_after_their_window() {
         let mut seen = SeenDocuments::default();
-        let now = Utc::now();
-        seen.record(VTC, "a", now + TimeDelta::hours(1), now)
+        let now = SystemTime::now();
+        seen.record(VTC, "a", now + Duration::from_hours(1), now)
             .unwrap();
         assert_eq!(
-            seen.record(VTC, "a", now + TimeDelta::hours(1), now),
+            seen.record(VTC, "a", now + Duration::from_hours(1), now),
             Err(OperationalError::Replayed)
         );
-        let later = now + TimeDelta::hours(2);
+        let later = now + Duration::from_hours(2);
         assert!(!seen.contains(VTC, "a", later));
         assert!(
-            seen.record(VTC, "a", later + TimeDelta::hours(1), later)
+            seen.record(VTC, "a", later + Duration::from_hours(1), later)
                 .is_ok()
         );
     }

@@ -243,6 +243,7 @@ mod tests {
         rebuild_apply::{self, KeyCandidate, KeyPurposeHint},
     };
     use ratatui::{Terminal, backend::TestBackend};
+    use std::time::SystemTime;
 
     const ALICE: &str = "did:webvh:QmA:example.com:alice";
     const VTC: &str = "did:webvh:QmV:vtc.example.com:acme";
@@ -281,18 +282,18 @@ mod tests {
                         key_id: format!("{ALICE}{i}#key-0"),
                         label: None,
                         key_type: KeyPurposeHint::Signing,
-                        created_at: chrono::Utc::now(),
+                        created_at: SystemTime::now(),
                     },
                     KeyCandidate {
                         key_id: format!("{ALICE}{i}#key-1"),
                         label: None,
                         key_type: KeyPurposeHint::Encryption,
-                        created_at: chrono::Utc::now(),
+                        created_at: SystemTime::now(),
                     },
                 ]
             })
             .collect();
-        let account = rebuild_apply::apply(&plan, &keys, chrono::Utc::now());
+        let account = rebuild_apply::apply(&plan, &keys, SystemTime::now());
         RebuildOutcome { plan, account }
     }
 

@@ -5,8 +5,8 @@
 
 use std::{collections::VecDeque, fmt::Display};
 
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use std::time::SystemTime;
 
 /// Category of a log message.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -48,7 +48,12 @@ impl Display for LogFamily {
 #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 pub struct LogMessage {
     /// When the log message was created.
-    pub created: chrono::DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    #[cfg_attr(
+        feature = "arbitrary",
+        arbitrary(with = crate::time_fmt::arbitrary_system_time)
+    )]
+    pub created: SystemTime,
 
     /// Category of this log entry.
     pub type_: LogFamily,
@@ -108,7 +113,7 @@ impl Logs {
     /// this log is persisted and rendered in the TUI.
     pub fn insert(&mut self, type_: LogFamily, message: String) {
         self.messages.push_back(LogMessage {
-            created: Utc::now(),
+            created: SystemTime::now(),
             type_,
             message: crate::display::sanitize_display(&message, MAX_LOG_MESSAGE_CHARS),
         });
@@ -214,7 +219,7 @@ mod tests {
 
     #[test]
     fn absorb_merges_in_time_order_sanitises_and_keeps_the_newest() {
-        let t = |s: i64| chrono::DateTime::<Utc>::from_timestamp(s, 0).unwrap();
+        let t = |s: i64| affinidi_time::from_unix_seconds(s).unwrap();
         let entry = |s: i64, m: &str| LogMessage {
             created: t(s),
             type_: LogFamily::Contact,

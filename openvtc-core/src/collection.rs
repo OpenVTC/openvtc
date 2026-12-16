@@ -27,8 +27,8 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, RwLock};
 
-use chrono::{DateTime, Duration, Utc};
 use serde_json::Value;
+use std::time::{Duration, SystemTime};
 use vta_sdk::client::VtaClient;
 use vta_sdk::error::VtaError;
 
@@ -39,14 +39,14 @@ pub const ASKED_CLAIM_SECS: i64 = 86_400;
 
 /// This client's own clock-skew tolerance: a socket is closed this long before its claim's end
 /// unless the claim was renewed (VTI-NTF-083).
-pub const CLOCK_SKEW: Duration = Duration::seconds(120);
+pub const CLOCK_SKEW: Duration = Duration::from_secs(120);
 
 /// How long after a listener is removed its claim is released, unless the listener came back
 /// (a reconnect removes and re-adds within milliseconds).
 pub const RELEASE_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// How often a failed renewal is tried again before the socket must close.
-const RENEW_RETRY: Duration = Duration::seconds(60);
+const RENEW_RETRY: Duration = Duration::from_secs(60);
 
 /// Bound on the releases sent when the runtime shuts down.
 const SHUTDOWN_RELEASE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -69,7 +69,7 @@ pub enum ClaimAnswer {
     /// Granted (or renewed): this client is the collector until `ends_at`.
     Granted {
         /// When the claim ends unless renewed.
-        ends_at: DateTime<Utc>,
+        ends_at: SystemTime,
         /// Whether the VTA renewed a claim this client already held.
         renewed: bool,
     },
@@ -215,7 +215,7 @@ pub fn classify(answer: Result<Value, VtaError>) -> ClaimAnswer {
     match answer {
         Ok(v) => match serde_json::from_value::<claim::Response>(v) {
             Ok(r) => ClaimAnswer::Granted {
-                ends_at: crate::time_compat::from_timestamp(&r.ends_at),
+                ends_at: r.ends_at.system_time(),
                 renewed: r.renewed.unwrap_or(false),
             },
             Err(e) => ClaimAnswer::Unreachable(format!("an answer that is not a grant: {e}")),
@@ -269,13 +269,13 @@ pub async fn release(vta: &VtaClient, target: &CollectionTarget) -> Result<(), S
 
 /// When a claim granted at `granted_at` and ending at `ends_at` is renewed: half-way.
 #[must_use]
-pub fn renew_at(granted_at: DateTime<Utc>, ends_at: DateTime<Utc>) -> DateTime<Utc> {
-    granted_at + (ends_at - granted_at) / 2
+pub fn renew_at(granted_at: SystemTime, ends_at: SystemTime) -> SystemTime {
+    granted_at + crate::time_fmt::since(ends_at, granted_at) / 2
 }
 
 /// The last instant the socket may stay open on a claim ending at `ends_at`.
 #[must_use]
-pub fn close_by(ends_at: DateTime<Utc>) -> DateTime<Utc> {
+pub fn close_by(ends_at: SystemTime) -> SystemTime {
     ends_at - CLOCK_SKEW
 }
 
@@ -290,16 +290,16 @@ pub fn retry_after(answer: &ClaimAnswer, attempts: u32) -> std::time::Duration {
 }
 
 /// The time until `at`, zero once it has passed.
-fn until(at: DateTime<Utc>) -> std::time::Duration {
-    (at - Utc::now()).to_std().unwrap_or_default()
+fn until(at: SystemTime) -> std::time::Duration {
+    crate::time_fmt::since(at, SystemTime::now())
 }
 
 /// A claim this client holds for one listener.
 #[derive(Debug)]
 struct Held {
     target: CollectionTarget,
-    granted_at: DateTime<Utc>,
-    ends_at: DateTime<Utc>,
+    granted_at: SystemTime,
+    ends_at: SystemTime,
     renewable: bool,
     /// Bumped by every grant, so a superseded renewal task stops.
     generation: u64,
@@ -377,7 +377,7 @@ impl Collection {
         &self,
         listener_id: &str,
         target: &CollectionTarget,
-        ends_at: DateTime<Utc>,
+        ends_at: SystemTime,
     ) -> u64 {
         let generation = self
             .generation
@@ -396,7 +396,7 @@ impl Collection {
             listener_id.to_string(),
             Held {
                 target: target.clone(),
-                granted_at: Utc::now(),
+                granted_at: SystemTime::now(),
                 ends_at,
                 renewable: true,
                 generation,
@@ -428,7 +428,7 @@ impl Collection {
         &self,
         listener_id: &str,
         generation: u64,
-    ) -> Option<(CollectionTarget, DateTime<Utc>, DateTime<Utc>, bool)> {
+    ) -> Option<(CollectionTarget, SystemTime, SystemTime, bool)> {
         let held = self
             .held
             .lock()
@@ -439,7 +439,7 @@ impl Collection {
     }
 
     /// Apply a renewal's answer to the claim of `generation`.
-    pub(crate) fn renewed(&self, listener_id: &str, generation: u64, ends_at: DateTime<Utc>) {
+    pub(crate) fn renewed(&self, listener_id: &str, generation: u64, ends_at: SystemTime) {
         let mut held = self
             .held
             .lock()
@@ -448,7 +448,7 @@ impl Collection {
             .get_mut(listener_id)
             .filter(|h| h.generation == generation)
         {
-            h.granted_at = Utc::now();
+            h.granted_at = SystemTime::now();
             h.ends_at = ends_at;
         }
     }
@@ -559,7 +559,7 @@ pub(crate) async fn renew_loop(
             collection.release_now(&listener_id).await;
             return;
         }
-        if !renewable || Utc::now() >= deadline {
+        if !renewable || SystemTime::now() >= deadline {
             service.close_for_collection(&listener_id, renewable).await;
             return;
         }
@@ -583,7 +583,7 @@ pub(crate) async fn renew_loop(
                     break;
                 }
                 ClaimAnswer::Unreachable(_) => {
-                    let next = Utc::now() + RENEW_RETRY;
+                    let next = SystemTime::now() + RENEW_RETRY;
                     if next >= deadline {
                         tokio::time::sleep(until(deadline)).await;
                         service.close_for_collection(&listener_id, true).await;
@@ -645,7 +645,7 @@ mod tests {
         assert_eq!(
             a,
             ClaimAnswer::Granted {
-                ends_at: "2026-11-05T10:00:00Z".parse().unwrap(),
+                ends_at: affinidi_time::parse_rfc3339("2026-11-05T10:00:00Z").unwrap(),
                 renewed: true
             }
         );
@@ -688,13 +688,13 @@ mod tests {
     /// Renew at half the period granted; close before the end less the skew.
     #[test]
     fn renewal_is_at_half_time_and_the_socket_closes_before_the_end() {
-        let granted: DateTime<Utc> = "2026-11-04T00:00:00Z".parse().unwrap();
-        let ends: DateTime<Utc> = "2026-11-05T00:00:00Z".parse().unwrap();
+        let granted: SystemTime = affinidi_time::parse_rfc3339("2026-11-04T00:00:00Z").unwrap();
+        let ends: SystemTime = affinidi_time::parse_rfc3339("2026-11-05T00:00:00Z").unwrap();
         assert_eq!(
             renew_at(granted, ends),
-            "2026-11-04T12:00:00Z".parse::<DateTime<Utc>>().unwrap()
+            affinidi_time::parse_rfc3339("2026-11-04T12:00:00Z").unwrap()
         );
-        assert_eq!(close_by(ends), ends - Duration::seconds(120));
+        assert_eq!(close_by(ends), ends - Duration::from_secs(120));
         assert!(close_by(ends) > renew_at(granted, ends));
     }
 
@@ -721,7 +721,7 @@ mod tests {
     #[test]
     fn a_superseded_grant_keeps_only_the_newest() {
         let c = Collection::default();
-        let ends = Utc::now() + Duration::hours(24);
+        let ends = SystemTime::now() + Duration::from_hours(24);
         let first = c.record_grant("p", &target(), ends);
         let second = c.record_grant("p", &target(), ends);
         assert!(c.current("p", first).is_none());

@@ -255,6 +255,7 @@ mod tests {
     use super::*;
     use crate::state_handler::dispatch_util::test_config;
     use crate::state_handler::main_page::content::AgentNameManagerState;
+    use std::time::SystemTime;
 
     const DID: &str = "did:webvh:QmScidPersona:example.com:alice";
 
@@ -358,7 +359,7 @@ mod tests {
         let mut state = State::default();
         let mut config = test_config();
         let mut save = SaveScheduler::new("test");
-        config.set_cached_agent_name(DID, Some("example.com/@old".into()), chrono::Utc::now());
+        config.set_cached_agent_name(DID, Some("example.com/@old".into()), SystemTime::now());
 
         let mut changed = outcome(Some(Ok(vec![entry("alice", true)])));
         changed.log = Some("Claimed agent name @alice".to_string());
@@ -378,7 +379,7 @@ mod tests {
         let mut state = State::default();
         let mut config = test_config();
         let mut save = SaveScheduler::new("test");
-        config.set_cached_agent_name(DID, Some("example.com/@alice".into()), chrono::Utc::now());
+        config.set_cached_agent_name(DID, Some("example.com/@alice".into()), SystemTime::now());
 
         outcome(Some(Ok(vec![entry("alice", true)]))).apply(&mut state, &mut config, &mut save);
 

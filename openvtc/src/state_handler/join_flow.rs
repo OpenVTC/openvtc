@@ -24,7 +24,6 @@ use crate::state_handler::state::PublishState;
 use std::time::Duration;
 
 use affinidi_tdk::TDK;
-use chrono::Utc;
 use openvtc_core::config::{
     Config,
     account::{CommunityRecord, PersonaId, VtcDid},
@@ -40,6 +39,7 @@ use openvtc_core::vetting::disclosure::{Describe, DirectoryStatement};
 use openvtc_core::vetting::guide::describe_requirements;
 use openvtc_core::vetting::queries::{CommunityAnswer, CommunityQuery, QueryKind};
 use openvtc_core::vetting::wire;
+use std::time::SystemTime;
 use tracing::{debug, warn};
 use vta_sdk::{
     client::VtaClient,
@@ -131,7 +131,7 @@ pub(crate) struct AwaitingWallet {
     pub asked_at: std::time::Instant,
     /// The session, once the community opened it.
     pub session_id: Option<String>,
-    pub expires_at: Option<chrono::DateTime<Utc>>,
+    pub expires_at: Option<SystemTime>,
 }
 
 /// How long one wallet-session question waits for its answer.
@@ -389,7 +389,7 @@ async fn ask_challenge(
         community: vtc_did.to_string(),
         persona,
         kind: QueryKind::PcsChallenge,
-        sent_at: Utc::now(),
+        sent_at: SystemTime::now(),
     });
     if let Some(application) = config.private.vetting.application_mut(vtc_did, persona) {
         application.hidden_challenge = None;
@@ -461,7 +461,7 @@ async fn ask_wallet(
         community: vtc_did.to_string(),
         persona,
         kind,
-        sent_at: Utc::now(),
+        sent_at: SystemTime::now(),
     });
     Ok(document_id)
 }
@@ -526,13 +526,11 @@ pub(crate) fn wallet_answer(
         CommunityAnswer::WalletSessionStarted { query, session, .. } if ours(query) => {
             awaiting.asking = None;
             awaiting.session_id = Some(session.session_id.to_string());
-            awaiting.expires_at = Some(openvtc_core::time_compat::from_timestamp(
-                &session.expires_at,
-            ));
+            awaiting.expires_at = Some(session.expires_at.system_time());
             if let Some(wallet) = state.join.wallet.as_mut() {
                 wallet.phase = WalletPhase::Scan {
                     wallet_uri: session.wallet_uri.clone(),
-                    expires_at: openvtc_core::time_compat::from_timestamp(&session.expires_at),
+                    expires_at: session.expires_at.system_time(),
                     retrieved: false,
                 };
             }
@@ -637,7 +635,7 @@ pub(crate) async fn wallet_tick(
     // answering, or this client could not ask.
     if awaiting
         .expires_at
-        .is_some_and(|e| Utc::now() > e + chrono::Duration::seconds(30))
+        .is_some_and(|e| SystemTime::now() > e + Duration::from_secs(30))
     {
         if let Some(query) = awaiting.asking.take() {
             config.private.vetting.forget_query(&query);
@@ -1039,7 +1037,7 @@ pub(crate) fn vetting_view(
     vtc_did: &str,
     invitations: &[AvailableVic],
     prefer: Option<PersonaId>,
-    now: chrono::DateTime<Utc>,
+    now: SystemTime,
 ) -> Option<JoinVettingView> {
     let book = &config.private.vetting;
     let Knowledge::Vetting(criterion) = book.knowledge(vtc_did) else {
@@ -1155,7 +1153,7 @@ fn show_vetting(state: &mut State, config: &Config, vtc_did: &str) -> bool {
         vtc_did,
         &state.join.available_vics,
         state.join.minted_persona,
-        Utc::now(),
+        SystemTime::now(),
     ) else {
         return false;
     };
@@ -1241,7 +1239,7 @@ async fn ask_requirements(
                 community: vtc_did.to_string(),
                 persona,
                 kind: QueryKind::Manifest,
-                sent_at: Utc::now(),
+                sent_at: SystemTime::now(),
             });
             state.join.pending_vtc = Some(vtc_did.to_string());
             state.join.vetting = Some(JoinVettingView {
@@ -1309,7 +1307,7 @@ async fn apply_for_vetting(
             .applications
             .iter()
             .find(|a| a.id == app.id)
-            .map(|a| vetting_actions::next_step_words(&a.next_step(Utc::now())))
+            .map(|a| vetting_actions::next_step_words(&a.next_step(SystemTime::now())))
             .unwrap_or_default();
         let message = format!(
             "Your application to {name}, as {}. Next: {next}. Press j here when you are ready \
@@ -1338,7 +1336,7 @@ async fn apply_for_vetting(
         .into_iter()
         .next()
         .map(|o| o.context_id);
-    let now = Utc::now();
+    let now = SystemTime::now();
     let book = &mut config.private.vetting;
     let id = match book.start_application(vtc_did, applicant.persona, &applicant.did, now) {
         Ok(app) => {
@@ -1537,7 +1535,7 @@ fn mint_can_present(config: &Config, state: &State, vtc_did: &str) -> bool {
         openvtc_core::join::invitation_subject(vic).is_some()
             && foreign_invitation_subject(config, vic).is_none()
             && openvtc_core::join::invitation_matches_community(vic, vtc_did)
-            && !openvtc_core::join::invitation_is_expired(vic, Utc::now())
+            && !openvtc_core::join::invitation_is_expired(vic, SystemTime::now())
     })
 }
 
@@ -1609,7 +1607,7 @@ async fn collect_available_vics(
     resolver: &affinidi_tdk::did_resolver::DIDCacheClient,
     vtc_did: &str,
 ) -> Vec<AvailableVic> {
-    let now = Utc::now();
+    let now = SystemTime::now();
     // Usable = for this community, unexpired, complete, and genuinely signed by
     // it (proof, window and revocation status verified). The vault's own
     // `status` is not taken on trust.
@@ -1710,7 +1708,9 @@ async fn load_pasted_vic(
     // what was copied, and the proof is what says whether it guessed right.
     let mut first_failure = None;
     for (mended, vic) in candidates {
-        match openvtc_core::join::verify_invitation_credential(&vic, resolver, Utc::now()).await {
+        match openvtc_core::join::verify_invitation_credential(&vic, resolver, SystemTime::now())
+            .await
+        {
             Ok(()) => {
                 if mended {
                     state.join.messages.push(MessageType::Info(
@@ -1802,7 +1802,7 @@ fn stash_verified_vic(state: &mut State, vic: serde_json::Value, vtc_did: Option
         ));
         return;
     }
-    if openvtc_core::join::invitation_is_expired(&vic, Utc::now()) {
+    if openvtc_core::join::invitation_is_expired(&vic, SystemTime::now()) {
         state.join.messages.push(MessageType::Error(
             "That invitation has expired. Ask the community for a new one, or join \
              without it."
@@ -2111,7 +2111,7 @@ fn join_review(
 ) -> crate::state_handler::join::JoinReview {
     use crate::state_handler::join::{JoinReview, ReviewVetting};
     use openvtc_core::vetting::guide::{claim_words, method_words};
-    let now = Utc::now();
+    let now = SystemTime::now();
     let persona = match pick {
         IdentityPick::Reuse(id) => config.account.personas.get(id),
         IdentityPick::Mint => None,
@@ -2173,7 +2173,7 @@ fn join_review(
                         } else {
                             format!(", checking your {}", checked.join(", "))
                         },
-                        s.valid_until.format("%-d %b %Y")
+                        openvtc_core::time_fmt::day_month_year(s.valid_until)
                     )
                 })
                 .collect(),
@@ -2249,7 +2249,7 @@ fn vetting_in_hand(
         .filter(|a| &a.join_did == did)?;
     let (count, hidden) = match &app.hidden {
         Some(_) => (app.hidden_held(), true),
-        None => (app.presentable_statements(Utc::now()).len(), false),
+        None => (app.presentable_statements(SystemTime::now()).len(), false),
     };
     (count > 0).then(|| crate::state_handler::join::VettingInHand {
         count,
@@ -2310,6 +2310,7 @@ mod tests {
     //! Ctrl-C or F10 mid-launch undoing what the launch made (R15) — is the
     //! driver's, and is tested there against injected failures
     //! (`driver::tests`).
+    use std::time::SystemTime;
 
     /// A community that asks the applicant about themselves stops the join on
     /// the Answers page before anything is minted or sent, with the launch
@@ -2481,7 +2482,7 @@ mod tests {
                 key_refs: vec![],
                 mediator_did: None,
                 origin_context_id: "openvtc/work".into(),
-                created_at: chrono::Utc::now(),
+                created_at: SystemTime::now(),
                 label: None,
             },
         );
@@ -2581,7 +2582,7 @@ mod tests {
                     "ctx/slug".to_string(),
                     persona,
                     uuid::Uuid::new_v4(),
-                    chrono::Utc::now(),
+                    SystemTime::now(),
                 );
                 rec.status = status.clone();
                 config.account.add_membership(rec);
@@ -2610,7 +2611,7 @@ mod tests {
     fn build_pending_record_carries_inputs() {
         let persona = PersonaId::new();
         let request_id = uuid::Uuid::new_v4();
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         let rec = openvtc_core::join::sequence::pending_record(
             "did:vtc:c".to_string(),
             Some("Community".to_string()),
@@ -2653,7 +2654,7 @@ mod tests {
             "top/slug".to_string(),
             persona,
             uuid::Uuid::new_v4(),
-            chrono::Utc::now(),
+            SystemTime::now(),
             openvtc_core::didcomm::MessagingTransport::DidComm,
         );
         js.created_community = Some(rec);
@@ -2708,7 +2709,7 @@ mod tests {
                 key_refs: vec![],
                 mediator_did: None,
                 origin_context_id: "openvtc".into(),
-                created_at: chrono::Utc::now(),
+                created_at: SystemTime::now(),
                 label: None,
             },
         );
@@ -3027,7 +3028,7 @@ mod vetting_tests {
             VTC,
             PersonaId::new(),
             "did:key:zApplicant",
-            Utc::now(),
+            SystemTime::now(),
         )
         .unwrap();
 
@@ -3052,8 +3053,13 @@ mod vetting_tests {
     /// builds a proof, only decides whether one could be asked for.
     fn hidden_application(attested: bool) -> Application {
         use vta_sdk::protocols::vetting::{VettingMethod, VettingRelationship};
-        let mut app =
-            Application::new(VTC, PersonaId::new(), "did:key:zApplicant", Utc::now()).unwrap();
+        let mut app = Application::new(
+            VTC,
+            PersonaId::new(),
+            "did:key:zApplicant",
+            SystemTime::now(),
+        )
+        .unwrap();
         app.hidden = Some(
             serde_json::from_value(serde_json::json!({
                 "suite": "placeholder",
@@ -3172,8 +3178,13 @@ mod vetting_tests {
     #[test]
     fn only_a_hidden_launch_with_an_attestation_asks() {
         assert_eq!(challenge_step(None, true, false), ChallengeStep::Proceed);
-        let named =
-            Application::new(VTC, PersonaId::new(), "did:key:zApplicant", Utc::now()).unwrap();
+        let named = Application::new(
+            VTC,
+            PersonaId::new(),
+            "did:key:zApplicant",
+            SystemTime::now(),
+        )
+        .unwrap();
         assert_eq!(
             challenge_step(Some(&named), true, false),
             ChallengeStep::Proceed
@@ -3406,7 +3417,7 @@ mod vetting_tests {
     fn the_page_reopens_on_the_persona_just_made() {
         use affinidi_tdk::messaging::profiles::{ATMProfile, ATMProfileInner};
         let mut config = test_config();
-        let now = Utc::now();
+        let now = SystemTime::now();
         config
             .private
             .vetting
@@ -3451,7 +3462,7 @@ mod vetting_tests {
     #[test]
     fn a_vetting_community_is_explained_before_joining() {
         let mut config = test_config();
-        let now = Utc::now();
+        let now = SystemTime::now();
         assert!(
             vetting_view(&config, VTC, &[], None, now).is_none(),
             "not known yet"
@@ -3511,7 +3522,7 @@ mod vetting_tests {
     #[test]
     fn every_persona_with_an_application_is_reachable_from_the_join() {
         let mut config = test_config();
-        let now = Utc::now();
+        let now = SystemTime::now();
         config
             .private
             .vetting
@@ -4068,7 +4079,7 @@ mod vetting_tests {
         };
         for (with_pq, said) in [(true, "PQC-SIGNED"), (false, "classical keys only")] {
             let mut config = test_config();
-            let now = Utc::now();
+            let now = SystemTime::now();
             config
                 .private
                 .vetting

@@ -6,9 +6,9 @@
 
 use std::{collections::HashMap, fmt::Display, sync::Arc};
 
-use chrono::{DateTime, Utc};
 use dtg_credentials::DTGCredential;
 use serde::{Deserialize, Serialize};
+use std::time::SystemTime;
 
 use tracing::debug;
 
@@ -237,7 +237,7 @@ impl Tasks {
         let task = Task {
             id: id.clone(),
             type_,
-            created: Utc::now(),
+            created: SystemTime::now(),
             our_persona,
         };
         self.tasks.entry(id.clone()).insert_entry(task).into_mut()
@@ -273,7 +273,8 @@ pub struct Task {
     pub type_: TaskType,
 
     /// Timestamp when this task was created.
-    pub created: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub created: SystemTime,
 
     /// Which of our account personas owns this task (D10 attribution). Set to the
     /// working community's persona (outbound) or the addressed persona (inbound);

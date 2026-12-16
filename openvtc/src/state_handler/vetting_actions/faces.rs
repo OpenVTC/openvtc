@@ -14,7 +14,6 @@
 //! ([`card_keys`]).
 
 use affinidi_tdk::secrets_resolver::secrets::Secret;
-use chrono::Utc;
 use openvtc_core::config::Config;
 use openvtc_core::config::account::PersonaId;
 use openvtc_core::config::community_context;
@@ -22,6 +21,7 @@ use openvtc_core::persona::claim_types::Registry;
 use openvtc_core::persona::pool::PoolAttribute;
 use openvtc_core::vetting::applicant::{Application, RequestState};
 use openvtc_core::vetting::book::FALLBACK_REQUIRED_CLAIMS;
+use std::time::SystemTime;
 use vta_sdk::client::VtaClient;
 
 use super::dispatch::{card_mode, panel, show};
@@ -721,7 +721,7 @@ pub(super) fn plan_send_card(
         show(state, Status::warning("That session has closed."));
         return VettingEffect::none();
     };
-    if expires_at <= Utc::now() {
+    if expires_at <= SystemTime::now() {
         show(
             state,
             Status::warning("The session has expired — ask the vetter to open another."),
@@ -801,10 +801,11 @@ mod tests {
     use crate::state_handler::save_coalesce::SaveScheduler;
     use crate::state_handler::state::State;
     use crate::state_handler::vetting_actions::dispatch::{cycle, input};
-    use chrono::Utc;
     use openvtc_core::config::Config;
     use openvtc_core::config::account::PersonaId;
     use openvtc_core::vetting::applicant::{Application, ChosenFace};
+    use std::time::Duration;
+    use std::time::SystemTime;
 
     fn held(id: &str, claim_type: &str, value: &str) -> PoolRow {
         PoolRow {
@@ -1030,15 +1031,24 @@ mod tests {
     fn the_face_is_named_after_the_community_only_by_a_verified_name() {
         let community = "did:webvh:QmScid:club.example";
         let mut config = test_config();
-        let app = Application::new(community, PersonaId::new(), "did:key:zJoin", Utc::now())
-            .expect("application");
+        let app = Application::new(
+            community,
+            PersonaId::new(),
+            "did:key:zJoin",
+            SystemTime::now(),
+        )
+        .expect("application");
         let id = app.id.clone();
         config.private.vetting.applications.push(app);
 
         let mut state = open_form(&mut config, &id, Vec::new());
         assert_eq!(form_of(&mut state).name, "Vetting");
 
-        config.set_cached_agent_name(community, Some("club.example/@club".into()), Utc::now());
+        config.set_cached_agent_name(
+            community,
+            Some("club.example/@club".into()),
+            SystemTime::now(),
+        );
         let mut state = open_form(&mut config, &id, Vec::new());
         assert_eq!(form_of(&mut state).name, "club.example/@club");
     }
@@ -1053,7 +1063,7 @@ mod tests {
             "did:web:vtc.example",
             PersonaId::new(),
             "did:key:zApplicant",
-            Utc::now(),
+            SystemTime::now(),
         )
         .unwrap();
         app.face = Some(ChosenFace {
@@ -1111,7 +1121,7 @@ mod tests {
     /// A config holding one application to [`VTC`], and a page listing it,
     /// selected. Returns the application's id.
     fn planned_application(config: &mut Config, state: &mut State) -> String {
-        let app = Application::new(VTC, PersonaId::new(), "did:key:zJoin", Utc::now())
+        let app = Application::new(VTC, PersonaId::new(), "did:key:zJoin", SystemTime::now())
             .expect("application");
         let id = app.id.clone();
         config.private.vetting.applications.push(app);
@@ -1140,7 +1150,7 @@ mod tests {
                     method: vta_sdk::protocols::vetting::VettingMethod::Video,
                     required_claims: vec!["name.legal".into()],
                     optional_claims: Vec::new(),
-                    expires_at: Utc::now() + chrono::Duration::hours(1),
+                    expires_at: SystemTime::now() + Duration::from_hours(1),
                     match_code: "0000".into(),
                     document: None,
                 }),
@@ -1148,8 +1158,8 @@ mod tests {
             },
             eligibility: None,
             grant_status: None,
-            sent_at: Utc::now(),
-            updated_at: Utc::now(),
+            sent_at: SystemTime::now(),
+            updated_at: SystemTime::now(),
         });
     }
 

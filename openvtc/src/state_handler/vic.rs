@@ -8,6 +8,7 @@
 //! query result never carries the credential body, so nothing here fetches one.
 
 use anyhow::Result;
+use std::time::SystemTime;
 use vta_sdk::client::VtaClient;
 
 use crate::state_handler::main_page::content::VicSummary;
@@ -349,7 +350,7 @@ async fn verify_before_storing(vic: &serde_json::Value) -> Result<(), String> {
     )
     .await
     .map_err(|e| format!("could not start a DID resolver to check the invitation: {e}"))?;
-    openvtc_core::join::verify_invitation_credential(vic, &resolver, chrono::Utc::now()).await
+    openvtc_core::join::verify_invitation_credential(vic, &resolver, SystemTime::now()).await
 }
 
 /// What a vault mutation did. Data only; applied on the loop thread.

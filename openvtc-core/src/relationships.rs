@@ -22,7 +22,6 @@ use affinidi_tdk::{
     messaging::{ATM, profiles::ATMProfile},
     secrets_resolver::{SecretsResolver, secrets::Secret},
 };
-use chrono::{DateTime, Utc};
 use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -138,7 +137,8 @@ pub struct Relationship {
     pub remote_p_did: Arc<String>,
 
     /// Timestamp when this relationship was created.
-    pub created: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub created: SystemTime,
 
     /// Current state of the relationship lifecycle.
     pub state: RelationshipState,
@@ -257,7 +257,7 @@ fn find_key_source(
     key_info: &HashMap<String, KeyInfoConfig>,
     key_backend: &KeyBackend,
     path_pointer: u32,
-) -> Option<(Option<String>, KeySourceMaterial, DateTime<Utc>)> {
+) -> Option<(Option<String>, KeySourceMaterial, SystemTime)> {
     // (1) The VM's publicKeyMultibase doubles as the old VTA-style key_info id.
     if let Some(mb) = vm
         .property_set
@@ -299,7 +299,7 @@ fn find_key_source(
             if let Ok(s) = root.get_secret_from_path(&path, kp)
                 && s.get_public_bytes() == target_bytes
             {
-                return Some((None, KeySourceMaterial::Derived { path }, Utc::now()));
+                return Some((None, KeySourceMaterial::Derived { path }, SystemTime::now()));
             }
         }
     }
@@ -1207,7 +1207,7 @@ mod tests {
             our_did: Arc::new(our_did.to_string()),
             remote_did: Arc::new(remote_did.to_string()),
             remote_p_did: Arc::new(remote_p_did.to_string()),
-            created: Utc::now(),
+            created: SystemTime::now(),
             state,
             our_persona: None,
             needs_reestablishment: false,
@@ -1502,7 +1502,7 @@ mod tests {
             path: KeySourceMaterial::Derived {
                 path: path.to_string(),
             },
-            create_time: Utc::now(),
+            create_time: SystemTime::now(),
             purpose,
         }
     }
@@ -1787,7 +1787,7 @@ mod tests {
             issuer,
             dtg_credentials::IssuerScope::Pairwise,
             subject.to_string(),
-            Utc::now(),
+            SystemTime::now().into(),
             None,
         );
         vrc.sign(&secret, None).await.expect("signs");

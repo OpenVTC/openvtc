@@ -73,8 +73,8 @@ affinidi-did-web = "0.3"
 # by its message. The node `affinidi-did-web` and `affinidi-tdk-common` use.
 affinidi-net-guard = "0.1.2"
 # The time types the affinidi-tdk 0.55 / trust-tasks 0.46 / vta-sdk 0.111 APIs
-# take; openvtc still uses chrono inside and converts in
-# `openvtc_core::time_compat`.
+# take, and openvtc's own: `SystemTime` instants stored as RFC 3339
+# (`affinidi_time::serde_rfc3339`), the form earlier releases wrote.
 affinidi-time = "0.1.2"
 anyhow = "1.0"
 # `#[async_trait]` for the `RelationshipKv` backend behind the SDK's
@@ -86,7 +86,6 @@ arboard = { version = "3.6.1", features = ["wayland-data-control"] }
 base64 = "0.23"
 bip39 = "3.0"
 byteorder = "1.5"
-chrono = "0.4"
 clap = { version = "4.6", features = ["derive"] }
 console = "0.16"
 crossterm = { version = "0.29", features = ["event-stream"] }
@@ -170,6 +169,16 @@ trust-tasks-capability-client = "0.46"
 # Build dependency of `openvtc-core`: generates `openvtc_core::specs` from the
 # vendored bundles pinned in `openvtc-core/trust-tasks.lock`.
 trust-tasks-build = "0.4"
+# Calendar dates (`time::Date`, stored as `YYYY-MM-DD`) and the TUI's date
+# formatting (`openvtc_core::time_fmt`). `local-offset` for the activity-log
+# clock, read once at start-up while the process has one thread.
+time = { version = "0.3", features = [
+  "formatting",
+  "local-offset",
+  "macros",
+  "parsing",
+  "serde",
+] }
 tui-input = "0.15"
 url = "2.5"
 uuid = { version = "1.23", features = ["v4", "fast-rng", "serde"] }

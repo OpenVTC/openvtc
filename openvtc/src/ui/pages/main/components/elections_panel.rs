@@ -15,6 +15,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 use std::time::Instant;
+use std::time::SystemTime;
 
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -189,8 +190,7 @@ fn render_list(view: &ElectionsView, lines: &mut Vec<Line<'static>>) {
                 ),
                 text(format!(
                     "{:<24}",
-                    openvtc_core::time_compat::from_timestamp(&e.voting_closes_at)
-                        .format("%Y-%m-%d %H:%M UTC")
+                    openvtc_core::time_fmt::date_time_utc(e.voting_closes_at.system_time())
                 )),
                 if e.ticket_held {
                     Span::styled("held", Style::default().fg(COLOR_SUCCESS))
@@ -354,23 +354,17 @@ fn render_disclosure(shown: &ShownElection, lines: &mut Vec<Line<'static>>) {
         );
     }
     lines.push(Line::from(""));
-    let fmt = |t: &chrono::DateTime<chrono::Utc>| t.format("%Y-%m-%d %H:%M UTC").to_string();
+    let fmt = |t: &SystemTime| openvtc_core::time_fmt::date_time_utc(t);
     lines.push(Line::from(vec![
         dim("    tickets from  "),
-        text(fmt(&openvtc_core::time_compat::from_timestamp(
-            &m.registration_opens_at,
-        ))),
+        text(fmt(&m.registration_opens_at.system_time())),
     ]));
     lines.push(Line::from(vec![
         dim("    voting        "),
         text(format!(
             "{} → {}",
-            fmt(&openvtc_core::time_compat::from_timestamp(
-                &m.voting_opens_at
-            )),
-            fmt(&openvtc_core::time_compat::from_timestamp(
-                &m.voting_closes_at
-            ))
+            fmt(&m.voting_opens_at.system_time()),
+            fmt(&m.voting_closes_at.system_time())
         )),
     ]));
     lines.push(Line::from(vec![

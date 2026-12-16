@@ -149,8 +149,7 @@ impl Panel for RoomsPanel {
                             format!(
                                 "Accepted on another surface (or interrupted); finish joining \
                                  here by {}.",
-                                openvtc_core::time_compat::from_timestamp(u)
-                                    .format("%Y-%m-%d %H:%M UTC")
+                                openvtc_core::time_fmt::date_time_utc(u.system_time())
                             )
                         }),
                         Standing::NeedsReadmission => Some(

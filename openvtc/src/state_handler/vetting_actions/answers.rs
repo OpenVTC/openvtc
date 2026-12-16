@@ -2,13 +2,13 @@
 //! into the Vetting page.
 
 use crate::state_handler::main_page::status::Status;
-use chrono::Utc;
 use openvtc_core::config::Config;
 use openvtc_core::vetting::applicant::GrantStatus;
 use openvtc_core::vetting::mode::ModeFailure;
 use openvtc_core::vetting::queries::{CommunityAnswer, QUERY_TIMEOUT, QueryKind, refusal_words};
 use openvtc_core::vetting::registry::{listed_event_line, listed_location_line};
 use openvtc_core::vetting::status::GrantCheck;
+use std::time::SystemTime;
 use vta_sdk::protocols::vetting::vetters;
 use vta_sdk::vetting::status::StatusCheck;
 
@@ -78,7 +78,7 @@ pub(crate) fn apply_answers(state: &mut State, config: &Config, answers: Vec<Com
             CommunityAnswer::Resent { valid_until, .. } => Some(format!(
                 "{name} is sending your vetter credential again, valid until {}. It shows under \
                  Tickets when it arrives.",
-                valid_until.format("%Y-%m-%d")
+                openvtc_core::time_fmt::date(valid_until)
             )),
             CommunityAnswer::Refused { kind, code, .. } if !kind.refusal_is_news(&code) => None,
             CommunityAnswer::Refused {
@@ -193,15 +193,14 @@ fn listed_row(config: &Config, listed: &vetters::list::v0_1::ListedVetter) -> Li
             .iter()
             .map(|e| sanitize_display(&listed_event_line(e), 300))
             .collect(),
-        grant_until: openvtc_core::time_compat::from_timestamp(&listed.grant_valid_until)
-            .format("%Y-%m-%d")
+        grant_until: openvtc_core::time_fmt::date(listed.grant_valid_until.system_time())
             .to_string(),
     }
 }
 
 /// Tell whoever is waiting that a question went unanswered, and forget it. A
 /// manifest question is the join flow's, which keeps its own, shorter clock.
-pub(crate) fn expire_queries(state: &mut State, config: &mut Config, now: chrono::DateTime<Utc>) {
+pub(crate) fn expire_queries(state: &mut State, config: &mut Config, now: SystemTime) {
     let expired = config.private.vetting.expire_queries(now, QUERY_TIMEOUT);
     for query in expired {
         if query.kind == QueryKind::Manifest {
@@ -240,14 +239,14 @@ pub(crate) fn expire_queries(state: &mut State, config: &mut Config, now: chrono
                 "No answer from {name} about {} within {} seconds — its service may be offline \
                  or slow. Asking again at {}; an answer that arrives before then is still taken.",
                 query.kind.describe(),
-                QUERY_TIMEOUT.num_seconds(),
+                QUERY_TIMEOUT.as_secs(),
                 when_words(at, now)
             ),
             None => format!(
                 "No answer from {name} about {} within {} seconds — its service may be offline. \
                  Try again later.",
                 query.kind.describe(),
-                QUERY_TIMEOUT.num_seconds()
+                QUERY_TIMEOUT.as_secs()
             ),
         };
         let v = &mut state.main_page.content_panel.vetting;
@@ -330,7 +329,7 @@ impl GrantChecked {
                 app.record_grant_status(
                     &check.request_document_id,
                     &check.vetter,
-                    GrantStatus::from_check(result, Utc::now()),
+                    GrantStatus::from_check(result, SystemTime::now()),
                 )
                 .is_ok()
             });
@@ -449,7 +448,6 @@ mod tests {
     use crate::state_handler::main_page::menu::MainMenu;
     use crate::state_handler::save_coalesce::SaveScheduler;
     use crate::state_handler::state::State;
-    use chrono::Utc;
     use openvtc_core::config::Config;
     use openvtc_core::config::account::PersonaId;
     use openvtc_core::vetting::applicant::{Application, GrantStatus, RequestDraft};
@@ -457,6 +455,7 @@ mod tests {
         CommunityAnswer, CommunityQuery, QUERY_TIMEOUT, QueryKind,
     };
     use openvtc_core::vetting::status::GrantCheck;
+    use std::time::SystemTime;
     use vta_sdk::protocols::vetting::VETTING_VETTER_RESEND_ERR_NOT_GRANTED;
     use vta_sdk::protocols::vetting::{request, vetters};
     use vta_sdk::vetting::status::StatusCheck;
@@ -595,9 +594,9 @@ mod tests {
             community: "did:web:vtc".into(),
             persona: PersonaId::new(),
             kind: QueryKind::VetterList,
-            sent_at: Utc::now() - QUERY_TIMEOUT,
+            sent_at: SystemTime::now() - QUERY_TIMEOUT,
         });
-        expire_queries(&mut state, &mut config, Utc::now());
+        expire_queries(&mut state, &mut config, SystemTime::now());
         let VettingMode::Directory(view) = &state.main_page.content_panel.vetting.mode else {
             panic!("still the directory");
         };
@@ -614,7 +613,7 @@ mod tests {
             "did:web:vtc.example",
             PersonaId::new(),
             "did:key:zApplicant",
-            Utc::now(),
+            SystemTime::now(),
         )
         .unwrap();
         app.prepare_request(
@@ -627,7 +626,7 @@ mod tests {
                 .unwrap(),
             ),
             RequestDraft::default(),
-            Utc::now(),
+            SystemTime::now(),
         )
         .unwrap();
         let id = app.id.clone();
