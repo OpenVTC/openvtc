@@ -7,7 +7,6 @@
 //! nothing else are plain functions [`super::dispatch::reduce`] calls.
 
 use crate::state_handler::main_page::status::Status;
-use chrono::Utc;
 use openvtc_core::config::Config;
 use openvtc_core::config::community_context::{self, ContextKind, ContextOption};
 use openvtc_core::vetting::VettingBook;
@@ -15,6 +14,7 @@ use openvtc_core::vetting::applicant::{Application, RequestDraft, VettingPath};
 use openvtc_core::vetting::book::CriterionPaths;
 use openvtc_core::vetting::queries::{CommunityQuery, QueryKind};
 use openvtc_core::vetting::wire;
+use std::time::SystemTime;
 use vta_sdk::protocols::vetting::{VETTING_REQUEST_TYPE, request};
 
 use super::dispatch::{back, panel, show};
@@ -247,7 +247,7 @@ pub(super) fn plan_start_application(
         community,
         persona.persona,
         &persona.did,
-        Utc::now(),
+        SystemTime::now(),
     ) {
         Ok(app) => {
             if app.context_id.is_none() {
@@ -401,7 +401,7 @@ pub(super) fn plan_request_vetter(
         vetter,
         presentation,
         RequestDraft::default(),
-        Utc::now(),
+        SystemTime::now(),
     ) {
         Ok(body) => body,
         Err(e) => {
@@ -587,7 +587,7 @@ pub(super) fn plan_search_directory(
         community: target.community.clone(),
         persona: target.persona,
         kind: QueryKind::VetterList,
-        sent_at: Utc::now(),
+        sent_at: SystemTime::now(),
     });
     if let VettingMode::Directory(view) = &mut panel(state).mode {
         view.pending = Some(document_id.clone());
@@ -735,8 +735,8 @@ pub(super) fn plan_abandon_application(state: &mut State, config: &mut Config) -
 mod tests {
     use super::*;
     use crate::state_handler::vetting_actions::test_support::first_vtc_book;
-    use chrono::Utc;
     use openvtc_core::config::account::PersonaId;
+    use std::time::SystemTime;
 
     /// The application names its criterion and path, and a named one under a criterion that
     /// also offers PCS ZKP says so — the two badges no longer contradict each other unexplained.
@@ -745,7 +745,7 @@ mod tests {
         let (mut book, community) = first_vtc_book();
         let persona = PersonaId::new();
         let id = book
-            .start_application(&community, persona, "did:key:zA", Utc::now())
+            .start_application(&community, persona, "did:key:zA", SystemTime::now())
             .unwrap()
             .id
             .clone();
@@ -784,7 +784,7 @@ mod tests {
         let id = config
             .private
             .vetting
-            .start_application(VTC, persona, "did:key:zApplicant", Utc::now())
+            .start_application(VTC, persona, "did:key:zApplicant", SystemTime::now())
             .unwrap()
             .id
             .clone();
@@ -891,7 +891,7 @@ mod tests {
                 "did:web:other.example",
                 PersonaId::new(),
                 "did:key:zB",
-                Utc::now(),
+                SystemTime::now(),
             )
             .unwrap()
             .id
@@ -1048,7 +1048,12 @@ mod tests {
         let id = config
             .private
             .vetting
-            .start_application(&community, PersonaId::new(), "did:key:zA", Utc::now())
+            .start_application(
+                &community,
+                PersonaId::new(),
+                "did:key:zA",
+                SystemTime::now(),
+            )
             .unwrap()
             .id
             .clone();

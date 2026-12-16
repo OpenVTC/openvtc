@@ -18,9 +18,9 @@ use crate::errors::OpenVTCError;
 use crate::relationships::Relationships;
 use crate::tasks::Tasks;
 use crate::vrc::Vrcs;
-use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
+use std::time::{Duration, SystemTime};
 use uuid::Uuid;
 
 /// A VTC community is keyed by its DID (`did:webvh:...`).
@@ -64,7 +64,8 @@ pub struct KeyRef {
     /// What the key is used for.
     pub purpose: KeyTypes,
     /// When the key was created.
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub created_at: SystemTime,
 }
 
 /// An account-level persona — a self-contained durable identity, a `did:webvh`
@@ -105,7 +106,8 @@ pub struct PersonaRecord {
     /// top context.
     pub origin_context_id: String,
     /// When the persona was created.
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub created_at: SystemTime,
     /// Optional human-friendly label.
     pub label: Option<String>,
 
@@ -247,7 +249,8 @@ pub struct DecisionEvidence {
     /// ([`CommunityRecord::receipt_at`]), which for an offline member can lag
     /// the decision arbitrarily. `None` when the path carried no decision time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub decided_at: Option<DateTime<Utc>>,
+    #[serde(with = "affinidi_time::serde_rfc3339_option")]
+    pub decided_at: Option<SystemTime>,
     /// How the community handled our published record on removal
     /// (`purge` / `tombstone` / `historical`). Removal-only; `None` for a join
     /// rejection, which leaves no member record to dispose of.
@@ -321,9 +324,11 @@ pub struct CommunityRecord {
     #[serde(default)]
     pub acknowledged: bool,
     /// Set when the membership first becomes `Active` (member-since; R-C-2).
-    pub member_since: Option<DateTime<Utc>>,
+    #[serde(with = "affinidi_time::serde_rfc3339_option", default)]
+    pub member_since: Option<SystemTime>,
     /// When the join request was submitted — anchors the 7-day timeout (D16).
-    pub requested_at: Option<DateTime<Utc>>,
+    #[serde(with = "affinidi_time::serde_rfc3339_option", default)]
+    pub requested_at: Option<SystemTime>,
     /// When the VTC first acknowledged the join (any correlated response: verdict
     /// refer/request_more, status deferred, recoverable trust-task-error, or the
     /// legacy submit-receipt). `Some` means the submit reached the VTC and is
@@ -331,7 +336,8 @@ pub struct CommunityRecord {
     /// means the submit may have been dropped (size limit / unhandled type) —
     /// surfaced in the UI so it isn't mistaken for a healthy wait (D16).
     #[serde(default)]
-    pub receipt_at: Option<DateTime<Utc>>,
+    #[serde(with = "affinidi_time::serde_rfc3339_option")]
+    pub receipt_at: Option<SystemTime>,
     /// When the VTC first told us it **approved** the join (a `status` poll
     /// answering `approved`).
     ///
@@ -341,7 +347,8 @@ pub struct CommunityRecord {
     /// credential not received" rather than "may not have been received", and
     /// what entitles a member to ask the community to renew before it has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub approved_at: Option<DateTime<Utc>>,
+    #[serde(with = "affinidi_time::serde_rfc3339_option")]
+    pub approved_at: Option<SystemTime>,
     /// What the community last said about delivering this approved join's
     /// credentials (`join-requests/status/0.1`, trust-tasks-tf #709): whether
     /// it holds our acknowledgement, and its answer to the last
@@ -497,12 +504,16 @@ struct CommunityRecordShadow {
     archived: bool,
     #[serde(default)]
     acknowledged: bool,
-    member_since: Option<DateTime<Utc>>,
-    requested_at: Option<DateTime<Utc>>,
+    #[serde(with = "affinidi_time::serde_rfc3339_option", default)]
+    member_since: Option<SystemTime>,
+    #[serde(with = "affinidi_time::serde_rfc3339_option", default)]
+    requested_at: Option<SystemTime>,
     #[serde(default)]
-    receipt_at: Option<DateTime<Utc>>,
+    #[serde(with = "affinidi_time::serde_rfc3339_option")]
+    receipt_at: Option<SystemTime>,
     #[serde(default)]
-    approved_at: Option<DateTime<Utc>>,
+    #[serde(with = "affinidi_time::serde_rfc3339_option")]
+    approved_at: Option<SystemTime>,
     #[serde(default)]
     credential_delivery: Option<CredentialDelivery>,
     #[serde(default)]
@@ -575,7 +586,7 @@ impl From<CommunityRecordShadow> for CommunityRecord {
         // refuse it) or allowed to fail the load (one stale credential must not
         // lock the member out of their config).
         let mut retired_credentials = shadow.retired_credentials;
-        let now = Utc::now();
+        let now = SystemTime::now();
         credentials.retain(|kind, vc| match crate::dtg::nonconformance(vc) {
             None => true,
             Some(reason) => {
@@ -674,7 +685,8 @@ pub struct RetiredCredential {
     /// Why it does not conform, as `dtg-credentials` put it.
     pub reason: String,
     /// When it was set aside.
-    pub retired_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub retired_at: SystemTime,
 }
 
 impl RetiredCredential {
@@ -686,7 +698,7 @@ impl RetiredCredential {
         kind: &str,
         vc: &serde_json::Value,
         reason: String,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) {
         let credential_id = vc
             .get("id")
@@ -716,14 +728,14 @@ impl RetiredCredential {
 
 /// Client-side timeout for an unanswered `Pending` join (D16 / R-B-7): a join
 /// request with no decision after this many days transitions to `Expired`.
-pub const PENDING_TIMEOUT_DAYS: i64 = 7;
+pub const PENDING_TIMEOUT_DAYS: u64 = 7;
 
 /// Grace period before a `Pending` join with no VTC acknowledgement
 /// ([`CommunityRecord::receipt_at`] still `None`) is flagged as possibly-dropped.
 /// A verdict/receipt normally returns within seconds; 2 minutes absorbs a slow
 /// but healthy round-trip while surfacing a dropped submit (size limit / unhandled
 /// type) far earlier than the 7-day [`PENDING_TIMEOUT_DAYS`].
-pub const PENDING_ACK_GRACE_SECS: i64 = 120;
+pub const PENDING_ACK_GRACE_SECS: u64 = 120;
 
 impl CommunityRecord {
     /// Clear the [`RetiredCredential`] notices of `kind` (a
@@ -746,7 +758,7 @@ impl CommunityRecord {
         sub_context_id: String,
         persona_ref: PersonaId,
         request_id: Uuid,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Self {
         CommunityRecord {
             extra: serde_json::Map::new(),
@@ -796,7 +808,7 @@ impl CommunityRecord {
     /// `now` the first time the membership becomes active (R-C-2); leaves an
     /// existing timestamp untouched so a re-activation keeps the original date.
     /// Returning to a live state clears any prior acknowledgement (R-S-2).
-    pub fn activate(&mut self, now: DateTime<Utc>) {
+    pub fn activate(&mut self, now: SystemTime) {
         if self.member_since.is_none() {
             self.member_since = Some(now);
         }
@@ -889,17 +901,17 @@ impl CommunityRecord {
     /// timeout (R-B-7 / D16). No-op unless the membership is currently `Pending`
     /// with a `requested_at` at least the timeout old. Returns `true` if it
     /// transitioned to `Expired`.
-    pub fn expire_if_stale(&mut self, now: DateTime<Utc>) -> bool {
-        self.expire_if_stale_after(now, TimeDelta::days(PENDING_TIMEOUT_DAYS))
+    pub fn expire_if_stale(&mut self, now: SystemTime) -> bool {
+        self.expire_if_stale_after(now, crate::time_fmt::days(PENDING_TIMEOUT_DAYS))
     }
 
     /// [`Self::expire_if_stale`] with the timeout given — a community's
     /// published `decisionSla` for a vetted join, which may be longer or shorter
     /// than the client default.
-    pub fn expire_if_stale_after(&mut self, now: DateTime<Utc>, timeout: TimeDelta) -> bool {
+    pub fn expire_if_stale_after(&mut self, now: SystemTime, timeout: Duration) -> bool {
         if matches!(self.status, CommunityStatus::Pending { .. })
             && let Some(requested) = self.requested_at
-            && now - requested >= timeout
+            && crate::time_fmt::since(now, requested) >= timeout
         {
             self.status = CommunityStatus::Expired;
             self.acknowledged = false;
@@ -914,7 +926,7 @@ impl CommunityRecord {
     /// [`receipt_at`](Self::receipt_at) once with `now`; subsequent calls are
     /// no-ops (the first contact is what matters). Returns `true` if it set the
     /// timestamp (the caller should persist). Only meaningful while `Pending`.
-    pub fn mark_acknowledged(&mut self, now: DateTime<Utc>) -> bool {
+    pub fn mark_acknowledged(&mut self, now: SystemTime) -> bool {
         if self.receipt_at.is_none() {
             self.receipt_at = Some(now);
             return true;
@@ -969,7 +981,7 @@ impl CommunityRecord {
 
     /// Record that the VTC approved this join, once. Returns whether anything
     /// changed, so the caller knows whether to persist.
-    pub fn mark_approved(&mut self, now: DateTime<Utc>) -> bool {
+    pub fn mark_approved(&mut self, now: SystemTime) -> bool {
         if self.approved_at.is_none() {
             self.approved_at = Some(now);
             return true;
@@ -1017,12 +1029,15 @@ impl CommunityRecord {
     /// land, and `notNeeded` or an exhausted limit ends the asking. The poll is
     /// already backed off, so this never asks more often than the poll runs,
     /// and the poller caps how many polls carry it.
-    pub fn wants_credential_resend(&self, now: DateTime<Utc>) -> bool {
+    pub fn wants_credential_resend(&self, now: SystemTime) -> bool {
         if !self.approved_awaiting_credential() {
             return false;
         }
-        let grace = TimeDelta::seconds(CREDENTIAL_RESEND_GRACE_SECS);
-        if self.approved_at.is_none_or(|at| now - at < grace) {
+        let grace = Duration::from_secs(CREDENTIAL_RESEND_GRACE_SECS);
+        if self
+            .approved_at
+            .is_none_or(|at| crate::time_fmt::since(now, at) < grace)
+        {
             return false;
         }
         let Some(delivery) = &self.credential_delivery else {
@@ -1033,7 +1048,7 @@ impl CommunityRecord {
         }
         match delivery.last_answer {
             None => true,
-            Some(CredentialResendAnswer::Queued { at }) => now - at >= grace,
+            Some(CredentialResendAnswer::Queued { at }) => crate::time_fmt::since(now, at) >= grace,
             Some(CredentialResendAnswer::RateLimited {
                 retry_after: Some(t),
             }) => now >= t,
@@ -1049,12 +1064,12 @@ impl CommunityRecord {
     /// have been dropped (size limit / unhandled type) rather than healthily
     /// awaiting a decision. False once any response has set `receipt_at`, for
     /// non-`Pending` states, or while still inside the grace window.
-    pub fn pending_unacknowledged(&self, now: DateTime<Utc>) -> bool {
+    pub fn pending_unacknowledged(&self, now: SystemTime) -> bool {
         matches!(self.status, CommunityStatus::Pending { .. })
             && self.receipt_at.is_none()
-            && self
-                .requested_at
-                .is_some_and(|r| now - r >= TimeDelta::seconds(PENDING_ACK_GRACE_SECS))
+            && self.requested_at.is_some_and(|r| {
+                crate::time_fmt::since(now, r) >= Duration::from_secs(PENDING_ACK_GRACE_SECS)
+            })
     }
 }
 
@@ -1087,7 +1102,7 @@ pub struct PendingPoll {
 /// How long after an approval — or after a re-delivery was queued — before we
 /// ask for the credentials (again). Delivery is a push through a mediator, and
 /// asking before it could have arrived only spends the community's limit.
-pub const CREDENTIAL_RESEND_GRACE_SECS: i64 = 10 * 60;
+pub const CREDENTIAL_RESEND_GRACE_SECS: u64 = 10 * 60;
 
 /// What a community has said about delivering an approved join's credentials.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1107,14 +1122,16 @@ pub enum CredentialResendAnswer {
     /// A re-delivery was queued at `at`.
     Queued {
         /// When the community queued the re-delivery.
-        at: DateTime<Utc>,
+        #[serde(with = "affinidi_time::serde_rfc3339")]
+        at: SystemTime,
     },
     /// Too soon; `retry_after` is when to ask again, `None` once the
     /// community's limit is spent.
     #[serde(rename_all = "camelCase")]
     RateLimited {
         /// When to ask again; `None` once the community's limit is spent.
-        retry_after: Option<DateTime<Utc>>,
+        #[serde(with = "affinidi_time::serde_rfc3339_option", default)]
+        retry_after: Option<SystemTime>,
     },
     /// The community says delivery is already acknowledged.
     NotNeeded,
@@ -1343,7 +1360,7 @@ impl Account {
     ///
     /// Read-only and cheap — the caller (a periodic reconcile) runs this on
     /// every tick and expects an empty vector to be the normal answer.
-    pub fn pollable_pending(&self, now: DateTime<Utc>) -> Vec<PendingPoll> {
+    pub fn pollable_pending(&self, now: SystemTime) -> Vec<PendingPoll> {
         self.memberships()
             .filter(|c| c.is_pollable_pending())
             .filter_map(|c| {
@@ -1430,8 +1447,8 @@ impl Account {
     /// (R-B-7 / D16). Returns the `(vtc, persona)` of each membership that
     /// transitioned to `Expired` so the caller can persist and raise the
     /// actions-required indicator (R-S-2).
-    pub fn expire_stale_pending(&mut self, now: DateTime<Utc>) -> Vec<(VtcDid, PersonaId)> {
-        self.expire_stale_pending_with(now, |_| TimeDelta::days(PENDING_TIMEOUT_DAYS))
+    pub fn expire_stale_pending(&mut self, now: SystemTime) -> Vec<(VtcDid, PersonaId)> {
+        self.expire_stale_pending_with(now, |_| crate::time_fmt::days(PENDING_TIMEOUT_DAYS))
     }
 
     /// [`Self::expire_stale_pending`] with a timeout chosen per membership, so a
@@ -1439,8 +1456,8 @@ impl Account {
     /// rather than the fixed client default (vetting-process.md §14.1).
     pub fn expire_stale_pending_with(
         &mut self,
-        now: DateTime<Utc>,
-        timeout_for: impl Fn(&CommunityRecord) -> TimeDelta,
+        now: SystemTime,
+        timeout_for: impl Fn(&CommunityRecord) -> Duration,
     ) -> Vec<(VtcDid, PersonaId)> {
         let mut expired = Vec::new();
         for community in self.memberships_mut() {
@@ -1565,11 +1582,11 @@ mod tests {
             key_refs: vec![KeyRef {
                 key_id: format!("key-{label}"),
                 purpose: KeyTypes::PersonaSigning,
-                created_at: Utc::now(),
+                created_at: SystemTime::now(),
             }],
             mediator_did: None,
             origin_context_id: format!("openvtc/{label}"),
-            created_at: Utc::now(),
+            created_at: SystemTime::now(),
             label: Some(label.to_string()),
         }
     }
@@ -1584,7 +1601,7 @@ mod tests {
             "key_refs": [],
             "mediator_did": null,
             "origin_context_id": "openvtc/dave",
-            "created_at": Utc::now(),
+            "created_at": crate::time_fmt::rfc3339(SystemTime::now()),
             "label": "Dave",
         });
         let record: PersonaRecord = serde_json::from_value(legacy).unwrap();
@@ -1667,7 +1684,7 @@ mod tests {
             "key_refs": [],
             "mediator_did": null,
             "origin_context_id": "openvtc/dave",
-            "created_at": Utc::now(),
+            "created_at": crate::time_fmt::rfc3339(SystemTime::now()),
             "label": "Dave",
         });
 
@@ -1894,7 +1911,7 @@ mod tests {
 
     #[test]
     fn new_pending_builds_a_live_pending_record() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let pid = PersonaId::new();
         let req = Uuid::new_v4();
         let rec = CommunityRecord::new_pending(
@@ -2054,13 +2071,13 @@ mod tests {
     fn activate_stamps_member_since_once() {
         let pid = PersonaId::new();
         let mut c = community("v", pid, pending());
-        let t0 = Utc::now();
+        let t0 = SystemTime::now();
         c.activate(t0);
         assert_eq!(c.status, CommunityStatus::Active);
         assert_eq!(c.member_since, Some(t0));
 
         // Re-activating keeps the original member-since date.
-        c.activate(t0 + TimeDelta::days(5));
+        c.activate(t0 + crate::time_fmt::days(5));
         assert_eq!(c.member_since, Some(t0), "member_since must not be reset");
     }
 
@@ -2111,23 +2128,23 @@ mod tests {
     #[test]
     fn expire_if_stale_only_fires_for_old_pending() {
         let pid = PersonaId::new();
-        let now = Utc::now();
+        let now = SystemTime::now();
 
         // Fresh pending (just under the timeout): not expired.
         let mut fresh = community("v", pid, pending());
-        fresh.requested_at = Some(now - TimeDelta::days(PENDING_TIMEOUT_DAYS - 1));
+        fresh.requested_at = Some(now - crate::time_fmt::days(PENDING_TIMEOUT_DAYS - 1));
         assert!(!fresh.expire_if_stale(now));
         assert!(matches!(fresh.status, CommunityStatus::Pending { .. }));
 
         // Stale pending (at the timeout): expires.
         let mut stale = community("v", pid, pending());
-        stale.requested_at = Some(now - TimeDelta::days(PENDING_TIMEOUT_DAYS));
+        stale.requested_at = Some(now - crate::time_fmt::days(PENDING_TIMEOUT_DAYS));
         assert!(stale.expire_if_stale(now));
         assert_eq!(stale.status, CommunityStatus::Expired);
 
         // Active is never expired, however old.
         let mut active = community("v", pid, CommunityStatus::Active);
-        active.requested_at = Some(now - TimeDelta::days(365));
+        active.requested_at = Some(now - crate::time_fmt::days(365));
         assert!(!active.expire_if_stale(now));
         assert_eq!(active.status, CommunityStatus::Active);
 
@@ -2143,7 +2160,7 @@ mod tests {
     fn a_credential_refusal_is_noted_on_the_awaiting_join_only() {
         let (awaiting, unapproved) = (PersonaId::new(), PersonaId::new());
         let mut a = community("v", awaiting, pending());
-        a.approved_at = Some(Utc::now());
+        a.approved_at = Some(SystemTime::now());
         let mut acct = Account::default();
         acct.communities
             .insert("v".into(), vec![a, community("v", unapproved, pending())]);
@@ -2164,14 +2181,14 @@ mod tests {
     #[test]
     fn mark_acknowledged_stamps_once() {
         let pid = PersonaId::new();
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut c = community("v", pid, pending());
         assert!(c.receipt_at.is_none());
         // First contact stamps; returns true (caller persists).
         assert!(c.mark_acknowledged(now));
         assert_eq!(c.receipt_at, Some(now));
         // A later contact is a no-op — first contact is what matters.
-        assert!(!c.mark_acknowledged(now + TimeDelta::seconds(10)));
+        assert!(!c.mark_acknowledged(now + Duration::from_secs(10)));
         assert_eq!(c.receipt_at, Some(now));
     }
 
@@ -2181,8 +2198,8 @@ mod tests {
     #[test]
     fn credential_resend_is_asked_only_when_the_community_offers_it() {
         let pid = PersonaId::new();
-        let now = Utc::now();
-        let grace = TimeDelta::seconds(CREDENTIAL_RESEND_GRACE_SECS);
+        let now = SystemTime::now();
+        let grace = Duration::from_secs(CREDENTIAL_RESEND_GRACE_SECS);
         let approved = |delivery: Option<CredentialDelivery>| {
             let mut c = community("v", pid, pending());
             c.mark_approved(now - grace);
@@ -2256,12 +2273,12 @@ mod tests {
     #[test]
     fn pending_unacknowledged_flags_only_unacked_pending_past_grace() {
         let pid = PersonaId::new();
-        let now = Utc::now();
-        let grace = TimeDelta::seconds(PENDING_ACK_GRACE_SECS);
+        let now = SystemTime::now();
+        let grace = Duration::from_secs(PENDING_ACK_GRACE_SECS);
 
         // Pending, no receipt, within grace: not yet flagged.
         let mut fresh = community("v", pid, pending());
-        fresh.requested_at = Some(now - grace + TimeDelta::seconds(1));
+        fresh.requested_at = Some(now - grace + Duration::from_secs(1));
         assert!(!fresh.pending_unacknowledged(now));
 
         // Pending, no receipt, past grace: flagged (possibly dropped).
@@ -2271,13 +2288,13 @@ mod tests {
 
         // Pending but acknowledged: never flagged, however old.
         let mut acked = community("v", pid, pending());
-        acked.requested_at = Some(now - TimeDelta::days(1));
-        acked.mark_acknowledged(now - TimeDelta::days(1));
+        acked.requested_at = Some(now - crate::time_fmt::days(1));
+        acked.mark_acknowledged(now - crate::time_fmt::days(1));
         assert!(!acked.pending_unacknowledged(now));
 
         // Non-Pending is never flagged.
         let mut active = community("v", pid, CommunityStatus::Active);
-        active.requested_at = Some(now - TimeDelta::days(1));
+        active.requested_at = Some(now - crate::time_fmt::days(1));
         assert!(!active.pending_unacknowledged(now));
     }
 
@@ -2328,7 +2345,7 @@ mod tests {
         confirmed.submit_transport = Some(crate::didcomm::MessagingTransport::Tsp);
         acct.add_membership(confirmed);
 
-        let pollable = acct.pollable_pending(Utc::now());
+        let pollable = acct.pollable_pending(SystemTime::now());
         assert_eq!(
             pollable.len(),
             2,
@@ -2460,7 +2477,7 @@ mod tests {
 
     #[test]
     fn a_published_decision_sla_replaces_the_client_timeout() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut acct = Account::default();
         let mut record = CommunityRecord::new_pending(
             "did:webvh:vetted".into(),
@@ -2471,14 +2488,14 @@ mod tests {
             now,
         );
         // Older than the 7-day default, younger than a 30-day SLA.
-        record.requested_at = Some(now - TimeDelta::days(PENDING_TIMEOUT_DAYS + 3));
+        record.requested_at = Some(now - crate::time_fmt::days(PENDING_TIMEOUT_DAYS + 3));
         acct.add_membership(record);
 
         let expired = acct.expire_stale_pending_with(now, |c| {
             if c.vtc_did == "did:webvh:vetted" {
-                TimeDelta::days(30)
+                crate::time_fmt::days(30)
             } else {
-                TimeDelta::days(PENDING_TIMEOUT_DAYS)
+                crate::time_fmt::days(PENDING_TIMEOUT_DAYS)
             }
         });
         assert!(expired.is_empty(), "the community said it may take 30 days");
@@ -2492,14 +2509,14 @@ mod tests {
     fn expire_stale_pending_sweeps_and_reports() {
         let mut acct = Account::default();
         let pid = PersonaId::new();
-        let now = Utc::now();
+        let now = SystemTime::now();
 
         let mut stale = community("stale", pid, pending());
-        stale.requested_at = Some(now - TimeDelta::days(10));
+        stale.requested_at = Some(now - crate::time_fmt::days(10));
         acct.add_membership(stale);
 
         let mut fresh = community("fresh", pid, pending());
-        fresh.requested_at = Some(now - TimeDelta::days(1));
+        fresh.requested_at = Some(now - crate::time_fmt::days(1));
         acct.add_membership(fresh);
 
         acct.add_membership(community("active", pid, CommunityStatus::Active));
@@ -2550,7 +2567,7 @@ mod tests {
         let mut c = community("v", pid, CommunityStatus::Rejected);
         c.acknowledge();
         assert!(!c.needs_attention());
-        c.activate(Utc::now());
+        c.activate(SystemTime::now());
         assert!(!c.acknowledged, "returning to a live state clears the ack");
         assert!(!c.needs_attention(), "Active never nags");
         c.remove(DecisionEvidence::default());
@@ -2721,7 +2738,7 @@ mod forward_compat_tests {
                     key_refs: Vec::new(),
                     mediator_did: None,
                     origin_context_id: "top".to_string(),
-                    created_at: Utc::now(),
+                    created_at: SystemTime::now(),
                     label: None,
                     extra: serde_json::Map::new(),
                 },

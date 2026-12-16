@@ -339,6 +339,7 @@ pub fn vetter_profile_request(
 pub mod pcs {
     use serde::{Deserialize, Serialize};
     use serde_json::Value;
+    use std::time::SystemTime;
 
     /// `vtc/vetting/vetters/pcs-root/0.1`.
     pub const ROOT_TYPE: &str = "https://trusttasks.org/spec/vtc/vetting/vetters/pcs-root/0.1";
@@ -437,9 +438,11 @@ pub mod pcs {
     #[serde(rename_all = "camelCase", deny_unknown_fields)]
     pub struct EventWindow {
         /// First day of the event, inclusive.
-        pub start_date: chrono::NaiveDate,
+        #[serde(with = "crate::time_fmt::serde_date")]
+        pub start_date: time::Date,
         /// Last day of the event, inclusive; not before `start_date`.
-        pub end_date: chrono::NaiveDate,
+        #[serde(with = "crate::time_fmt::serde_date")]
+        pub end_date: time::Date,
     }
 
     /// Where the request stands.
@@ -472,7 +475,8 @@ pub mod pcs {
         pub drip_per_tick: Option<usize>,
         /// When approved: the last day the label is accepted.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub closes_after: Option<chrono::NaiveDate>,
+        #[serde(with = "crate::time_fmt::serde_date::option")]
+        pub closes_after: Option<time::Date>,
         /// Vendor-namespaced extensions, kept opaque.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub ext: Option<Value>,
@@ -498,7 +502,8 @@ pub mod pcs {
         /// The challenge, lowercase hex: compared for equality, never parsed.
         pub challenge: String,
         /// After this instant the challenge is refused.
-        pub expires_at: chrono::DateTime<chrono::Utc>,
+        #[serde(with = "affinidi_time::serde_rfc3339")]
+        pub expires_at: SystemTime,
         /// Vendor-namespaced extensions, kept opaque.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub ext: Option<Value>,

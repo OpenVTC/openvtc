@@ -13,7 +13,7 @@
 //! same reason [`super::guide`] makes the requirement sentences: one wording,
 //! wherever it is shown.
 
-use chrono::{DateTime, Utc};
+use std::time::SystemTime;
 
 use super::applicant::{Application, NextStep, RequestState};
 use super::vetter::{DeskEntry, DeskState};
@@ -146,7 +146,7 @@ pub struct JourneyStep<S> {
 
 /// An application's journey, every step in order.
 #[must_use]
-pub fn applicant_journey(app: &Application, now: DateTime<Utc>) -> Vec<JourneyStep<ApplicantStep>> {
+pub fn applicant_journey(app: &Application, now: SystemTime) -> Vec<JourneyStep<ApplicantStep>> {
     let next = app.next_step(now);
     let evaluation = app.checklist(now);
     let satisfied = evaluation.as_ref().is_some_and(|e| e.satisfied());
@@ -416,7 +416,7 @@ mod tests {
             "did:web:vtc.example",
             PersonaId::new(),
             "did:key:zApplicant",
-            Utc::now(),
+            SystemTime::now(),
         )
         .unwrap()
     }
@@ -433,7 +433,7 @@ mod tests {
     }
 
     fn states(app: &Application) -> Vec<StepState> {
-        applicant_journey(app, Utc::now())
+        applicant_journey(app, SystemTime::now())
             .into_iter()
             .map(|s| s.state)
             .collect()
@@ -446,7 +446,7 @@ mod tests {
         let a = app();
         assert_eq!(states(&a), [Current, Todo, Todo, Todo, Todo, Todo]);
         assert_eq!(
-            current(&applicant_journey(&a, Utc::now())),
+            current(&applicant_journey(&a, SystemTime::now())),
             Some(ApplicantStep::Requirements)
         );
     }
@@ -461,7 +461,7 @@ mod tests {
             profile_id: "p".into(),
             name: "Work".into(),
         });
-        let journey = applicant_journey(&a, Utc::now());
+        let journey = applicant_journey(&a, SystemTime::now());
         assert_eq!(current(&journey), Some(ApplicantStep::Vetters));
         assert_eq!(journey[1].detail.as_deref(), Some("Work"));
         assert_eq!(journey[4].detail.as_deref(), Some("0 of 2"));

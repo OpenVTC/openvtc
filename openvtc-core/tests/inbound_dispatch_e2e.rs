@@ -23,6 +23,7 @@ mod common;
 
 use std::sync::Arc;
 use std::time::Duration;
+use std::time::SystemTime;
 
 use affinidi_tdk::TDK;
 use affinidi_tdk::didcomm::Message;
@@ -127,7 +128,7 @@ impl Pair {
         Message::build(uuid::Uuid::new_v4().to_string(), typ.to_string(), body)
             .from(self.alice_did.clone())
             .to(self.bob_did.clone())
-            .created_time(chrono::Utc::now().timestamp() as u64)
+            .created_time(affinidi_time::unix_seconds(SystemTime::now()) as u64)
             .finalize()
     }
 }
@@ -180,7 +181,7 @@ fn bob_config(bob_did: &str) -> (Config, PersonaId) {
             key_refs: vec![],
             mediator_did: None,
             origin_context_id: "openvtc".into(),
-            created_at: chrono::Utc::now(),
+            created_at: SystemTime::now(),
             label: None,
         },
     );
@@ -214,7 +215,7 @@ fn with_relationship(config: &mut Config, alice: &str, bob: &str) {
             our_did: Arc::new(bob.to_string()),
             remote_did: Arc::clone(&alice),
             remote_p_did: alice,
-            created: chrono::Utc::now(),
+            created: SystemTime::now(),
             state: RelationshipState::Established,
             our_persona: None,
             needs_reestablishment: false,
@@ -368,7 +369,7 @@ async fn a_vrc_in_an_established_relationship_is_proven_then_queued() {
         pair.alice_did.clone(),
         dtg_credentials::IssuerScope::Pairwise,
         pair.bob_did.clone(),
-        chrono::Utc::now(),
+        SystemTime::now().into(),
         None,
     );
     vrc.sign(&pair.alice_key, None).await.expect("Alice signs");
@@ -400,7 +401,7 @@ async fn a_communitys_signed_refusal_rejects_our_pending_join() {
         "openvtc/alice".into(),
         pid,
         request_id,
-        chrono::Utc::now(),
+        SystemTime::now(),
     ));
 
     let mut document = serde_json::from_value(serde_json::json!({
@@ -408,7 +409,7 @@ async fn a_communitys_signed_refusal_rejects_our_pending_join() {
         "type": "https://trusttasks.org/spec/trust-task-error/0.1",
         "issuer": pair.alice_did,
         "recipient": pair.bob_did,
-        "issuedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        "issuedAt": openvtc_core::time_fmt::rfc3339_secs(SystemTime::now()),
         "threadId": request_id.to_string(),
         "payload": {
             "code": "permissionDenied",

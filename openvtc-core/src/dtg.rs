@@ -288,9 +288,9 @@ pub(crate) mod fixtures {
     //! Conformant DTG credentials for tests, built through `dtg-credentials` so
     //! they cannot drift from the specification the way hand-written JSON did.
 
-    use chrono::{Duration, Utc};
     use dtg_credentials::DTGCredential;
     use serde_json::{Value, json};
+    use std::time::{Duration, SystemTime};
 
     /// The pre-v1 DTG context. Named once, here, for the tests that prove it is
     /// refused; nothing outside a test may emit or accept it.
@@ -327,8 +327,8 @@ pub(crate) mod fixtures {
             community.to_string(),
             scope,
             member.to_string(),
-            Utc::now() - Duration::minutes(1),
-            Some(Utc::now() + Duration::days(365)),
+            (SystemTime::now() - Duration::from_mins(1)).into(),
+            Some((SystemTime::now() + crate::time_fmt::days(365)).into()),
             false,
         ))
         .expect("serialise")
@@ -357,8 +357,8 @@ pub(crate) mod fixtures {
                 scope,
                 member.to_string(),
                 role,
-                Utc::now() - Duration::minutes(1),
-                Utc::now() + Duration::days(365),
+                (SystemTime::now() - Duration::from_mins(1)).into(),
+                (SystemTime::now() + crate::time_fmt::days(365)).into(),
             )
             .expect("a role VAC")
             .with_max_attenuation(0)
@@ -405,7 +405,7 @@ pub(crate) mod fixtures {
                 member.into(),
                 value,
                 &task,
-                Utc::now() - Duration::minutes(1),
+                (SystemTime::now() - Duration::from_mins(1)).into(),
                 None,
             )
             .expect("a vetted/1 statement"),
@@ -429,6 +429,7 @@ pub(crate) mod fixtures {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::time::SystemTime;
 
     #[test]
     fn a_relationship_scope_follows_the_identifier_it_uses() {
@@ -469,8 +470,8 @@ mod tests {
             "did:example:m".into(),
             "did:example:elsewhere".into(),
             vec!["role:vetter".into()],
-            chrono::Utc::now(),
-            chrono::Utc::now() + chrono::Duration::days(1),
+            SystemTime::now().into(),
+            (SystemTime::now() + crate::time_fmt::days(1)).into(),
         )
         .unwrap();
         assert_eq!(community_roles(&other), None);
@@ -497,8 +498,8 @@ mod tests {
             "did:example:m".into(),
             "did:example:c".into(),
             vec!["role:vetter".into()],
-            chrono::Utc::now(),
-            chrono::Utc::now() + chrono::Duration::days(1),
+            SystemTime::now().into(),
+            (SystemTime::now() + crate::time_fmt::days(1)).into(),
         )
         .unwrap();
         assert_eq!(community_roles(&pairwise), None);
@@ -537,7 +538,7 @@ mod tests {
             "did:example:m".into(),
             value,
             &task,
-            chrono::Utc::now(),
+            SystemTime::now().into(),
             None,
         )
         .unwrap()
@@ -596,7 +597,7 @@ mod tests {
             "did:example:s".into(),
             "https://example.org/predicates/likes/1",
             StatementObject::Value(json!({ "what": "tea" })),
-            chrono::Utc::now(),
+            SystemTime::now().into(),
             None,
         )
         .unwrap();

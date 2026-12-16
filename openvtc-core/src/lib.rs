@@ -83,8 +83,10 @@ pub mod specs {
     include!(concat!(env!("OUT_DIR"), "/trust_tasks_generated.rs"));
 }
 pub mod status_list;
+#[cfg(test)]
+mod stored_time_forms;
 pub mod tasks;
-pub mod time_compat;
+pub mod time_fmt;
 /// Building a Trust Task document — once, for every verb that sends one.
 pub mod trust_task_doc;
 pub mod tsp;

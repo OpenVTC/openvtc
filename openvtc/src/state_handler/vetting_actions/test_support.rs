@@ -1,12 +1,12 @@
 //! Fixtures shared by the vetting tests: a hidden-vetter book, mode readings,
 //! a pending ticket, and first-vtc's manifest.
 
-use chrono::{DateTime, Utc};
 use openvtc_core::config::account::PersonaId;
 use openvtc_core::vetting::VettingBook;
 use openvtc_core::vetting::book::HiddenVetterState;
 use openvtc_core::vetting::mode::VetterMode;
 use serde_json::Value;
+use std::time::SystemTime;
 
 use crate::state_handler::main_page::content::{PendingTicket, VettingMembership};
 
@@ -46,18 +46,13 @@ pub(super) fn hidden_vetter_book(tokens: usize, enrolled: bool) -> (VettingBook,
         &mut book,
         "did:web:first-vtc.example",
         VetterMode::PcsZkp,
-        Utc::now(),
+        SystemTime::now(),
     );
     (book, persona)
 }
 
 /// Record that `community`'s manifest, read at `at`, said `mode`.
-pub(super) fn read_as(
-    book: &mut VettingBook,
-    community: &str,
-    mode: VetterMode,
-    at: DateTime<Utc>,
-) {
+pub(super) fn read_as(book: &mut VettingBook, community: &str, mode: VetterMode, at: SystemTime) {
     use openvtc_core::vetting::book::KnownCommunity;
     use openvtc_core::vetting::mode::ModeRead;
     let read = Some(ModeRead { mode, read_at: at });
@@ -99,7 +94,7 @@ pub(super) fn manifest_payload(pcs: bool) -> Value {
     serde_json::json!({ "criteria": [ { "id": "c1", "vetting": vetting } ] })
 }
 
-pub(super) fn pending_for(persona: PersonaId, asked_at: DateTime<Utc>) -> PendingTicket {
+pub(super) fn pending_for(persona: PersonaId, asked_at: SystemTime) -> PendingTicket {
     PendingTicket {
         membership: VettingMembership {
             community: "did:web:first-vtc.example".into(),
@@ -124,7 +119,7 @@ pub(super) fn first_vtc_book() -> (VettingBook, String) {
     let (parsed, meta) =
         openvtc_core::vetting::protocol::read_manifest(protocol, &payload).unwrap();
     let mut book = VettingBook::default();
-    let now = Utc::now();
+    let now = SystemTime::now();
     book.learn_manifest_in(&community, &parsed, Some(protocol), &meta, now);
     book.learn_mode(&community, &payload, None, now);
     (book, community)

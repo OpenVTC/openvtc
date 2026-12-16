@@ -46,7 +46,7 @@
 //! refused with what the DID already holds, and a device that serves two
 //! communities uses a key per community.
 
-use chrono::{DateTime, Duration, TimeZone, Utc};
+use std::time::SystemTime;
 use vta_sdk::acl::{ActScope, ContextDirection};
 use vta_sdk::client::{AclEntryResponse, CreateAclRequest, UpdateAclRequest, VtaClient};
 use vta_sdk::context_path::is_ancestor_or_self;
@@ -71,7 +71,7 @@ pub struct ExpiryChoice {
     /// How the choice reads on screen.
     pub label: &'static str,
     /// How long the grant lasts.
-    pub days: i64,
+    pub days: u64,
 }
 
 /// The expiries offered, shortest first.
@@ -101,11 +101,11 @@ pub const DEFAULT_EXPIRY: usize = 1;
 /// When a grant made at `now` with expiry choice `index` ends. An index past
 /// the end takes the longest choice rather than panicking.
 #[must_use]
-pub fn expires_at(now: DateTime<Utc>, index: usize) -> DateTime<Utc> {
+pub fn expires_at(now: SystemTime, index: usize) -> SystemTime {
     let choice = EXPIRY_CHOICES
         .get(index)
         .unwrap_or(&EXPIRY_CHOICES[EXPIRY_CHOICES.len() - 1]);
-    now + Duration::days(choice.days)
+    now + crate::time_fmt::days(choice.days)
 }
 
 /// Multicodec prefixes for the public keys a `did:key` can carry, with each
@@ -189,12 +189,12 @@ pub fn grant_request(
     did: &str,
     context_id: &str,
     label: &str,
-    expires: DateTime<Utc>,
+    expires: SystemTime,
 ) -> CreateAclRequest {
     CreateAclRequest::new(did, DEVICE_ROLE)
         .contexts(vec![context_id.to_string()])
         .label(label)
-        .expires_at(u64::try_from(expires.timestamp()).unwrap_or(0))
+        .expires_at(u64::try_from(affinidi_time::unix_seconds(expires)).unwrap_or(0))
 }
 
 /// Where an ACL entry may act.
@@ -229,26 +229,26 @@ pub struct DeviceGrant {
     /// this community leaves these in place.
     pub elsewhere: Vec<String>,
     /// When the entry stops authenticating; `None` for an entry without one.
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<SystemTime>,
 }
 
 impl DeviceGrant {
     /// Whether the entry has expired at `now`.
     #[must_use]
-    pub fn is_expired(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_expired(&self, now: SystemTime) -> bool {
         self.expires_at.is_some_and(|at| at <= now)
     }
 
     /// One line for the panel: role, label, expiry, and any wider reach.
     #[must_use]
-    pub fn describe(&self, now: DateTime<Utc>) -> String {
+    pub fn describe(&self, now: SystemTime) -> String {
         let mut line = self.role.clone();
         if let Some(label) = self.label.as_deref().filter(|l| !l.is_empty()) {
             line.push_str(&format!(" · {label}"));
         }
         line.push_str(&match self.expires_at {
-            Some(at) if at <= now => format!(" · expired {}", at.format("%Y-%m-%d")),
-            Some(at) => format!(" · expires {}", at.format("%Y-%m-%d %H:%M UTC")),
+            Some(at) if at <= now => format!(" · expired {}", crate::time_fmt::date(at)),
+            Some(at) => format!(" · expires {}", crate::time_fmt::date_time_utc(at)),
             None => " · no expiry".to_string(),
         });
         match self.elsewhere.len() {
@@ -318,7 +318,7 @@ pub fn grant_in(entry: &AclEntryResponse, context_id: &str) -> Option<DeviceGran
         expires_at: entry
             .expires_at
             .and_then(|secs| i64::try_from(secs).ok())
-            .and_then(|secs| Utc.timestamp_opt(secs, 0).single()),
+            .and_then(affinidi_time::from_unix_seconds),
     })
 }
 
@@ -371,7 +371,7 @@ pub async fn grant_device(
     context_id: &str,
     did: &str,
     label: &str,
-    expires: DateTime<Utc>,
+    expires: SystemTime,
 ) -> Result<DeviceGrant, OpenVTCError> {
     require_community_context(top_context_id, context_id)?;
     let slug = parse_sub_context_id(context_id).map_or(context_id, |(_, slug)| slug);
@@ -503,10 +503,9 @@ mod tests {
     /// RFC 3339, which the SDK turns into epoch seconds.
     fn entry(did: &str, role: &str, contexts: &[&str], expires: Option<u64>) -> AclEntryResponse {
         let rfc3339 = |secs: u64| {
-            Utc.timestamp_opt(secs as i64, 0)
-                .single()
-                .expect("a valid instant")
-                .to_rfc3339()
+            crate::time_fmt::rfc3339_offset(
+                affinidi_time::from_unix_seconds(secs as i64).expect("a valid instant"),
+            )
         };
         serde_json::from_value(serde_json::json!({
             "subject": did,
@@ -549,7 +548,7 @@ mod tests {
     /// the three things that bound what the device can do.
     #[test]
     fn a_grant_is_application_in_one_context_with_an_expiry() {
-        let expires = Utc.with_ymd_and_hms(2026, 9, 18, 12, 0, 0).unwrap();
+        let expires = crate::time_fmt::utc_ymd_hms(2026, 9, 18, 12, 0, 0).unwrap();
         let req = grant_request(DEVICE, CTX, "laptop — Kernel (OpenVTC)", expires);
         let wire = serde_json::to_value(&req).unwrap();
         let entry = &wire["entry"];
@@ -559,14 +558,20 @@ mod tests {
             entry["act"],
             serde_json::json!({ "scope": "contexts", "contexts": [CTX] })
         );
-        assert_eq!(req.expires_at, Some(expires.timestamp() as u64));
+        assert_eq!(
+            req.expires_at,
+            Some(affinidi_time::unix_seconds(expires) as u64)
+        );
     }
 
     #[test]
     fn every_expiry_is_in_the_future_and_the_default_is_a_week() {
-        let now = Utc::now();
-        assert_eq!(expires_at(now, DEFAULT_EXPIRY), now + Duration::days(7));
-        assert_eq!(expires_at(now, 99), now + Duration::days(90));
+        let now = SystemTime::now();
+        assert_eq!(
+            expires_at(now, DEFAULT_EXPIRY),
+            now + crate::time_fmt::days(7)
+        );
+        assert_eq!(expires_at(now, 99), now + crate::time_fmt::days(90));
         assert!(EXPIRY_CHOICES.iter().all(|c| c.days > 0));
     }
 
@@ -621,7 +626,7 @@ mod tests {
         let dids: Vec<&str> = grants.iter().map(|g| g.did.as_str()).collect();
         assert_eq!(dids, ["did:key:zDeeper", "did:key:zInside"]);
         assert_eq!(
-            grants[1].expires_at.map(|t| t.timestamp()),
+            grants[1].expires_at.map(affinidi_time::unix_seconds),
             Some(1_900_000_000)
         );
     }
@@ -646,13 +651,13 @@ mod tests {
 
     #[test]
     fn a_grant_says_when_it_ends() {
-        let now = Utc.with_ymd_and_hms(2026, 9, 11, 0, 0, 0).unwrap();
+        let now = crate::time_fmt::utc_ymd_hms(2026, 9, 11, 0, 0, 0).unwrap();
         let live = grant_in(
             &entry(
                 DEVICE,
                 "application",
                 &[CTX],
-                Some(now.timestamp() as u64 + 86_400),
+                Some(affinidi_time::unix_seconds(now) as u64 + 86_400),
             ),
             CTX,
         )
@@ -664,7 +669,7 @@ mod tests {
                 DEVICE,
                 "application",
                 &[CTX],
-                Some(now.timestamp() as u64 - 1),
+                Some(affinidi_time::unix_seconds(now) as u64 - 1),
             ),
             CTX,
         )

@@ -453,6 +453,7 @@ mod tests {
     use super::test_support::*;
     use super::*;
     use serde_json::json;
+    use std::time::SystemTime;
 
     const SIGNER: &str = "did:webvh:QmScid:vtc.example.com";
     const OTHER: &str = "did:webvh:QmOther:evil.example.com";
@@ -701,15 +702,14 @@ mod tests {
         let key = ed_key(SIGNER, "key-0", 1);
         let doc = document(SIGNER, &[("key-0", &key)], &[]);
         for (ahead, ok) in [
-            (chrono::TimeDelta::minutes(3), true),
-            (chrono::TimeDelta::hours(1), false),
+            (Duration::from_mins(3), true),
+            (Duration::from_hours(1), false),
         ] {
             let mut st = statement();
             let p = DataIntegrityProof::sign(
                 &st,
                 &key,
-                SignOptions::new()
-                    .with_created(crate::time_compat::to_system(chrono::Utc::now() + ahead)),
+                SignOptions::new().with_created(SystemTime::now() + ahead),
             )
             .await
             .unwrap();
@@ -717,7 +717,7 @@ mod tests {
             assert_eq!(
                 verify_proofs(&st, SIGNER, &doc, ASSERT).is_ok(),
                 ok,
-                "{ahead}"
+                "{ahead:?}"
             );
         }
     }

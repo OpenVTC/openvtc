@@ -8,7 +8,6 @@
 //! (`hidden_vetting_tick`, `start_pcs_work`), which works on the loop.
 
 use crate::state_handler::main_page::status::Status;
-use chrono::{DateTime, Utc};
 use openvtc_core::config::Config;
 use openvtc_core::config::account::PersonaId;
 use openvtc_core::vetting::book::RequestVetting;
@@ -16,6 +15,7 @@ use openvtc_core::vetting::mode::{ModeFailure, VetterMode};
 use openvtc_core::vetting::queries::{CommunityQuery, QueryKind};
 use openvtc_core::vetting::vetter::{Attestation, DeskEntry, DeskState};
 use openvtc_core::vetting::wire;
+use std::time::SystemTime;
 use vta_sdk::protocols::vetting::decline::v0_1::PayloadCode;
 use vta_sdk::protocols::vetting::{
     VETTING_DECLINE_TYPE, VETTING_REVOKE_STATEMENT_TYPE, VETTING_SESSION_TYPE, VettingMethod,
@@ -122,7 +122,7 @@ pub(super) fn plan_open_session(
         required,
         vec![],
         &session_id,
-        Utc::now(),
+        SystemTime::now(),
     ) {
         Ok(body) => body,
         Err(e) => {
@@ -259,7 +259,7 @@ pub(crate) async fn refresh_vetter_side(ctx: &mut ActionCtx<'_>) {
     let communities = vetter_schedule_communities(ctx.config);
     // Where the community refused us as another key, ask it which key it bound us to — or, while
     // an admin's reset is awaited, how that reset stands.
-    let effect = plan_ask_bindings(ctx.config, Utc::now());
+    let effect = plan_ask_bindings(ctx.config, SystemTime::now());
     run(ctx, effect).await;
     let mut work = Vec::new();
     for community in communities {
@@ -302,7 +302,7 @@ fn vetter_schedule_communities(config: &Config) -> Vec<String> {
 /// never while a question is open or the community's silence is being backed off (R1.4).
 ///
 /// Each question is a [`Followup::AskBinding`], planned in turn after the one before it went.
-fn plan_ask_bindings(config: &mut Config, now: DateTime<Utc>) -> VettingEffect {
+fn plan_ask_bindings(config: &mut Config, now: SystemTime) -> VettingEffect {
     let mut steps = Vec::new();
     // A record kept before this client could recover a key: its last word from the community
     // is `identifierRebound` and no check is running. Start one rather than wait for the next
@@ -345,7 +345,7 @@ pub(super) fn plan_ask_binding(
     config: &Config,
     community: &str,
     persona: PersonaId,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> VettingEffect {
     let Some(did) = persona_did(config, persona) else {
         return VettingEffect::none();
@@ -435,7 +435,7 @@ pub(crate) fn desk_open(state: &State) -> bool {
 /// asked: whether that ask went is what decides whether a second persona asks again.
 fn plan_vetter_communities(config: &Config, only_stale: bool) -> VettingEffect {
     let book = &config.private.vetting;
-    let now = Utc::now();
+    let now = SystemTime::now();
     VettingEffect(
         book.vetter_standing(now)
             .into_iter()
@@ -467,7 +467,9 @@ pub(super) fn plan_ask_manifest(
 ) -> VettingEffect {
     // A community we vet for as two personas is one manifest, asked once.
     let book = &config.private.vetting;
-    if book.manifest_recently_asked(community, Utc::now()) && !book.params_reread_owed(community) {
+    if book.manifest_recently_asked(community, SystemTime::now())
+        && !book.params_reread_owed(community)
+    {
         return VettingEffect::none();
     }
     let Some(did) = persona_did(config, persona) else {
@@ -477,7 +479,7 @@ pub(super) fn plan_ask_manifest(
     let Ok(document) = wire::manifest_request(&did, community, protocol) else {
         return VettingEffect::none();
     };
-    let now = Utc::now();
+    let now = SystemTime::now();
     VettingEffect(vec![
         Step::Book(BookChange::ModeAsked {
             community: community.to_string(),
@@ -503,10 +505,7 @@ pub(super) fn plan_ask_manifest(
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum BookChange {
     /// We are asking `community` for its manifest at `now`.
-    ModeAsked {
-        community: String,
-        now: DateTime<Utc>,
-    },
+    ModeAsked { community: String, now: SystemTime },
     /// We are asking the question's community which key it bound the
     /// question's persona to: its engine's check is marked asked, and the
     /// question filed.
@@ -536,10 +535,7 @@ pub(super) enum Asked {
     /// a send that went resets the count of failed ones; one that did not is
     /// recorded against the community, and asked again on the sweep a bounded
     /// number of times.
-    Manifest {
-        community: String,
-        now: DateTime<Utc>,
-    },
+    Manifest { community: String, now: SystemTime },
     /// The client's own binding question `document_id` to `community`: a
     /// failure un-files it, and is said and logged.
     Binding {
@@ -631,7 +627,7 @@ pub(super) struct HiddenAttest {
     pub(super) entry: DeskEntry,
     pub(super) vetter_did: String,
     pub(super) attestation: Attestation,
-    pub(super) now: DateTime<Utc>,
+    pub(super) now: SystemTime,
 }
 
 /// A named Vetting Statement drafted for a request, to sign, record and send
@@ -642,7 +638,7 @@ pub(super) struct NamedStatement {
     pub(super) vetter_did: String,
     pub(super) session_id: String,
     pub(super) draft: StatementDraft,
-    pub(super) now: DateTime<Utc>,
+    pub(super) now: SystemTime,
 }
 
 /// Enter on the attest form: attest as a proof where the request asks for one
@@ -667,7 +663,7 @@ pub(super) fn plan_attest(
             ),
         );
     }
-    let now = Utc::now();
+    let now = SystemTime::now();
     let Some(entry) = config.private.vetting.desk_entry(request_id).cloned() else {
         return Attesting::Effect(VettingEffect::none());
     };
@@ -915,7 +911,7 @@ pub(super) fn plan_decline(
     let body = match config
         .private
         .vetting
-        .decline(request_id, code, message, Utc::now())
+        .decline(request_id, code, message, SystemTime::now())
     {
         Ok(body) => body,
         Err(e) => {
@@ -992,7 +988,7 @@ pub(super) fn plan_withdraw(
         statement_id,
         Some(reason),
         &document_id,
-        Utc::now(),
+        SystemTime::now(),
     ) {
         Ok((body, _)) => body,
         Err(e) => {
@@ -1080,12 +1076,12 @@ mod tests {
     }
 
     fn grant(config: &mut Config, persona: PersonaId) {
-        let now = Utc::now();
+        let now = SystemTime::now();
         config.private.vetting.vetter_grants.push(VetterGrant {
             community: VTC.into(),
             persona,
             credential_id: None,
-            valid_until: Some(now + chrono::Duration::days(30)),
+            valid_until: Some(now + openvtc_core::time_fmt::days(30)),
             received_at: now,
             credential: serde_json::json!({}),
         });
@@ -1099,7 +1095,7 @@ mod tests {
                 .join_did("did:key:zApplicant"),
         )
         .expect("a request");
-        let now = Utc::now();
+        let now = SystemTime::now();
         let request_id = "r1".to_string();
         config.private.vetting.desk.push(DeskEntry {
             request_id: request_id.clone(),
@@ -1140,7 +1136,7 @@ mod tests {
             !config
                 .private
                 .vetting
-                .manifest_recently_asked(VTC, Utc::now())
+                .manifest_recently_asked(VTC, SystemTime::now())
         );
     }
 
@@ -1176,10 +1172,10 @@ mod tests {
         held.last_refusal = Some(HiddenRefusal {
             what: "credential".into(),
             code: "x:identifierRebound".into(),
-            at: Utc::now(),
+            at: SystemTime::now(),
         });
         config.private.vetting.hidden_vetter.push(held);
-        let now = Utc::now();
+        let now = SystemTime::now();
 
         let effect = plan_ask_bindings(&mut config, now);
 

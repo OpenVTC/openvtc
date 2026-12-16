@@ -38,7 +38,6 @@ use std::time::Duration;
 
 use affinidi_tdk::didcomm::Message;
 use affinidi_tdk::secrets_resolver::secrets::Secret;
-use chrono::Utc;
 use dtg_credentials::DTGCredential;
 use openvtc_core::config::account::{Account, CommunityRecord, PersonaId};
 use openvtc_core::vetting::applicant::{Application, RequestDraft};
@@ -48,6 +47,7 @@ use openvtc_core::vetting::tickets::{DEFAULT_VALIDITY, Ticket};
 use openvtc_core::vetting::vetter::Attestation;
 use openvtc_core::vetting::wire;
 use serde_json::{Value, json};
+use std::time::SystemTime;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 use vta_sdk::protocols::join_requests::manifest;
@@ -152,9 +152,9 @@ impl Party {
             "openvtc/test".to_string(),
             self.persona,
             Uuid::new_v4(),
-            Utc::now(),
+            SystemTime::now(),
         );
-        record.activate(Utc::now());
+        record.activate(SystemTime::now());
         self.account.add_membership(record);
         self
     }
@@ -174,7 +174,7 @@ impl Party {
                         &message.body,
                         sender,
                         &did_resolver,
-                        Utc::now(),
+                        SystemTime::now(),
                     )
                     .await,
                 ),
@@ -190,7 +190,7 @@ impl Party {
             issued_credential: issued.as_ref(),
             community_answer: None,
             recipient: Some((self.persona, &self.did)),
-            now: Utc::now(),
+            now: SystemTime::now(),
         };
         handle(&mut self.book, &ctx, &mut self.seen, message, sender)
             .await
@@ -249,7 +249,7 @@ async fn manifest_reply(community: &str, to: &str, signer: &Secret) -> Message {
         "type": MANIFEST_RESPONSE_TYPE,
         "issuer": community,
         "recipient": to,
-        "issuedAt": Utc::now().to_rfc3339(),
+        "issuedAt": openvtc_core::time_fmt::rfc3339_offset(SystemTime::now()),
         "payload": as_v0_4(body),
     });
     let proof = affinidi_data_integrity::DataIntegrityProof::sign(
@@ -275,14 +275,14 @@ async fn role_credential(issuer: &Secret, community: &str, subject: &str) -> Val
         community,
         "a community grants roles in itself"
     );
-    let now = Utc::now();
+    let now = SystemTime::now();
     let mut credential = DTGCredential::new_community_role_vac(
         community.to_string(),
         dtg_credentials::IssuerScope::Public,
         subject.to_string(),
         VETTER_ROLE,
-        now - chrono::Duration::minutes(1),
-        now + chrono::Duration::days(365),
+        (now - Duration::from_mins(1)).into(),
+        (now + openvtc_core::time_fmt::days(365)).into(),
     )
     .expect("a role VAC")
     .with_max_attenuation(0)
@@ -300,7 +300,7 @@ async fn delivery(credential: &Value, community: &Secret) -> Message {
         "type": vta_sdk::protocols::credential_exchange::ISSUE,
         "issuer": did_of(community),
         "recipient": "did:key:zTheMember",
-        "issuedAt": Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        "issuedAt": openvtc_core::time_fmt::rfc3339_secs(SystemTime::now()),
         "payload": { "credential_response": { "credential": credential } },
     }))
     .expect("an issue document");
@@ -369,7 +369,7 @@ async fn the_vetting_ceremony_completes_over_the_wire() {
 
     alice
         .book
-        .start_application(&community, alice.persona, &alice_did, Utc::now())
+        .start_application(&community, alice.persona, &alice_did, SystemTime::now())
         .expect("application starts");
     let handled = alice
         .receive(
@@ -389,7 +389,7 @@ async fn the_vetting_ceremony_completes_over_the_wire() {
         vec![],
         1,
         DEFAULT_VALIDITY,
-        Utc::now(),
+        SystemTime::now(),
     );
     let presented = ticket.code_presentation().expect("a code to read out");
     bob.book.tickets.push(ticket);
@@ -402,7 +402,7 @@ async fn the_vetting_ceremony_completes_over_the_wire() {
             &bob_did,
             presented,
             RequestDraft::default(),
-            Utc::now(),
+            SystemTime::now(),
         )
         .expect("a request");
     let mut document = wire::document(
@@ -471,7 +471,7 @@ async fn the_vetting_ceremony_completes_over_the_wire() {
             vec!["name.legal".into()],
             vec![],
             &session_id,
-            Utc::now(),
+            SystemTime::now(),
         )
         .expect("a session");
     let mut document = wire::document(
@@ -523,7 +523,7 @@ async fn the_vetting_ceremony_completes_over_the_wire() {
                 )
                 .expect("claim"),
             ],
-            Utc::now(),
+            SystemTime::now(),
         )
         .expect("a card draft");
     let card = sign_card(draft, &alice.secret)
@@ -531,7 +531,7 @@ async fn the_vetting_ceremony_completes_over_the_wire() {
         .expect("sign the card");
     alice
         .application(&community)
-        .record_card(&opened, &card, &resolver, Utc::now())
+        .record_card(&opened, &card, &resolver, SystemTime::now())
         .await
         .expect("record the card");
     let mut document =
@@ -567,14 +567,14 @@ async fn the_vetting_ceremony_completes_over_the_wire() {
                 declared_relationship: VettingRelationship::None,
                 attestation_text_digest: None,
             },
-            Utc::now(),
+            SystemTime::now(),
         )
         .expect("a statement draft");
     let statement = sign_statement(draft, &bob.secret)
         .await
         .expect("sign the statement");
     bob.book
-        .record_statement(&request_id, &statement, &resolver, Utc::now())
+        .record_statement(&request_id, &statement, &resolver, SystemTime::now())
         .await
         .expect("record the statement");
     let statement_msg =
@@ -594,12 +594,15 @@ async fn the_vetting_ceremony_completes_over_the_wire() {
     let application = alice.application(&community);
     assert!(
         application
-            .checklist(Utc::now())
+            .checklist(SystemTime::now())
             .expect("a checklist")
             .satisfied(),
         "one statement from one vetter meets requirements that ask for one"
     );
-    assert_eq!(application.presentable_statements(Utc::now()).len(), 1);
+    assert_eq!(
+        application.presentable_statements(SystemTime::now()).len(),
+        1
+    );
     assert!(
         application
             .join_extensions()
@@ -640,7 +643,7 @@ async fn a_request_without_a_ticket_is_refused_at_the_desk() {
 
     alice
         .book
-        .start_application(&community, alice.persona, &alice_did, Utc::now())
+        .start_application(&community, alice.persona, &alice_did, SystemTime::now())
         .expect("application starts");
     alice
         .receive(
@@ -656,7 +659,7 @@ async fn a_request_without_a_ticket_is_refused_at_the_desk() {
         vec![],
         1,
         DEFAULT_VALIDITY,
-        Utc::now(),
+        SystemTime::now(),
     );
     let presented = stranger.code_presentation().expect("a code");
 
@@ -668,7 +671,7 @@ async fn a_request_without_a_ticket_is_refused_at_the_desk() {
             &bob_did,
             presented,
             RequestDraft::default(),
-            Utc::now(),
+            SystemTime::now(),
         )
         .expect("a request");
     let mut document =

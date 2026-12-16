@@ -6,6 +6,7 @@ use crate::state_handler::{
     state::State,
 };
 use std::sync::Arc;
+use std::time::SystemTime;
 use tokio::sync::{mpsc, watch};
 use vta_sdk::client::{ClientIdentity, VtaClient};
 use vta_sdk::provision_client::{
@@ -640,7 +641,7 @@ pub(crate) async fn handle_recover_plan_context(
     client: &vta_sdk::client::VtaClient,
 ) {
     let context_id = state.setup.vta.context_id.clone().unwrap_or_default();
-    let now = chrono::Utc::now();
+    let now = SystemTime::now();
 
     state.setup.active_page = SetupPage::RecoverConfirm;
     state.setup.vta.rebuild = None;
@@ -670,7 +671,7 @@ pub(crate) async fn handle_recover_plan_context(
                             key_id: k.key_id,
                             label: k.label,
                             key_type,
-                            created_at: openvtc_core::time_compat::from_system(k.created_at),
+                            created_at: k.created_at,
                         })
                     })
                     .collect::<Vec<_>>(),

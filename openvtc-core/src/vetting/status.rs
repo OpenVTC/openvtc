@@ -20,6 +20,7 @@
 //! checks every vetter again when it decides.
 
 use std::time::Duration;
+use std::time::SystemTime;
 
 use affinidi_did_resolver_cache_sdk::DIDCacheClient;
 use reqwest::{Client, Url, header::ACCEPT};
@@ -67,7 +68,7 @@ impl GrantCheck {
             &self.issuer,
             async move |url: &str| fetch_owned(client.clone(), url.to_string()).await,
             resolver,
-            chrono::Utc::now(),
+            SystemTime::now(),
         )
         .await
     }

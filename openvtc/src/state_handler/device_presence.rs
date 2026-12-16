@@ -22,6 +22,7 @@
 
 use openvtc_core::devices::{self, DeviceRecord};
 use std::collections::BTreeSet;
+use std::time::SystemTime;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::watch;
 use tracing::{debug, info, warn};
@@ -225,7 +226,7 @@ pub async fn run(
                     &all,
                     self_id.as_deref(),
                     self_did.as_deref(),
-                    chrono::Utc::now(),
+                    SystemTime::now(),
                 );
                 let fresh = newly_appeared(&mut announced, &live);
                 if !fresh.is_empty() && tx.send(PresenceReport::NewSiblings(fresh)).is_err() {
@@ -304,6 +305,7 @@ fn newly_appeared(announced: &mut BTreeSet<String>, live: &[DeviceRecord]) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, SystemTime};
 
     fn record(id: &str) -> DeviceRecord {
         DeviceRecord {
@@ -312,7 +314,7 @@ mod tests {
             display_name: format!("OpenVTC on {id}"),
             platform: None,
             registered_at: None,
-            last_seen_at: Some(chrono::Utc::now().to_rfc3339()),
+            last_seen_at: Some(openvtc_core::time_fmt::rfc3339_offset(SystemTime::now())),
             disabled_at: None,
             wiped_at: None,
         }
@@ -342,7 +344,9 @@ mod tests {
         let _ = newly_appeared(&mut announced, &[record("laptop")]);
 
         let mut later = record("laptop");
-        later.last_seen_at = Some((chrono::Utc::now() + chrono::Duration::minutes(5)).to_rfc3339());
+        later.last_seen_at = Some(openvtc_core::time_fmt::rfc3339_offset(
+            SystemTime::now() + Duration::from_mins(5),
+        ));
         assert!(newly_appeared(&mut announced, &[later]).is_empty());
     }
 

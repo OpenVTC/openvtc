@@ -24,6 +24,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use std::time::SystemTime;
 
 use serde_json::{Value, json};
 use vta_service::embedded::EmbeddedVta;
@@ -342,7 +343,8 @@ pub struct MoveRecord {
     /// The VTA's DID — the identity the hosted copy must answer as.
     pub vta_did: String,
     /// When the backup was taken; nothing after this instant is in it.
-    pub exported_at: chrono::DateTime<chrono::Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub exported_at: SystemTime,
     /// Where the encrypted backup was written.
     pub backup_path: PathBuf,
     /// SHA-256 (hex) of that file, so the user can check what they hand over.
@@ -426,10 +428,10 @@ pub async fn export_and_retire_at(
         .await
         .map_err(|e| OpenVTCError::Config(format!("export the VTA: {e}")))?;
 
-    let exported_at = chrono::Utc::now();
+    let exported_at = SystemTime::now();
     let backup_path = out_dir.join(format!(
         "{label}-vta-{}.vtabak",
-        exported_at.format("%Y%m%dT%H%M%SZ")
+        crate::time_fmt::compact(exported_at)
     ));
     crate::private_file::atomic_write_private(&backup_path, &bytes)
         .map_err(|e| OpenVTCError::Config(format!("write {}: {e}", backup_path.display())))?;
@@ -506,7 +508,7 @@ pub fn complete_move_at(root: &Path) -> Result<PathBuf, OpenVTCError> {
     let archive = root.with_file_name(format!(
         "{}.moved-{}",
         root.file_name().and_then(|n| n.to_str()).unwrap_or("vta"),
-        chrono::Utc::now().format("%Y%m%dT%H%M%SZ")
+        crate::time_fmt::compact(SystemTime::now())
     ));
     std::fs::rename(root, &archive)
         .map_err(|e| OpenVTCError::Config(format!("archive {}: {e}", root.display())))?;
@@ -742,7 +744,7 @@ pub async fn discover_host(base_url: &str) -> Result<HostOffer, OpenVTCError> {
     let request = json!({
         "id": format!("urn:uuid:{}", uuid::Uuid::new_v4()),
         "type": "https://trusttasks.org/spec/did-management/server/info/0.2",
-        "issuedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        "issuedAt": crate::time_fmt::rfc3339_secs(SystemTime::now()),
         "payload": {},
     });
     let client = reqwest::Client::builder()

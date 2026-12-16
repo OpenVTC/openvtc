@@ -2,6 +2,7 @@ use super::*;
 use crate::config::account::{CommunityRecord, CommunityStatus, PersonaId, PersonaRecord};
 use crate::test_support::{test_config, test_tdk};
 use affinidi_tdk::secrets_resolver::secrets::Secret;
+use std::time::Duration;
 
 const PERSONA: &str = "did:webvh:QmP:example.com:alice";
 
@@ -28,7 +29,7 @@ fn pending_config(vtc: &str) -> Config {
             key_refs: vec![],
             mediator_did: None,
             origin_context_id: "openvtc".into(),
-            created_at: chrono::Utc::now(),
+            created_at: SystemTime::now(),
             label: None,
         },
     );
@@ -38,7 +39,7 @@ fn pending_config(vtc: &str) -> Config {
         "openvtc/x".into(),
         pid,
         uuid::Uuid::new_v4(),
-        chrono::Utc::now(),
+        SystemTime::now(),
     ));
     config
 }
@@ -51,7 +52,7 @@ async fn issue(vtc: &str, key: &Secret, credential: serde_json::Value) -> Messag
         "type": CREDENTIAL_ISSUE_TYPE,
         "issuer": vtc,
         "recipient": PERSONA,
-        "issuedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        "issuedAt": crate::time_fmt::rfc3339_secs(SystemTime::now()),
         "payload": { "credential_response": { "credential": credential } },
     }))
     .expect("an issue document");
@@ -65,7 +66,7 @@ async fn issue(vtc: &str, key: &Secret, credential: serde_json::Value) -> Messag
     )
     .from(vtc.to_string())
     .to(PERSONA.to_string())
-    .created_time(chrono::Utc::now().timestamp() as u64)
+    .created_time(affinidi_time::unix_seconds(SystemTime::now()) as u64)
     .finalize()
 }
 
@@ -246,7 +247,7 @@ async fn a_hidden_vetting_answer_reaches_the_question_it_answers() {
             community: vtc.clone(),
             persona,
             kind,
-            sent_at: chrono::Utc::now(),
+            sent_at: SystemTime::now(),
         });
         let answer = Message::build(
             uuid::Uuid::new_v4().to_string(),
@@ -262,7 +263,7 @@ async fn a_hidden_vetting_answer_reaches_the_question_it_answers() {
         )
         .from(vtc.clone())
         .to(PERSONA.to_string())
-        .created_time(chrono::Utc::now().timestamp() as u64)
+        .created_time(affinidi_time::unix_seconds(SystemTime::now()) as u64)
         .finalize();
         let mut effects = InboundEffects::default();
         process_inbound_message(
@@ -361,7 +362,7 @@ async fn a_removal_notice_waits_for_its_check() {
         serde_json::json!({ "payload": { "did": PERSONA } }),
     )
     .from(vtc.clone())
-    .created_time(chrono::Utc::now().timestamp() as u64)
+    .created_time(affinidi_time::unix_seconds(SystemTime::now()) as u64)
     .finalize();
     let mut effects = InboundEffects::default();
     process_inbound_message(
@@ -390,7 +391,7 @@ async fn a_removal_notice_waits_for_its_check() {
 fn retired_config(vtc: &str) -> Config {
     let mut config = with_identity(pending_config(vtc));
     let record = &mut config.account.communities.get_mut(vtc).unwrap()[0];
-    record.activate(chrono::Utc::now());
+    record.activate(SystemTime::now());
     for kind in ["Membership", "Role"] {
         record
             .retired_credentials
@@ -398,7 +399,7 @@ fn retired_config(vtc: &str) -> Config {
                 kind: kind.into(),
                 credential_id: None,
                 reason: "pre-v1".into(),
-                retired_at: chrono::Utc::now(),
+                retired_at: SystemTime::now(),
             });
     }
     config
@@ -445,7 +446,7 @@ async fn community_reply(
         "type": typ,
         "issuer": vtc,
         "recipient": PERSONA,
-        "issuedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        "issuedAt": crate::time_fmt::rfc3339_secs(SystemTime::now()),
         "threadId": thid,
         "payload": payload,
     }))
@@ -461,7 +462,7 @@ async fn community_reply(
     .from(vtc.to_string())
     .to(PERSONA.to_string())
     .thid(thid.to_string())
-    .created_time(chrono::Utc::now().timestamp() as u64)
+    .created_time(affinidi_time::unix_seconds(SystemTime::now()) as u64)
     .finalize()
 }
 
@@ -472,8 +473,8 @@ async fn role_vac(vtc: &str, key: &Secret) -> serde_json::Value {
         dtg_credentials::IssuerScope::Public,
         PERSONA.to_string(),
         "member",
-        chrono::Utc::now() - chrono::Duration::minutes(1),
-        chrono::Utc::now() + chrono::Duration::days(365),
+        (SystemTime::now() - Duration::from_mins(1)).into(),
+        (SystemTime::now() + crate::time_fmt::days(365)).into(),
     )
     .unwrap()
     .with_max_attenuation(0)
@@ -924,8 +925,7 @@ async fn an_election_answer_from_a_non_member_community_needs_a_thread_we_sent()
                 "type": "https://trusttasks.org/spec/trust-task-error/0.1",
                 "issuer": holder,
                 "recipient": PERSONA,
-                "issuedAt": chrono::Utc::now()
-                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+                "issuedAt": crate::time_fmt::rfc3339_secs(SystemTime::now()),
                 "threadId": thid,
                 "payload": { "code": "vtc/elections/show:electionUnknown" },
             }))
@@ -1048,7 +1048,7 @@ async fn only_what_passes_the_local_checks_is_queued_for_a_check() {
             serde_json::json!({ "payload": { "did": PERSONA } }),
         )
         .from(stranger.to_string())
-        .created_time(chrono::Utc::now().timestamp() as u64)
+        .created_time(affinidi_time::unix_seconds(SystemTime::now()) as u64)
         .finalize();
         let effects = dispatch(&mut config, &tdk, &m, Arrival::FRESH).await;
         assert!(effects.deferred.is_none(), "{typ}");
@@ -1062,7 +1062,7 @@ async fn only_what_passes_the_local_checks_is_queued_for_a_check() {
     )
     .from(stranger.to_string())
     .thid(uuid::Uuid::new_v4().to_string())
-    .created_time(chrono::Utc::now().timestamp() as u64)
+    .created_time(affinidi_time::unix_seconds(SystemTime::now()) as u64)
     .finalize();
     let effects = dispatch(&mut config, &tdk, &m, Arrival::FRESH).await;
     assert!(effects.deferred.is_none());
@@ -1088,7 +1088,7 @@ async fn a_message_behind_a_check_from_its_sender_waits_its_turn() {
     )
     .from(vtc.clone())
     .to(PERSONA.to_string())
-    .created_time(chrono::Utc::now().timestamp() as u64)
+    .created_time(affinidi_time::unix_seconds(SystemTime::now()) as u64)
     .finalize();
 
     let busy = |sender: &str| sender == vtc;
@@ -1127,7 +1127,7 @@ async fn a_request_for_our_vmc_waits_for_the_communitys_signature() {
     )
     .from(vtc.clone())
     .to(PERSONA.to_string())
-    .created_time(chrono::Utc::now().timestamp() as u64)
+    .created_time(affinidi_time::unix_seconds(SystemTime::now()) as u64)
     .finalize();
 
     let effects = dispatch(&mut config, &tdk, &m, Arrival::FRESH).await;
@@ -1285,7 +1285,7 @@ mod sender_binding {
                 our_did: Arc::new(PERSONA.to_string()),
                 remote_did: Arc::clone(&alice),
                 remote_p_did: alice,
-                created: chrono::Utc::now(),
+                created: SystemTime::now(),
                 state,
                 our_persona: None,
                 needs_reestablishment: false,
@@ -1302,7 +1302,7 @@ mod sender_binding {
     ) -> Message {
         let mut b = Message::build(uuid::Uuid::new_v4().to_string(), typ.to_string(), body)
             .to(PERSONA.to_string())
-            .created_time(chrono::Utc::now().timestamp() as u64);
+            .created_time(affinidi_time::unix_seconds(SystemTime::now()) as u64);
         if let Some(from) = from {
             b = b.from(from.to_string());
         }
@@ -1736,11 +1736,10 @@ async fn challenge_reply(from: &str, thid: Option<&str>, signing: Signing<'_>) -
             "type": PERSONHOOD_CHALLENGE_RESPONSE_TYPE,
             "issuer": from,
             "recipient": PERSONA,
-            "issuedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "issuedAt": crate::time_fmt::rfc3339_secs(SystemTime::now()),
             "payload": {
                 "challengeId": uuid::Uuid::new_v4().to_string(),
-                "expiresAt": (chrono::Utc::now() + chrono::TimeDelta::minutes(10))
-                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+                "expiresAt": crate::time_fmt::rfc3339_secs(SystemTime::now() + Duration::from_mins(10)),
             },
         }))
         .expect("a challenge reply document");
@@ -1760,7 +1759,7 @@ async fn challenge_reply(from: &str, thid: Option<&str>, signing: Signing<'_>) -
     )
     .from(from.to_string())
     .to(PERSONA.to_string())
-    .created_time(chrono::Utc::now().timestamp() as u64);
+    .created_time(affinidi_time::unix_seconds(SystemTime::now()) as u64);
     if let Some(t) = thid {
         m = m.thid(t.to_string());
     }
@@ -1845,7 +1844,7 @@ async fn a_personhood_challenge_from_the_wrong_sender_is_refused() {
         "openvtc/y".into(),
         persona,
         uuid::Uuid::new_v4(),
-        chrono::Utc::now(),
+        SystemTime::now(),
     );
     rec.status = CommunityStatus::Active;
     config.account.add_membership(rec);

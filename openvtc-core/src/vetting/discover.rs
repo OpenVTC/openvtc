@@ -43,6 +43,7 @@
 //! to a host the DID document named.
 
 use std::time::Duration;
+use std::time::SystemTime;
 
 use affinidi_did_resolver_cache_sdk::DIDCacheClient;
 use serde_json::Value;
@@ -221,7 +222,7 @@ fn anonymous_request(community_did: &str, protocol: JoinProtocol) -> Value {
         "id": format!("urn:uuid:{}", uuid::Uuid::new_v4()),
         "type": protocol.manifest_type(),
         "recipient": community_did,
-        "issuedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        "issuedAt": crate::time_fmt::rfc3339_secs(SystemTime::now()),
         "payload": {},
     })
 }

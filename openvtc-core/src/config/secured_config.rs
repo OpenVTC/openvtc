@@ -17,13 +17,13 @@ use aes_gcm::{
     aead::{Aead, Payload},
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
-use chrono::{DateTime, Utc};
 use hkdf::Hkdf;
 use keyring_core::Entry;
 use rand::{RngCore, rngs::OsRng};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
+use std::time::SystemTime;
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{LazyLock, Mutex},
@@ -612,7 +612,7 @@ pub struct SecuredConfig {
     /// key is the DID VerificationMethod ID
     ///
     /// Written in key order, so equal contents serialize to equal bytes.
-    #[zeroize(skip)] // chrono doesn't support zeroize
+    #[zeroize(skip)] // SystemTime doesn't support zeroize
     #[serde(serialize_with = "serialize_sorted")]
     pub key_info: HashMap<String, KeyInfoConfig>,
 
@@ -1026,8 +1026,9 @@ pub struct KeyInfoConfig {
     pub path: KeySourceMaterial,
 
     /// When wss this key first created?
-    #[zeroize(skip)] // chrono doesn't support zeroize
-    pub create_time: DateTime<Utc>,
+    #[zeroize(skip)] // SystemTime doesn't support zeroize
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub create_time: SystemTime,
 
     /// What the key is for.
     #[zeroize(skip)]
@@ -1546,7 +1547,7 @@ mod tests {
     fn key_info_serializes_in_key_order() {
         let info = |p: &str| KeyInfoConfig {
             path: KeySourceMaterial::Derived { path: p.into() },
-            create_time: DateTime::<Utc>::from_timestamp(0, 0).unwrap(),
+            create_time: affinidi_time::from_unix_seconds(0).unwrap(),
             purpose: KeyTypes::default(),
         };
         let mut a = HashMap::new();

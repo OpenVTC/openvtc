@@ -39,6 +39,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::time::SystemTime;
 use tracing::warn;
 use vta_sdk::client::VtaClient;
 
@@ -224,12 +225,12 @@ fn issuer_of(credential: &Value) -> Option<&str> {
 /// Mirrors the VIC rule deliberately: no `validUntil` means non-expiring here
 /// (the community re-checks at use), and a malformed one **fails closed**,
 /// because an unreadable window is not an open one.
-fn validity(credential: &Value, now: chrono::DateTime<chrono::Utc>) -> Result<(), RejectionReason> {
+fn validity(credential: &Value, now: SystemTime) -> Result<(), RejectionReason> {
     let Some(raw) = credential.get("validUntil").and_then(Value::as_str) else {
         return Ok(());
     };
-    match chrono::DateTime::parse_from_rfc3339(raw) {
-        Ok(expiry) if expiry.with_timezone(&chrono::Utc) < now => Err(RejectionReason::Expired {
+    match affinidi_time::parse_rfc3339(raw) {
+        Ok(expiry) if expiry < now => Err(RejectionReason::Expired {
             valid_until: raw.to_string(),
         }),
         Ok(_) => Ok(()),
@@ -256,7 +257,7 @@ fn validity(credential: &Value, now: chrono::DateTime<chrono::Utc>) -> Result<()
 pub fn membership_from_credential(
     credential: &Value,
     known_personas: &[String],
-    now: chrono::DateTime<chrono::Utc>,
+    now: SystemTime,
 ) -> Result<RebuiltMembership, RejectionReason> {
     let issuer = issuer_of(credential).ok_or(RejectionReason::NoIssuer)?;
 
@@ -343,7 +344,7 @@ pub async fn active_keys(
 pub async fn plan(
     client: &VtaClient,
     context_id: &str,
-    now: chrono::DateTime<chrono::Utc>,
+    now: SystemTime,
 ) -> Result<RebuildPlan, OpenVTCError> {
     // The persona methods: did:webvh and its did:scid presentation
     // (`scid:vh`), which is what `webvh/dids/list` returned before the VTA's
@@ -525,7 +526,7 @@ fn descriptors_in(listing: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{Duration, Utc};
+    use std::time::SystemTime;
 
     const VTC: &str = "did:webvh:QmV:vtc.example.com:acme";
     const ALICE: &str = "did:webvh:QmA:example.com:alice";
@@ -555,8 +556,9 @@ mod tests {
     /// signed.
     #[test]
     fn a_valid_credential_yields_its_membership() {
-        let m = membership_from_credential(&vmc(VTC.into(), Some(ALICE)), &ours(), Utc::now())
-            .expect("verifies");
+        let m =
+            membership_from_credential(&vmc(VTC.into(), Some(ALICE)), &ours(), SystemTime::now())
+                .expect("verifies");
         assert_eq!(m.vtc_did, VTC);
         assert_eq!(m.persona_did, ALICE);
         assert_eq!(m.credential["id"], "vmc-1");
@@ -571,7 +573,7 @@ mod tests {
             membership_from_credential(
                 &vmc(serde_json::json!({ "id": VTC }), Some(ALICE)),
                 &ours(),
-                Utc::now(),
+                SystemTime::now(),
             ),
             Err(RejectionReason::Nonconformant { .. })
         ));
@@ -585,7 +587,7 @@ mod tests {
         vc["@context"][1] = crate::dtg::fixtures::RETIRED_CONTEXT.into();
         vc.as_object_mut().unwrap().remove("issuerScope");
         assert!(matches!(
-            membership_from_credential(&vc, &ours(), Utc::now()),
+            membership_from_credential(&vc, &ours(), SystemTime::now()),
             Err(RejectionReason::Nonconformant { .. })
         ));
     }
@@ -594,8 +596,9 @@ mod tests {
     /// credential issued to somebody else is not ours to restore.
     #[test]
     fn a_credential_for_another_persona_is_rejected() {
-        let err = membership_from_credential(&vmc(VTC.into(), Some(BOB)), &ours(), Utc::now())
-            .expect_err("must not restore someone else's membership");
+        let err =
+            membership_from_credential(&vmc(VTC.into(), Some(BOB)), &ours(), SystemTime::now())
+                .expect_err("must not restore someone else's membership");
         assert_eq!(
             err,
             RejectionReason::SubjectNotOurs {
@@ -607,20 +610,20 @@ mod tests {
     #[test]
     fn a_credential_with_no_issuer_or_subject_is_rejected() {
         assert_eq!(
-            membership_from_credential(&vmc(Value::Null, Some(ALICE)), &ours(), Utc::now()),
+            membership_from_credential(&vmc(Value::Null, Some(ALICE)), &ours(), SystemTime::now()),
             Err(RejectionReason::NoIssuer)
         );
         assert_eq!(
-            membership_from_credential(&vmc(VTC.into(), None), &ours(), Utc::now()),
+            membership_from_credential(&vmc(VTC.into(), None), &ours(), SystemTime::now()),
             Err(RejectionReason::NoSubject)
         );
     }
 
     #[test]
     fn an_expired_credential_is_rejected() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut vc = vmc(VTC.into(), Some(ALICE));
-        vc["validUntil"] = (now - Duration::days(1)).to_rfc3339().into();
+        vc["validUntil"] = crate::time_fmt::rfc3339_offset(now - crate::time_fmt::days(1)).into();
         assert!(matches!(
             membership_from_credential(&vc, &ours(), now),
             Err(RejectionReason::Expired { .. })
@@ -629,9 +632,9 @@ mod tests {
 
     #[test]
     fn a_credential_valid_until_tomorrow_is_accepted() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut vc = vmc(VTC.into(), Some(ALICE));
-        vc["validUntil"] = (now + Duration::days(1)).to_rfc3339().into();
+        vc["validUntil"] = crate::time_fmt::rfc3339_offset(now + crate::time_fmt::days(1)).into();
         assert!(membership_from_credential(&vc, &ours(), now).is_ok());
     }
 
@@ -639,7 +642,8 @@ mod tests {
     #[test]
     fn a_credential_with_no_validity_window_is_accepted() {
         assert!(
-            membership_from_credential(&vmc(VTC.into(), Some(ALICE)), &ours(), Utc::now()).is_ok()
+            membership_from_credential(&vmc(VTC.into(), Some(ALICE)), &ours(), SystemTime::now())
+                .is_ok()
         );
     }
 
@@ -649,7 +653,7 @@ mod tests {
         let mut vc = vmc(VTC.into(), Some(ALICE));
         vc["validUntil"] = "next tuesday".into();
         assert!(matches!(
-            membership_from_credential(&vc, &ours(), Utc::now()),
+            membership_from_credential(&vc, &ours(), SystemTime::now()),
             Err(RejectionReason::MalformedValidity { .. })
         ));
     }

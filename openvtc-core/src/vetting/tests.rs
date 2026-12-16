@@ -8,9 +8,9 @@
 use affinidi_data_integrity::{DataIntegrityProof, SignOptions};
 use affinidi_tdk::didcomm::Message;
 use affinidi_tdk::secrets_resolver::secrets::Secret;
-use chrono::{Duration, Utc};
 use dtg_credentials::DTGCredential;
 use serde_json::{Value, json};
+use std::time::{Duration, SystemTime};
 use trust_tasks_rs::TrustTask;
 use uuid::Uuid;
 use vta_sdk::protocols::join_requests::manifest;
@@ -91,7 +91,7 @@ async fn verified_delivery(
             &message.body,
             sender,
             resolver,
-            Utc::now(),
+            SystemTime::now(),
         )
         .await,
     )
@@ -116,15 +116,15 @@ fn the_community_is_its_key() {
 /// `issuer`. `issuer` other than `community` is a forgery: authority in a scope
 /// the signer does not govern.
 fn role_vac(issuer: &Secret, community: &str, subject: &str, role: &str) -> DTGCredential {
-    let now = Utc::now();
+    let now = SystemTime::now();
     DTGCredential::new_vac(
         did(issuer),
         dtg_credentials::IssuerScope::Public,
         subject.to_string(),
         community.to_string(),
         vec![vta_sdk::protocols::vetting::role_action(role)],
-        now - chrono::Duration::minutes(1),
-        now + chrono::Duration::days(365),
+        (now - Duration::from_mins(1)).into(),
+        (now + crate::time_fmt::days(365)).into(),
     )
     .unwrap()
     .with_max_attenuation(0)
@@ -148,7 +148,7 @@ async fn delivery(credential: &Value, issuer: &Secret) -> Message {
         "type": vta_sdk::protocols::credential_exchange::ISSUE,
         "issuer": did(issuer),
         "recipient": "did:key:zTheMember",
-        "issuedAt": Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        "issuedAt": crate::time_fmt::rfc3339_secs(SystemTime::now()),
         "payload": { "credential_response": { "credential": credential } },
     }))
     .expect("an issue document");
@@ -195,9 +195,9 @@ impl Party {
             "openvtc/test".to_string(),
             self.persona,
             Uuid::new_v4(),
-            Utc::now(),
+            SystemTime::now(),
         );
-        record.activate(Utc::now());
+        record.activate(SystemTime::now());
         self.account.add_membership(record);
         self
     }
@@ -240,7 +240,7 @@ impl Party {
             issued_credential: issued.as_ref(),
             community_answer: None,
             recipient: Some((self.persona, &self.did)),
-            now: Utc::now(),
+            now: SystemTime::now(),
         };
         handle(&mut self.book, &ctx, &mut self.seen, message, sender).await
     }
@@ -265,7 +265,7 @@ impl Party {
             issued_credential: None,
             community_answer: Some(answer),
             recipient: Some((self.persona, &self.did)),
-            now: Utc::now(),
+            now: SystemTime::now(),
         };
         handle(&mut self.book, &ctx, &mut self.seen, message, sender)
             .await
@@ -381,7 +381,7 @@ async fn an_application_adopts_the_hidden_vetting_parameters_a_community_publish
     let mut party = Party::new(1);
     party
         .book
-        .start_application(COMMUNITY, party.persona, &party.did, Utc::now())
+        .start_application(COMMUNITY, party.persona, &party.did, SystemTime::now())
         .expect("an application starts");
     let raw = manifest_raw_with_ext(
         json!({ super::hidden::HIDDEN_VETTING_NS: hidden_params() }),
@@ -421,7 +421,12 @@ async fn a_challenge_is_answered_to_its_question_and_spent_by_the_submit_it_bind
     let mut applicant = Party::new(1);
     applicant
         .book
-        .start_application(COMMUNITY, applicant.persona, &applicant.did, Utc::now())
+        .start_application(
+            COMMUNITY,
+            applicant.persona,
+            &applicant.did,
+            SystemTime::now(),
+        )
         .expect("an application starts");
     let raw = manifest_raw_with_ext(
         json!({ super::hidden::HIDDEN_VETTING_NS: hidden_params() }),
@@ -438,7 +443,7 @@ async fn a_challenge_is_answered_to_its_question_and_spent_by_the_submit_it_bind
         .ask(asked(&request, applicant.persona, QueryKind::PcsChallenge));
     let issued = wire::pcs::ChallengeResponse {
         challenge: "c0ffee".into(),
-        expires_at: Utc::now() + Duration::minutes(15),
+        expires_at: SystemTime::now() + Duration::from_mins(15),
         ext: None,
     };
     let handled = applicant
@@ -478,7 +483,7 @@ async fn a_critical_namespace_this_build_cannot_honour_stops_the_application() {
     let mut party = Party::new(1);
     party
         .book
-        .start_application(COMMUNITY, party.persona, &party.did, Utc::now())
+        .start_application(COMMUNITY, party.persona, &party.did, SystemTime::now())
         .expect("an application starts");
     let raw = manifest_raw_with_ext(
         json!({ "com.example.some-scheme": { "a": 1 } }),
@@ -505,7 +510,7 @@ async fn an_unmarked_namespace_this_build_does_not_implement_is_ignored() {
     let mut party = Party::new(1);
     party
         .book
-        .start_application(COMMUNITY, party.persona, &party.did, Utc::now())
+        .start_application(COMMUNITY, party.persona, &party.did, SystemTime::now())
         .expect("an application starts");
     let raw = manifest_raw_with_ext(json!({ "com.example.hint": { "a": 1 } }), None);
     party
@@ -530,7 +535,7 @@ async fn signed_manifest(to: &str, body: impl serde::Serialize) -> Message {
             "type": MANIFEST_RESPONSE_TYPE,
             "issuer": COMMUNITY,
             "recipient": to,
-            "issuedAt": Utc::now().to_rfc3339(),
+            "issuedAt": crate::time_fmt::rfc3339_offset(SystemTime::now()),
             "payload": on_the_wire(body),
         }),
         &secret(COMMUNITY_SEED),
@@ -547,7 +552,7 @@ async fn ready() -> (Party, Party, request::v0_1::Ticket) {
     let mut applicant = Party::new(1);
     let mut vetter = Party::new(2).member_of(COMMUNITY);
     vetter.named_vetter().await;
-    let now = Utc::now();
+    let now = SystemTime::now();
     applicant
         .book
         .start_application(COMMUNITY, applicant.persona, &applicant.did, now)
@@ -575,7 +580,7 @@ async fn request(applicant: &mut Party, vetter: &Party, ticket: request::v0_1::T
             &vetter_did,
             ticket,
             RequestDraft::default(),
-            Utc::now(),
+            SystemTime::now(),
         )
         .unwrap();
     let doc = wire::document(VETTING_REQUEST_TYPE, &applicant.did, &vetter.did, id, &body).unwrap();
@@ -620,7 +625,7 @@ async fn in_session(applicant: &mut Party, vetter: &mut Party) -> (String, Trust
             vec!["name.legal".into()],
             vec![],
             &session_id,
-            Utc::now(),
+            SystemTime::now(),
         )
         .unwrap();
     let doc = wire::document(
@@ -681,13 +686,13 @@ async fn an_applicant_is_vetted_end_to_end() {
                 )
                 .unwrap(),
             ],
-            Utc::now(),
+            SystemTime::now(),
         )
         .unwrap();
     let card = sign_card(draft, &applicant.secret).await.unwrap();
     applicant
         .application()
-        .record_card(&session_id, &card, &resolver, Utc::now())
+        .record_card(&session_id, &card, &resolver, SystemTime::now())
         .await
         .unwrap();
     // The card travels as it was signed: its digest is what the statement names.
@@ -710,13 +715,13 @@ async fn an_applicant_is_vetted_end_to_end() {
                 declared_relationship: VettingRelationship::None,
                 attestation_text_digest: None,
             },
-            Utc::now(),
+            SystemTime::now(),
         )
         .unwrap();
     let statement = sign_statement(draft, &vetter.secret).await.unwrap();
     let issued = vetter
         .book
-        .record_statement(&request_id, &statement, &resolver, Utc::now())
+        .record_statement(&request_id, &statement, &resolver, SystemTime::now())
         .await
         .unwrap();
     assert!(matches!(
@@ -740,8 +745,16 @@ async fn an_applicant_is_vetted_end_to_end() {
         Some(Notice::StatementReceived { .. })
     ));
     let application = applicant.application();
-    assert!(application.checklist(Utc::now()).unwrap().satisfied());
-    assert_eq!(application.presentable_statements(Utc::now()).len(), 1);
+    assert!(
+        application
+            .checklist(SystemTime::now())
+            .unwrap()
+            .satisfied()
+    );
+    assert_eq!(
+        application.presentable_statements(SystemTime::now()).len(),
+        1
+    );
     assert!(
         application
             .join_extensions()
@@ -758,7 +771,7 @@ async fn an_applicant_is_vetted_end_to_end() {
             &issued.id,
             Some(revoke_statement::v0_1::PayloadReason::Mistake),
             &notice_id,
-            Utc::now(),
+            SystemTime::now(),
         )
         .unwrap();
     assert_eq!(
@@ -768,7 +781,7 @@ async fn an_applicant_is_vetted_end_to_end() {
     assert!(
         vetter
             .book
-            .on_withdrawal_recorded(COMMUNITY, &notice_id, Utc::now())
+            .on_withdrawal_recorded(COMMUNITY, &notice_id, SystemTime::now())
             .is_some()
     );
 }
@@ -824,14 +837,14 @@ async fn cards_come_from_the_face_and_keep_showing_the_same_identity() {
     ));
 
     let draft = app
-        .card_draft(&session_id, claims.clone(), Utc::now())
+        .card_draft(&session_id, claims.clone(), SystemTime::now())
         .unwrap();
     let card = sign_card(draft, &signer).await.unwrap();
     let sent = app
-        .record_card(&session_id, &card, &resolver, Utc::now())
+        .record_card(&session_id, &card, &resolver, SystemTime::now())
         .await
         .unwrap();
-    app.record_sent_card(&session_id, sent, &claims, Utc::now())
+    app.record_sent_card(&session_id, sent, &claims, SystemTime::now())
         .unwrap();
     // The generated card claim has no `PartialEq`; what was kept is compared as
     // what it serialises to.
@@ -914,7 +927,7 @@ async fn someone_who_is_not_a_member_cannot_vet() {
         vec![],
         1,
         DEFAULT_VALIDITY,
-        Utc::now(),
+        SystemTime::now(),
     );
     let presented = ticket.code_presentation().unwrap();
     outsider.book.tickets.push(ticket);
@@ -956,7 +969,7 @@ async fn a_bare_vetter_grant_delivery_is_refused() {
         issued_credential: None,
         community_answer: None,
         recipient: Some((member.persona, &member.did)),
-        now: Utc::now(),
+        now: SystemTime::now(),
     };
     let handled = handle(
         &mut member.book,
@@ -1004,7 +1017,7 @@ async fn a_member_the_community_has_not_named_cannot_vet() {
         vec![],
         1,
         DEFAULT_VALIDITY,
-        Utc::now(),
+        SystemTime::now(),
     );
     let presented = ticket.code_presentation().unwrap();
     member.book.tickets.push(ticket);
@@ -1074,7 +1087,7 @@ async fn a_vetter_grant_is_kept_only_from_its_community() {
         issued_credential: issued.as_ref(),
         community_answer: None,
         recipient: Some((member.persona, &member.did)),
-        now: Utc::now(),
+        now: SystemTime::now(),
     };
     assert!(
         handle(
@@ -1093,7 +1106,7 @@ async fn a_vetter_grant_is_kept_only_from_its_community() {
     assert!(
         member
             .book
-            .vetter_grant(COMMUNITY, member.persona, Utc::now())
+            .vetter_grant(COMMUNITY, member.persona, SystemTime::now())
             .is_some()
     );
 }
@@ -1132,7 +1145,7 @@ async fn a_vetter_can_decline_without_a_reason() {
             &request_id,
             Some(decline::v0_1::PayloadCode::NotComfortable),
             None,
-            Utc::now(),
+            SystemTime::now(),
         )
         .unwrap();
     let doc = wire::document(
@@ -1146,7 +1159,12 @@ async fn a_vetter_can_decline_without_a_reason() {
     let message = signed(doc, &vetter.secret).await;
     let handled = applicant.receive(&message, &vetter.did).await;
     assert!(matches!(handled.notice, Some(Notice::Declined { .. })));
-    assert!(applicant.application().checklist(Utc::now()).is_some());
+    assert!(
+        applicant
+            .application()
+            .checklist(SystemTime::now())
+            .is_some()
+    );
 }
 
 #[tokio::test]
@@ -1178,7 +1196,7 @@ async fn a_membership_credential_is_left_for_the_join_handler() {
         issued_credential: issued.as_ref(),
         community_answer: None,
         recipient: Some((applicant.persona, &applicant.did)),
-        now: Utc::now(),
+        now: SystemTime::now(),
     };
     assert!(
         handle(
@@ -1234,7 +1252,12 @@ async fn the_communitys_decision_sla_is_known_once_its_manifest_is() {
     let mut with_sla = Party::new(4);
     with_sla
         .book
-        .start_application(COMMUNITY, with_sla.persona, &with_sla.did, Utc::now())
+        .start_application(
+            COMMUNITY,
+            with_sla.persona,
+            &with_sla.did,
+            SystemTime::now(),
+        )
         .unwrap();
     let mut requirements = requirements();
     requirements.decision_sla = Some("P21D".try_into().unwrap());
@@ -1243,7 +1266,7 @@ async fn the_communitys_decision_sla_is_known_once_its_manifest_is() {
     with_sla.receive(&reply, COMMUNITY).await;
     assert_eq!(
         with_sla.book.decision_sla(COMMUNITY, with_sla.persona),
-        chrono::Duration::try_days(21)
+        Some(crate::time_fmt::days(21))
     );
 }
 
@@ -1277,7 +1300,7 @@ fn asked(request: &TrustTask<Value>, persona: PersonaId, kind: QueryKind) -> Com
         community: COMMUNITY.into(),
         persona,
         kind,
-        sent_at: Utc::now(),
+        sent_at: SystemTime::now(),
     }
 }
 
@@ -1301,7 +1324,7 @@ fn listed_vetter() -> vetters::list::v0_1::ListedVetter {
 async fn a_vetter_publishes_a_profile_and_hears_the_communitys_answer() {
     let mut vetter = Party::new(2).member_of(COMMUNITY);
     vetter.named_vetter().await;
-    let now = Utc::now();
+    let now = SystemTime::now();
     let mut draft = ProfileDraft::new(&VetterPolicy::default());
     draft.listed = true;
     draft.languages = "en, cs".into();
@@ -1344,7 +1367,7 @@ async fn a_vetter_publishes_a_profile_and_hears_the_communitys_answer() {
     let stored = vetters::profile::v0_1::Response::try_from(
         vetters::profile::v0_1::Response::builder()
             .listed(true)
-            .updated_at(crate::time_compat::to_timestamp(now).unwrap()),
+            .updated_at(crate::time_fmt::timestamp(now).unwrap()),
     )
     .unwrap();
     let handled = vetter
@@ -1477,7 +1500,7 @@ async fn the_directory_answers_only_what_was_asked() {
         issued_credential: issued.as_ref(),
         community_answer: None,
         recipient: Some((applicant.persona, &applicant.did)),
-        now: Utc::now(),
+        now: SystemTime::now(),
     };
     assert!(
         handle(
@@ -1632,7 +1655,7 @@ async fn a_problem_report_refuses_the_question_it_threads_on() {
         issued_credential: issued.as_ref(),
         community_answer: None,
         recipient: Some((applicant.persona, &applicant.did)),
-        now: Utc::now(),
+        now: SystemTime::now(),
     };
     assert!(
         handle(
@@ -1658,7 +1681,7 @@ async fn a_resend_is_answered_or_refused_in_plain_words() {
         crate::specs::vtc::vetting::vetters::resend::v0_2::Response::builder()
             .credential_id("urn:uuid:grant")
             .valid_until(
-                crate::time_compat::to_timestamp(Utc::now() + Duration::days(300)).unwrap(),
+                crate::time_fmt::timestamp(SystemTime::now() + crate::time_fmt::days(300)).unwrap(),
             ),
     )
     .unwrap();
@@ -1774,9 +1797,8 @@ async fn a_verified_grant_is_handed_on_for_a_revocation_check() {
         credential_id: credential["id"].as_str().map(str::to_string),
         valid_until: credential["validUntil"]
             .as_str()
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-            .map(|d| d.with_timezone(&Utc)),
-        received_at: Utc::now(),
+            .and_then(|s| affinidi_time::parse_rfc3339(s).ok()),
+        received_at: SystemTime::now(),
         credential: credential.clone(),
     });
 
@@ -1804,7 +1826,7 @@ async fn a_verified_grant_is_handed_on_for_a_revocation_check() {
     app.record_grant_status(
         &check.request_document_id,
         &check.vetter,
-        GrantStatus::from_check(StatusCheck::Revoked, Utc::now()),
+        GrantStatus::from_check(StatusCheck::Revoked, SystemTime::now()),
     )
     .unwrap();
     assert!(matches!(
@@ -1851,7 +1873,7 @@ async fn a_scanned_ticket_link_is_enough_to_ask_and_another_communitys_is_refuse
         vec![],
         1,
         DEFAULT_VALIDITY,
-        Utc::now(),
+        SystemTime::now(),
     );
     assert!(matches!(
         applicant
@@ -1867,12 +1889,16 @@ async fn a_scanned_ticket_link_is_enough_to_ask_and_another_communitys_is_refuse
 
 #[tokio::test]
 async fn the_next_step_follows_the_application() {
-    let fresh = Application::new(COMMUNITY, PersonaId::new(), "did:key:zA", Utc::now()).unwrap();
-    assert_eq!(fresh.next_step(Utc::now()), NextStep::LearnRequirements);
+    let fresh =
+        Application::new(COMMUNITY, PersonaId::new(), "did:key:zA", SystemTime::now()).unwrap();
+    assert_eq!(
+        fresh.next_step(SystemTime::now()),
+        NextStep::LearnRequirements
+    );
 
     let (mut applicant, mut vetter, _) = ready().await;
     assert_eq!(
-        applicant.application().next_step(Utc::now()),
+        applicant.application().next_step(SystemTime::now()),
         NextStep::ChooseFace
     );
     // Choosing one advances the step. The claims are only read from the face
@@ -1884,18 +1910,18 @@ async fn the_next_step_follows_the_application() {
         name: "Work".into(),
     });
     assert_eq!(
-        applicant.application().next_step(Utc::now()),
+        applicant.application().next_step(SystemTime::now()),
         NextStep::AskVetter
     );
     let (_, session_doc) = in_session(&mut applicant, &mut vetter).await;
     assert_eq!(
-        applicant.application().next_step(Utc::now()),
+        applicant.application().next_step(SystemTime::now()),
         NextStep::WaitForVetters
     );
     let message = signed(session_doc.clone(), &vetter.secret).await;
     applicant.receive(&message, &vetter.did).await;
     assert_eq!(
-        applicant.application().next_step(Utc::now()),
+        applicant.application().next_step(SystemTime::now()),
         NextStep::SendCard {
             session_id: session_doc.id.clone()
         }
@@ -1910,7 +1936,12 @@ async fn an_unsigned_or_altered_community_answer_is_not_acted_on() {
     let mut applicant = Party::new(1);
     applicant
         .book
-        .start_application(COMMUNITY, applicant.persona, &applicant.did, Utc::now())
+        .start_application(
+            COMMUNITY,
+            applicant.persona,
+            &applicant.did,
+            SystemTime::now(),
+        )
         .unwrap();
 
     let unsigned = Message::build(
@@ -1958,7 +1989,12 @@ async fn a_community_answer_is_taken_from_its_off_loop_check() {
     let mut applicant = Party::new(1);
     applicant
         .book
-        .start_application(COMMUNITY, applicant.persona, &applicant.did, Utc::now())
+        .start_application(
+            COMMUNITY,
+            applicant.persona,
+            &applicant.did,
+            SystemTime::now(),
+        )
         .unwrap();
     let reply = manifest_reply(&applicant.did.clone()).await;
 
@@ -1973,7 +2009,7 @@ async fn a_community_answer_is_taken_from_its_off_loop_check() {
         &reply.typ,
         &did_resolver().await,
         &applicant.seen,
-        Utc::now(),
+        SystemTime::now(),
     )
     .await;
     let handled = applicant.receive_checked(&reply, COMMUNITY, &checked).await;
@@ -2048,7 +2084,12 @@ async fn a_community_answer_is_taken_once_and_only_from_the_operational_key() {
     let mut applicant = Party::new(1);
     applicant
         .book
-        .start_application(COMMUNITY, applicant.persona, &applicant.did, Utc::now())
+        .start_application(
+            COMMUNITY,
+            applicant.persona,
+            &applicant.did,
+            SystemTime::now(),
+        )
         .unwrap();
     // `did:key` lists its one key under both relationships, so an
     // assertionMethod proof is refused for its purpose.
@@ -2058,7 +2099,7 @@ async fn a_community_answer_is_taken_once_and_only_from_the_operational_key() {
             "type": MANIFEST_RESPONSE_TYPE,
             "issuer": COMMUNITY,
             "recipient": applicant.did,
-            "issuedAt": Utc::now().to_rfc3339(),
+            "issuedAt": crate::time_fmt::rfc3339_offset(SystemTime::now()),
             "payload": on_the_wire(manifest_body()),
         }),
         &[&secret(COMMUNITY_SEED)],
@@ -2120,7 +2161,7 @@ impl Party {
                 key_refs: Vec::new(),
                 mediator_did: None,
                 origin_context_id: String::new(),
-                created_at: Utc::now(),
+                created_at: SystemTime::now(),
                 label: None,
             },
         );
@@ -2255,7 +2296,7 @@ async fn the_journeys_follow_the_exchange() {
 
     // The applicant's session arrives once the vetter's document is received;
     // before that it is waiting on the vetter, never the holder's to act on.
-    let journey = applicant_journey(applicant.application(), Utc::now());
+    let journey = applicant_journey(applicant.application(), SystemTime::now());
     let sessions = journey
         .iter()
         .find(|s| s.step == ApplicantStep::Sessions)
@@ -2275,7 +2316,7 @@ async fn a_declines_reason_and_note_reach_the_applicant() {
             &request_id,
             Some(decline::v0_1::PayloadCode::DocumentMismatch),
             Some("The name on your passport was spelled differently.".into()),
-            Utc::now(),
+            SystemTime::now(),
         )
         .unwrap();
     let doc = wire::document(
@@ -2329,13 +2370,13 @@ async fn a_finished_request_forgets_the_person_and_leaves_the_desk() {
                 )
                 .unwrap(),
             ],
-            Utc::now(),
+            SystemTime::now(),
         )
         .unwrap();
     let card = sign_card(draft, &applicant.secret).await.unwrap();
     applicant
         .application()
-        .record_card(&session_id, &card, &resolver, Utc::now())
+        .record_card(&session_id, &card, &resolver, SystemTime::now())
         .await
         .unwrap();
     let doc = wire::response(&session_doc, &json!({ "card": card })).unwrap();
@@ -2343,7 +2384,7 @@ async fn a_finished_request_forgets_the_person_and_leaves_the_desk() {
         .receive(&signed(doc, &applicant.secret).await, &applicant.did)
         .await;
 
-    let closed = Utc::now();
+    let closed = SystemTime::now();
     vetter
         .book
         .decline(&request_id, None, None, closed)
@@ -2437,7 +2478,7 @@ async fn a_tick_not_begun_is_waited_for_and_a_served_one_is_done() {
         Some(CommunityAnswer::Refused { kind, code, .. }) if !kind.refusal_is_news(code)
     ));
     let state = &vetter.book.hidden_vetter[0];
-    assert!(state.retry_at.is_some_and(|t| t > Utc::now()));
+    assert!(state.retry_at.is_some_and(|t| t > SystemTime::now()));
     assert!(state.last_ticks.is_empty(), "not served");
     assert!(state.last_refusal.is_none(), "not a failure");
     assert!(
@@ -2500,7 +2541,7 @@ fn the_engine_follows_the_published_labels_and_stops_at_new_keys() {
         enrolled.clone(),
         engine_enrolled(&["2026-11", "2026-10"]),
     );
-    let november = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 11, 2, 9, 0, 0).unwrap();
+    let november = crate::time_fmt::utc_ymd_hms(2026, 11, 2, 9, 0, 0).unwrap();
 
     // What the community publishes in November: the same keys, the next month's labels.
     let live = HiddenParams {
@@ -2565,7 +2606,7 @@ fn the_engine_follows_the_published_labels_and_stops_at_new_keys() {
         }]
     );
     // And a `tickNotYet` wait holds the whole pass back.
-    state.retry_at = Some(november + Duration::minutes(5));
+    state.retry_at = Some(november + Duration::from_mins(5));
     assert!(state.plan(Some(&live), &[], november).owed.is_empty());
 }
 
@@ -2603,7 +2644,7 @@ fn vetter_drawing_at(rate: usize) -> (VettingBook, Value) {
 fn a_manifest_read_moves_the_rate_the_next_draw_asks_for() {
     use super::hidden::Due;
     let (mut book, mut published) = vetter_drawing_at(100);
-    let october = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 10, 5, 21, 16, 0).unwrap();
+    let october = crate::time_fmt::utc_ymd_hms(2026, 10, 5, 21, 16, 0).unwrap();
     assert!(
         book.hidden_vetter[0].draw_hold(false, october).is_some(),
         "never read from the community: no draw yet"
@@ -2631,7 +2672,7 @@ fn a_manifest_read_moves_the_rate_the_next_draw_asks_for() {
     assert_eq!(
         held.draw_hold(
             false,
-            october + super::book::PARAMS_FRESH_FOR + Duration::seconds(1)
+            october + super::book::PARAMS_FRESH_FOR + Duration::from_secs(1)
         ),
         Some(super::book::DrawHold::Unread)
     );
@@ -2647,7 +2688,7 @@ fn a_read_a_pass_waited_for_runs_the_schedule_again() {
         COMMUNITY,
         &manifest_publishing(&published),
         None,
-        Utc::now(),
+        SystemTime::now(),
     );
     assert!(book.vetter_refresh_due);
     assert!(!book.hidden_vetter[0].awaiting_read);
@@ -2661,7 +2702,7 @@ async fn an_over_quota_refusal_rereads_the_rate_before_drawing_again() {
     use super::book::DrawHold;
     use super::hidden::Due;
     let label = "token/2026-10";
-    let october = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 10, 5, 21, 16, 0).unwrap();
+    let october = crate::time_fmt::utc_ymd_hms(2026, 10, 5, 21, 16, 0).unwrap();
     let refusal = |request: &TrustTask<Value>, detail: &str| {
         wire::to_message(
             &wire::refusal(request, super::hidden::TOKENS_OVER_QUOTA, Some(detail)).unwrap(),
@@ -2672,11 +2713,11 @@ async fn an_over_quota_refusal_rereads_the_rate_before_drawing_again() {
         let (mut vetter, request) = vetter_with_a_draw_in_flight(label, 1);
         let held = &mut vetter.book.hidden_vetter[0];
         held.params.drip_per_tick = 100;
-        held.params_read_at = Some(Utc::now() - Duration::minutes(1));
+        held.params_read_at = Some(SystemTime::now() - Duration::from_mins(1));
         vetter.book.vetter_refresh_due = false;
         vetter
             .book
-            .mode_asked(COMMUNITY, Utc::now() - Duration::minutes(1));
+            .mode_asked(COMMUNITY, SystemTime::now() - Duration::from_mins(1));
         (vetter, request)
     };
 
@@ -2702,7 +2743,7 @@ async fn an_over_quota_refusal_rereads_the_rate_before_drawing_again() {
         vetter.book.params_reread_owed(COMMUNITY),
         "owed despite a read a minute ago"
     );
-    let now = Utc::now();
+    let now = SystemTime::now();
     let held = &vetter.book.hidden_vetter[0];
     assert_eq!(held.draw_hold(false, now), Some(DrawHold::Unread));
     let q = held.over_quota.clone().expect("kept");
@@ -2712,7 +2753,7 @@ async fn an_over_quota_refusal_rereads_the_rate_before_drawing_again() {
     assert!(!vetter.book.params_reread_owed(COMMUNITY));
     // The community still publishes 100: drawn at the 20 it serves.
     let published = serde_json::to_value(&vetter.book.hidden_vetter[0].params).unwrap();
-    let later = now + Duration::seconds(2);
+    let later = now + Duration::from_secs(2);
     vetter
         .book
         .learn_mode(COMMUNITY, &manifest_publishing(&published), None, later);
@@ -2735,7 +2776,7 @@ async fn an_over_quota_refusal_rereads_the_rate_before_drawing_again() {
         .receive(&refusal(&request, "because"), COMMUNITY)
         .await;
     let mut published = serde_json::to_value(&vetter.book.hidden_vetter[0].params).unwrap();
-    let later = Utc::now() + Duration::seconds(2);
+    let later = SystemTime::now() + Duration::from_secs(2);
     vetter
         .book
         .learn_mode(COMMUNITY, &manifest_publishing(&published), None, later);
@@ -2749,7 +2790,7 @@ async fn an_over_quota_refusal_rereads_the_rate_before_drawing_again() {
     ));
     // It publishes 20: the hold ends, and the next draw asks for 20.
     published["dripPerTick"] = json!(20);
-    let later = later + Duration::seconds(1);
+    let later = later + Duration::from_secs(1);
     vetter
         .book
         .learn_mode(COMMUNITY, &manifest_publishing(&published), None, later);
@@ -2785,7 +2826,7 @@ fn a_pass_reenrols_when_a_new_vetter_label_is_live() {
         enrolled.clone(),
         engine_enrolled(&["2026-10"]),
     );
-    let november = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 11, 2, 9, 0, 0).unwrap();
+    let november = crate::time_fmt::utc_ymd_hms(2026, 11, 2, 9, 0, 0).unwrap();
     assert!(
         state.plan(None, &[], november).owed.is_empty(),
         "October's labels in November owe nothing"
@@ -2876,15 +2917,15 @@ fn enrolment_for_the_vta(book: &VettingBook) -> Option<&wire::pcs::RootResponse>
 #[tokio::test]
 async fn an_enrolment_answered_after_its_question_timed_out_is_still_taken() {
     let (mut vetter, _request, answer) = vetter_asking_to_enrol().await;
-    let now = Utc::now();
+    let now = SystemTime::now();
     let expired = vetter
         .book
-        .expire_queries(now + Duration::seconds(31), super::queries::QUERY_TIMEOUT);
+        .expire_queries(now + Duration::from_secs(31), super::queries::QUERY_TIMEOUT);
     assert_eq!(expired.len(), 1, "the question timed out");
     let retry = vetter.book.hidden_vetter[0].unanswered_at(now);
     assert_eq!(
         retry,
-        now + Duration::minutes(1),
+        now + Duration::from_mins(1),
         "and is asked again, backed off"
     );
 
@@ -2929,7 +2970,7 @@ fn a_lost_enrolment_is_asked_for_once_more_then_waits_for_the_next_label() {
     let params: super::hidden::HiddenParams = serde_json::from_value(hidden_params()).unwrap();
     let mut held = hidden_vetter(PersonaId::new(), params, engine_enrolled(&[]));
     held.lost_enrolment = Some("2026-10".into());
-    let october = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 10, 5, 15, 0, 0).unwrap();
+    let october = crate::time_fmt::utc_ymd_hms(2026, 10, 5, 15, 0, 0).unwrap();
     assert_eq!(
         held.plan(None, &[], october).owed,
         [super::hidden::Due::Enrol {
@@ -2942,7 +2983,7 @@ fn a_lost_enrolment_is_asked_for_once_more_then_waits_for_the_next_label() {
         "and only once"
     );
     // The next label is a new enrolment.
-    let november = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 11, 1, 9, 0, 0).unwrap();
+    let november = crate::time_fmt::utc_ymd_hms(2026, 11, 1, 9, 0, 0).unwrap();
     let live = super::hidden::HiddenParams {
         vetter_labels: vec!["vetter/2026-11".into(), "vetter/2026-10".into()],
         token_labels: vec!["token/2026-11".into(), "token/2026-10".into()],
@@ -2965,7 +3006,7 @@ async fn already_enrolled_without_a_credential_asks_once_more_then_stops() {
     let (mut vetter, request, _) = vetter_asking_to_enrol().await;
     let refusal = community_refusal(&request, "vtc/vetting/vetters/pcs-root:alreadyEnrolled");
     vetter.receive(&refusal, COMMUNITY).await;
-    let october = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 10, 5, 15, 0, 0).unwrap();
+    let october = crate::time_fmt::utc_ymd_hms(2026, 10, 5, 15, 0, 0).unwrap();
     let outlook = vetter
         .book
         .hidden_outlook(COMMUNITY, vetter.persona, october)
@@ -3004,14 +3045,14 @@ async fn a_rebound_refusal_asks_which_key_and_has_the_vta_restore_it() {
     let handled = vetter.receive(&refusal, COMMUNITY).await;
     assert!(handled.changed);
     assert!(vetter.book.vetter_refresh_due, "the check starts now");
-    let october = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 10, 5, 15, 0, 0).unwrap();
+    let october = crate::time_fmt::utc_ymd_hms(2026, 10, 5, 15, 0, 0).unwrap();
     {
         let held = &mut vetter.book.hidden_vetter[0];
         assert_eq!(
             held.key.as_ref().map(|k| &k.phase),
             Some(&super::binding::KeyPhase::Checking)
         );
-        assert!(held.binding_read_due(Utc::now()));
+        assert!(held.binding_read_due(SystemTime::now()));
         assert!(
             held.plan(None, &[], october).owed.is_empty(),
             "no enrolment that would only be refused again"
@@ -3029,7 +3070,7 @@ async fn a_rebound_refusal_asks_which_key_and_has_the_vta_restore_it() {
     vetter
         .book
         .ask(asked(&show, vetter.persona, QueryKind::PcsBinding));
-    vetter.book.hidden_vetter[0].binding_asked(Utc::now());
+    vetter.book.hidden_vetter[0].binding_asked(SystemTime::now());
     let answer: super::binding::show::Response = serde_json::from_value(json!({
         "bound": true,
         "id": "z3Previous",
@@ -3060,7 +3101,7 @@ async fn a_refused_binding_question_is_said_and_not_asked_every_pass() {
     vetter
         .book
         .ask(asked(&show, vetter.persona, QueryKind::PcsBinding));
-    let now = Utc::now();
+    let now = SystemTime::now();
     vetter.book.hidden_vetter[0].binding_asked(now);
     let refused = community_refusal(&show, super::binding::show::error_codes::NOT_A_MEMBER.code);
     let handled = vetter.receive(&refused, COMMUNITY).await;
@@ -3070,7 +3111,7 @@ async fn a_refused_binding_question_is_said_and_not_asked_every_pass() {
         "{notice}"
     );
     let held = &vetter.book.hidden_vetter[0];
-    assert!(!held.binding_read_due(now + Duration::minutes(1)));
+    assert!(!held.binding_read_due(now + Duration::from_mins(1)));
     assert!(held.binding_read_due(now + super::binding::BINDING_REASK));
 }
 
@@ -3094,9 +3135,9 @@ fn attesting_without_a_credential_or_a_token_says_which() {
 #[test]
 fn an_unanswered_question_is_asked_again_backed_off_and_bounded() {
     use super::book::{HIDDEN_RETRY_CAP, hidden_retry_after};
-    assert_eq!(hidden_retry_after(1), Duration::minutes(1));
-    assert_eq!(hidden_retry_after(2), Duration::minutes(2));
-    assert_eq!(hidden_retry_after(3), Duration::minutes(4));
+    assert_eq!(hidden_retry_after(1), Duration::from_mins(1));
+    assert_eq!(hidden_retry_after(2), Duration::from_mins(2));
+    assert_eq!(hidden_retry_after(3), Duration::from_mins(4));
     assert_eq!(hidden_retry_after(7), HIDDEN_RETRY_CAP);
     assert_eq!(hidden_retry_after(u32::MAX), HIDDEN_RETRY_CAP);
 }
@@ -3108,7 +3149,7 @@ async fn a_draw_answered_after_its_question_timed_out_is_still_taken() {
     let label = "token/2026-10";
     let (mut vetter, request) = vetter_with_a_draw_in_flight(label, 1);
     vetter.book.expire_queries(
-        Utc::now() + Duration::seconds(31),
+        SystemTime::now() + Duration::from_secs(31),
         super::queries::QUERY_TIMEOUT,
     );
     assert!(vetter.book.queries.is_empty(), "the question timed out");
@@ -3210,11 +3251,11 @@ fn a_local_engine_from_an_earlier_build_is_dropped_on_load() {
 /// question for it is open — `d` pressed three times fetched it three times (R1.4).
 #[test]
 fn a_manifest_is_not_asked_for_again_within_seconds() {
-    let now = Utc::now();
+    let now = SystemTime::now();
     let mut book = VettingBook::default();
     assert!(!book.manifest_recently_asked(COMMUNITY, now));
     book.mode_asked(COMMUNITY, now);
-    assert!(book.manifest_recently_asked(COMMUNITY, now + Duration::seconds(5)));
+    assert!(book.manifest_recently_asked(COMMUNITY, now + Duration::from_secs(5)));
     assert!(!book.manifest_recently_asked(COMMUNITY, now + super::mode::MANIFEST_MIN_GAP));
     book.ask(super::queries::CommunityQuery {
         document_id: "m1".into(),
@@ -3224,7 +3265,7 @@ fn a_manifest_is_not_asked_for_again_within_seconds() {
         sent_at: now,
     });
     assert!(
-        book.manifest_recently_asked(COMMUNITY, now + Duration::minutes(5)),
+        book.manifest_recently_asked(COMMUNITY, now + Duration::from_mins(5)),
         "an open question is answered once, for everyone"
     );
 }
@@ -3258,7 +3299,7 @@ fn first_vtc() -> (
 async fn an_application_started_from_the_book_takes_up_first_vtcs_hidden_vetting() {
     let (community, parsed, meta, raw) = first_vtc();
     let mut party = Party::new(1);
-    let now = Utc::now();
+    let now = SystemTime::now();
     party.book.learn_manifest_in(
         &community,
         &parsed,
@@ -3336,14 +3377,14 @@ fn read_as_kept(raw: &Value) -> super::protocol::Manifest {
 
 /// A book that has read `manifest` for [`COMMUNITY`].
 fn learn(book: &mut VettingBook, manifest: &(super::protocol::Manifest, Value)) {
-    let now = Utc::now();
+    let now = SystemTime::now();
     book.learn_manifest_in(COMMUNITY, &manifest.0, None, &[], now);
     book.learn_mode(COMMUNITY, &manifest.1, None, now);
 }
 
 /// A request that went out, as far as an application's progress goes.
 fn sent_request() -> super::applicant::OutboundRequest {
-    let now = Utc::now();
+    let now = SystemTime::now();
     super::applicant::OutboundRequest {
         document_id: "urn:uuid:sent".into(),
         vetter: "did:key:zVetter".into(),
@@ -3357,7 +3398,7 @@ fn sent_request() -> super::applicant::OutboundRequest {
 
 /// A named statement, as far as an application's evidence goes.
 fn held_statement() -> super::applicant::HeldStatement {
-    let now = Utc::now();
+    let now = SystemTime::now();
     super::applicant::HeldStatement {
         id: "urn:uuid:held".into(),
         vetter: "did:key:zVetter".into(),
@@ -3367,7 +3408,7 @@ fn held_statement() -> super::applicant::HeldStatement {
         claims_verified: vec!["name.legal".into()],
         identity_commitment: "z".into(),
         valid_from: now,
-        valid_until: now + Duration::days(30),
+        valid_until: now + crate::time_fmt::days(30),
         received_at: now,
         credential: Value::Null,
     }
@@ -3380,7 +3421,7 @@ async fn in_a_mixed_community_a_new_application_picks_the_hidden_criterion() {
     let manifest = mixed_manifest(false);
     let mut party = Party::new(1);
     learn(&mut party.book, &manifest);
-    let now = Utc::now();
+    let now = SystemTime::now();
     let id = party
         .book
         .start_application(COMMUNITY, party.persona, &party.did, now)
@@ -3412,7 +3453,7 @@ async fn in_a_mixed_community_a_new_application_picks_the_hidden_criterion() {
 /// takes the proof alone leaves no choice.
 #[tokio::test]
 async fn an_application_under_way_keeps_its_named_path_under_a_criterion_offering_both() {
-    let now = Utc::now();
+    let now = SystemTime::now();
     let mut app = Application::new(COMMUNITY, PersonaId::new(), "did:key:zA", now).unwrap();
     app.requests.push(sent_request());
     let alongside = hidden_manifest(false);
@@ -3436,7 +3477,7 @@ async fn an_application_switches_criterion_and_path_before_evidence_only() {
     learn(&mut party.book, &manifest);
     let id = party
         .book
-        .start_application(COMMUNITY, party.persona, &party.did, Utc::now())
+        .start_application(COMMUNITY, party.persona, &party.did, SystemTime::now())
         .unwrap()
         .id
         .clone();
@@ -3504,7 +3545,7 @@ async fn an_application_switches_criterion_and_path_before_evidence_only() {
 #[tokio::test]
 async fn a_stale_criterion_is_repicked_and_said() {
     let manifest = mixed_manifest(false);
-    let now = Utc::now();
+    let now = SystemTime::now();
     let mut app = Application::new(COMMUNITY, PersonaId::new(), "did:key:zA", now).unwrap();
     app.criterion_id = Some("retired".into());
     assert!(app.adopt_manifest(&manifest.0, &manifest.1).unwrap());
@@ -3580,13 +3621,13 @@ fn an_enrolment_the_vta_still_holds_is_waited_on_then_asked_again() {
         ..Default::default()
     };
     let mut held = hidden_vetter(PersonaId::new(), params, engine);
-    let now = Utc::now();
+    let now = SystemTime::now();
     assert!(
         !held.enrolment_pending("2026-10", now),
         "not asked from this install: nothing to wait on"
     );
     held.enrol_asked_at = Some(now);
-    assert!(held.enrolment_pending("2026-10", now + Duration::minutes(5)));
+    assert!(held.enrolment_pending("2026-10", now + Duration::from_mins(5)));
     assert!(!held.enrolment_pending("2026-10", now + ENROLMENT_ANSWER_WAIT));
     held.engine.pending_labels.clear();
     assert!(

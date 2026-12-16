@@ -27,7 +27,6 @@
 
 use crate::state_handler::main_page::status::Status;
 
-use chrono::Utc;
 use openvtc_core::community_access::{self, DeviceGrant, EXPIRY_CHOICES, Revoked};
 use openvtc_core::config::Config;
 use openvtc_core::config::account::{CommunityRecord, PersonaId};
@@ -36,6 +35,7 @@ use openvtc_core::config::community_context::{
 };
 use openvtc_core::didcomm::Messaging;
 use openvtc_core::errors::OpenVTCError;
+use std::time::SystemTime;
 use vta_sdk::client::VtaClient;
 
 use crate::state_handler::actions::CommunityContextAction as Act;
@@ -226,7 +226,7 @@ pub(crate) enum ContextRequest {
         context_id: String,
         did: String,
         label: String,
-        expires: chrono::DateTime<Utc>,
+        expires: SystemTime,
     },
     /// Revoke `did`'s access to `context_id`.
     Revoke { context_id: String, did: String },
@@ -552,7 +552,7 @@ fn plan_grant(state: &mut State, config: &Config, own_did: Option<&str>) -> Cont
             return ContextEffect::None;
         }
     };
-    let expires = community_access::expires_at(Utc::now(), form.expiry);
+    let expires = community_access::expires_at(SystemTime::now(), form.expiry);
     let label = community_access::grant_label(&form.name, &view.community);
     let progress = format!("Granting {}…", shorten_did(&did, 40));
     ContextEffect::Request(Box::new(Request {
@@ -701,7 +701,7 @@ enum ContextJob {
         context_id: String,
         did: String,
         label: String,
-        expires: chrono::DateTime<Utc>,
+        expires: SystemTime,
     },
     /// Revoke `did`'s access, then re-read the grants.
     Revoke {
@@ -1029,7 +1029,10 @@ impl ContextOutcome {
                             grant.role,
                             grant
                                 .expires_at
-                                .map(|at| format!(" until {}", at.format("%Y-%m-%d %H:%M UTC")))
+                                .map(|at| format!(
+                                    " until {}",
+                                    openvtc_core::time_fmt::date_time_utc(at)
+                                ))
                                 .unwrap_or_default()
                         ))
                     }
@@ -1522,14 +1525,14 @@ mod tests {
             CTX.into(),
             persona,
             uuid::Uuid::new_v4(),
-            Utc::now(),
+            SystemTime::now(),
         );
         record.status = openvtc_core::config::account::CommunityStatus::Left;
         config.account.add_membership(record);
         config
             .private
             .vetting
-            .start_application(VTC, persona, "did:webvh:join", Utc::now())
+            .start_application(VTC, persona, "did:webvh:join", SystemTime::now())
             .unwrap()
             .context_id = Some(CTX.into());
         panel(&mut state)
@@ -1620,7 +1623,7 @@ mod tests {
                 key_refs: vec![],
                 mediator_did: None,
                 origin_context_id: CTX.into(),
-                created_at: Utc::now(),
+                created_at: SystemTime::now(),
                 label: Some("Kernel me".into()),
             },
         );
@@ -1630,7 +1633,7 @@ mod tests {
             CTX.into(),
             persona,
             uuid::Uuid::new_v4(),
-            Utc::now(),
+            SystemTime::now(),
         );
         record.status = openvtc_core::config::account::CommunityStatus::Left;
         config.account.add_membership(record);
@@ -1845,7 +1848,7 @@ mod tests {
                 context.into(),
                 PersonaId::new(),
                 uuid::Uuid::new_v4(),
-                Utc::now(),
+                SystemTime::now(),
             ));
         }
         assert_eq!(sweep_targets(&config), [CTX]);

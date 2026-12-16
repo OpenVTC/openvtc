@@ -11,6 +11,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use openvtc_core::{
     config::{Config, KeyBackend, KeyTypes, account::PersonaId},
@@ -220,7 +221,7 @@ impl MainPageState {
         if self.activity_log.len() >= MAX_ACTIVITY_LOG_ENTRIES {
             self.activity_log.pop_front();
         }
-        let timestamp = chrono::Local::now().format("%H:%M:%S");
+        let timestamp = openvtc_core::time_fmt::local_clock();
         self.activity_log.push_back(Arc::new(ActivityLogEntry {
             summary: format!("[{}] {}", timestamp, message),
             severity,
@@ -250,27 +251,27 @@ impl MainPageState {
 /// Tests freeze it (`test_clock::freeze`) so two syncs compare equal across
 /// a minute or day rollover.
 #[must_use]
-pub(crate) fn sync_clock() -> chrono::DateTime<chrono::Utc> {
+pub(crate) fn sync_clock() -> SystemTime {
     #[cfg(test)]
     if let Some(at) = test_clock::FROZEN.with(std::cell::Cell::get) {
         return at;
     }
-    chrono::Utc::now()
+    SystemTime::now()
 }
 
 /// A frozen [`sync_clock`] for tests, per thread.
 #[cfg(test)]
 pub(crate) mod test_clock {
-    use chrono::{DateTime, Utc};
     use std::cell::Cell;
+    use std::time::SystemTime;
 
     thread_local! {
-        pub(super) static FROZEN: Cell<Option<DateTime<Utc>>> = const { Cell::new(None) };
+        pub(super) static FROZEN: Cell<Option<SystemTime>> = const { Cell::new(None) };
     }
 
     /// Freeze the sync clock on this thread at `at` until the guard drops.
     #[must_use]
-    pub(crate) fn freeze(at: DateTime<Utc>) -> Frozen {
+    pub(crate) fn freeze(at: SystemTime) -> Frozen {
         FROZEN.with(|f| f.set(Some(at)));
         Frozen
     }
@@ -583,7 +584,7 @@ impl MainPageState {
                     kind,
                     remote_did: sanitize_display(&remote_did, 256),
                     remote_agent_name,
-                    created: task.created.format("%Y-%m-%d %H:%M").to_string(),
+                    created: openvtc_core::time_fmt::date_time(task.created),
                 }
             })
             .collect();
@@ -626,10 +627,12 @@ impl MainPageState {
                                     .agent_name_for(vrc.subject())
                                     .map(|n| sanitize_display(n, 256)),
                                 subject_full: vrc.subject().to_string(),
-                                valid_from: vrc.valid_from().format("%Y-%m-%d").to_string(),
+                                valid_from: openvtc_core::time_fmt::date(SystemTime::from(
+                                    vrc.valid_from(),
+                                )),
                                 valid_until: vrc
                                     .valid_until()
-                                    .map(|d| d.format("%Y-%m-%d").to_string()),
+                                    .map(|d| openvtc_core::time_fmt::date(SystemTime::from(d))),
                                 // Defer pretty-printing to detail-view render
                                 // time; share the credential by Arc pointer.
                                 raw_json: content::RawCredential::Vrc(Arc::clone(vrc)),
@@ -654,10 +657,12 @@ impl MainPageState {
                                     .agent_name_for(vrc.subject())
                                     .map(|n| sanitize_display(n, 256)),
                                 subject_full: vrc.subject().to_string(),
-                                valid_from: vrc.valid_from().format("%Y-%m-%d").to_string(),
+                                valid_from: openvtc_core::time_fmt::date(SystemTime::from(
+                                    vrc.valid_from(),
+                                )),
                                 valid_until: vrc
                                     .valid_until()
-                                    .map(|d| d.format("%Y-%m-%d").to_string()),
+                                    .map(|d| openvtc_core::time_fmt::date(SystemTime::from(d))),
                                 // Defer pretty-printing to detail-view render
                                 // time; share the credential by Arc pointer.
                                 raw_json: content::RawCredential::Vrc(Arc::clone(vrc)),
@@ -674,7 +679,7 @@ impl MainPageState {
                     state: rel.state.to_string(),
                     our_did: rel.our_did.to_string(),
                     remote_did: sanitize_display(&rel.remote_did, 256),
-                    created: rel.created.format("%Y-%m-%d %H:%M").to_string(),
+                    created: openvtc_core::time_fmt::date_time(rel.created),
                     vrcs_issued,
                     vrcs_received,
                     witnessings: config
@@ -687,7 +692,7 @@ impl MainPageState {
                                 .agent_name_for(&w.witnessed.witness)
                                 .map(|n| sanitize_display(n, 256)),
                             credential_id: sanitize_display(&w.witnessed.credential_id, 256),
-                            witnessed_at: w.witnessed_at.format("%Y-%m-%d %H:%M").to_string(),
+                            witnessed_at: openvtc_core::time_fmt::date_time(w.witnessed_at),
                         })
                         .collect(),
                     needs_reestablishment: rel.needs_reestablishment,
@@ -698,7 +703,7 @@ impl MainPageState {
 
     /// The credentials: VRCs scoped to the working community's persona, then
     /// every membership credential and vetting statement.
-    fn sync_credentials(&mut self, config: &Config, now: chrono::DateTime<chrono::Utc>) {
+    fn sync_credentials(&mut self, config: &Config, now: SystemTime) {
         let active_persona = config.active_persona;
         let persona_count = config.account.personas.len();
         let memo = &mut self.post_quantum;
@@ -943,7 +948,7 @@ impl MainPageState {
     }
 
     /// The Communities overview.
-    fn sync_communities(&mut self, config: &Config, now: chrono::DateTime<chrono::Utc>) {
+    fn sync_communities(&mut self, config: &Config, now: SystemTime) {
         // Sync the Communities overview (R-C-*): display order from the model,
         // archived excluded, with the actions-required count for the badge.
         let mut community_items = Vec::new();
@@ -1003,7 +1008,7 @@ impl MainPageState {
                 persona_label,
                 member_since: c
                     .member_since
-                    .map(|d| d.format("%Y-%m-%d").to_string())
+                    .map(openvtc_core::time_fmt::date)
                     .unwrap_or_default(),
                 favourite: c.favourite,
                 is_active: c.status.is_active(),
@@ -1216,7 +1221,7 @@ fn community_decision_summary(
         decided_by: evidence.decided_by.map(|did| shorten_did(&did, 40)),
         decided_at: evidence
             .decided_at
-            .map(|d| d.format("%Y-%m-%d %H:%M UTC").to_string()),
+            .map(openvtc_core::time_fmt::date_time_utc),
         disposition: evidence.disposition.map(|s| sanitize_display(&s, 64)),
     })
 }
@@ -1243,7 +1248,7 @@ fn collect_vrcs(
     config: &Config,
     active_persona: Option<PersonaId>,
     persona_count: usize,
-    now: chrono::DateTime<chrono::Utc>,
+    now: SystemTime,
 ) -> Vec<VrcSummary> {
     let mut result = Vec::new();
     for remote_p_did in vrcs.keys() {
@@ -1284,13 +1289,19 @@ fn collect_vrcs(
                         .agent_name_for(vrc.subject())
                         .map(|n| sanitize_display(n, 256)),
                     validity: {
-                        let (v, _) =
-                            format_validity_from_dates(vrc.valid_from(), vrc.valid_until(), now);
+                        let (v, _) = format_validity_from_dates(
+                            vrc.valid_from().into(),
+                            vrc.valid_until().map(Into::into),
+                            now,
+                        );
                         v
                     },
                     status: {
-                        let (_, s) =
-                            format_validity_from_dates(vrc.valid_from(), vrc.valid_until(), now);
+                        let (_, s) = format_validity_from_dates(
+                            vrc.valid_from().into(),
+                            vrc.valid_until().map(Into::into),
+                            now,
+                        );
                         s
                     },
                     // A peer-to-peer VRC carries no membership/role kind; the
@@ -1299,8 +1310,10 @@ fn collect_vrcs(
                     subject_is_self: config.is_persona_did(vrc.subject()),
                     subject_label: None,
                     post_quantum: false,
-                    valid_from: vrc.valid_from().format("%Y-%m-%d").to_string(),
-                    valid_until: vrc.valid_until().map(|d| d.format("%Y-%m-%d").to_string()),
+                    valid_from: openvtc_core::time_fmt::date(SystemTime::from(vrc.valid_from())),
+                    valid_until: vrc
+                        .valid_until()
+                        .map(|d| openvtc_core::time_fmt::date(SystemTime::from(d))),
                     note: None,
                     facts: Vec::new(),
                 });
@@ -1353,10 +1366,7 @@ fn persona_labels_by_did(config: &Config) -> std::collections::HashMap<&str, Opt
     labels
 }
 
-fn collect_membership_creds(
-    config: &Config,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Vec<VrcSummary> {
+fn collect_membership_creds(config: &Config, now: SystemTime) -> Vec<VrcSummary> {
     let mut result = Vec::new();
     for c in config.account.memberships() {
         let community = crate::state_handler::community_label(
@@ -1568,7 +1578,11 @@ fn collect_membership_creds(
             // The book's own `valid_until` is the value the rest of the client
             // decides on, so fall back to it rather than showing no window for
             // a credential whose `validUntil` this build could not read.
-            .or_else(|| grant.valid_until.map(|u| u.to_rfc3339()));
+            .or_else(|| {
+                grant
+                    .valid_until
+                    .map(openvtc_core::time_fmt::rfc3339_offset)
+            });
         let (validity, status) = format_validity(&valid_from, valid_until.as_deref(), now);
         // Labelled the way the membership rows above label the same community —
         // its own display name first — so the three credentials from one
@@ -1641,10 +1655,7 @@ fn collect_membership_creds(
 ///   a community they have just left. An application for the *same* community
 ///   under a *different* persona is a distinct join and is listed: it is a
 ///   second membership in the making, which the existing row says nothing about.
-fn joining_summaries(
-    config: &Config,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Vec<content::JoiningSummary> {
+fn joining_summaries(config: &Config, now: SystemTime) -> Vec<content::JoiningSummary> {
     config
         .private
         .vetting
@@ -1713,10 +1724,7 @@ fn joining_summaries(
 /// `status` is the validity window only. Whether a vetter has withdrawn a
 /// statement is the community's to record (design §9.6), and nothing here
 /// claims otherwise.
-fn collect_vetting_statements(
-    config: &Config,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Vec<VrcSummary> {
+fn collect_vetting_statements(config: &Config, now: SystemTime) -> Vec<VrcSummary> {
     let mut result = Vec::new();
     for app in &config.private.vetting.applications {
         // Labelled the way the Membership tab labels the same community.
@@ -1757,10 +1765,7 @@ fn collect_vetting_statements(
             }
             facts.push((
                 "Received",
-                statement
-                    .received_at
-                    .format("%-d %b %Y %H:%M UTC")
-                    .to_string(),
+                openvtc_core::time_fmt::day_month_year_time_utc(statement.received_at).to_string(),
             ));
             result.push(VrcSummary {
                 vrc_id: sanitize_display(&statement.id, 256),
@@ -1791,8 +1796,8 @@ fn collect_vetting_statements(
                 subject_is_self: config.is_persona_did(&app.join_did),
                 subject_label: None,
                 post_quantum: false,
-                valid_from: statement.valid_from.format("%Y-%m-%d").to_string(),
-                valid_until: Some(statement.valid_until.format("%Y-%m-%d").to_string()),
+                valid_from: openvtc_core::time_fmt::date(statement.valid_from),
+                valid_until: Some(openvtc_core::time_fmt::date(statement.valid_until)),
                 note: Some(format!("{method} · {community}")),
                 facts,
             });
@@ -1816,16 +1821,10 @@ fn collect_vetting_statements(
 fn format_validity(
     valid_from: &str,
     valid_until: Option<&str>,
-    now: chrono::DateTime<chrono::Utc>,
+    now: SystemTime,
 ) -> (String, String) {
-    use chrono::DateTime;
-
-    let fmt = |s: &str| -> Option<DateTime<chrono::Utc>> {
-        DateTime::parse_from_rfc3339(s)
-            .ok()
-            .map(|d| d.with_timezone(&chrono::Utc))
-    };
-    let human = |d: DateTime<chrono::Utc>| d.format("%-d %b %Y").to_string();
+    let fmt = |s: &str| -> Option<SystemTime> { affinidi_time::parse_rfc3339(s).ok() };
+    let human = |d: SystemTime| openvtc_core::time_fmt::day_month_year(d);
 
     let from = fmt(valid_from);
     let until = valid_until.and_then(fmt);
@@ -1846,7 +1845,7 @@ fn format_validity(
         (Some(f), _) if f > now => ("not yet valid", "starts in the future".to_string()),
         (_, Some(u)) if u <= now => ("expired", "expired".to_string()),
         (_, Some(u)) => {
-            let days = (u - now).num_days();
+            let days = openvtc_core::time_fmt::whole_days(openvtc_core::time_fmt::since(u, now));
             let note = match days {
                 0 => "expires today".to_string(),
                 1 => "1 day left".to_string(),
@@ -1868,13 +1867,15 @@ fn format_validity(
 /// [`format_validity`] for callers that already hold parsed dates, so a
 /// timestamp is not formatted only to be parsed straight back.
 fn format_validity_from_dates(
-    valid_from: chrono::DateTime<chrono::Utc>,
-    valid_until: Option<chrono::DateTime<chrono::Utc>>,
-    now: chrono::DateTime<chrono::Utc>,
+    valid_from: SystemTime,
+    valid_until: Option<SystemTime>,
+    now: SystemTime,
 ) -> (String, String) {
     format_validity(
-        &valid_from.to_rfc3339(),
-        valid_until.map(|d| d.to_rfc3339()).as_deref(),
+        &openvtc_core::time_fmt::rfc3339_offset(valid_from),
+        valid_until
+            .map(openvtc_core::time_fmt::rfc3339_offset)
+            .as_deref(),
         now,
     )
 }
@@ -2038,7 +2039,7 @@ fn credential_resend_note(
     delivery: Option<&openvtc_core::config::account::CredentialDelivery>,
 ) -> Option<String> {
     use openvtc_core::config::account::CredentialResendAnswer as A;
-    let fmt = |t: &chrono::DateTime<chrono::Utc>| t.format("%Y-%m-%d %H:%M UTC").to_string();
+    let fmt = |t: &SystemTime| openvtc_core::time_fmt::date_time_utc(t);
     match &delivery?.last_answer {
         None => None,
         Some(A::Queued { at }) => Some(format!(
@@ -2058,13 +2059,14 @@ fn credential_resend_note(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use std::time::SystemTime;
 
     /// Each answer the community can give reads as what it means for the
     /// member, and silence reads as nothing.
     #[test]
     fn the_credential_resend_note_says_what_the_community_said() {
         use openvtc_core::config::account::{CredentialDelivery, CredentialResendAnswer as A};
-        let t: chrono::DateTime<chrono::Utc> = "2026-10-02T12:00:00Z".parse().unwrap();
+        let t: SystemTime = affinidi_time::parse_rfc3339("2026-10-02T12:00:00Z").unwrap();
         let note = |last_answer| {
             credential_resend_note(Some(&CredentialDelivery {
                 delivered: false,
@@ -2119,7 +2121,7 @@ pub(crate) mod tests {
                 key_refs: vec![],
                 mediator_did: None,
                 origin_context_id: String::new(),
-                created_at: chrono::Utc::now(),
+                created_at: SystemTime::now(),
                 label: persona_label.map(str::to_owned),
             },
         );
@@ -2177,23 +2179,23 @@ pub(crate) mod tests {
             Some("Kernel Developers"),
         );
         let persona = *config.account.personas.keys().next().unwrap();
-        let until = chrono::Utc::now() + chrono::Duration::days(200);
+        let until = SystemTime::now() + openvtc_core::time_fmt::days(200);
         config.private.vetting.keep_vetter_grant(VetterGrant {
             community: "did:web:vtc".into(),
             persona,
             credential_id: Some("urn:uuid:grant-1".into()),
             valid_until: Some(until),
-            received_at: chrono::Utc::now(),
+            received_at: SystemTime::now(),
             credential: serde_json::json!({
                 "id": "urn:uuid:grant-1",
                 "issuer": { "id": "did:web:vtc" },
-                "validFrom": chrono::Utc::now().to_rfc3339(),
-                "validUntil": until.to_rfc3339(),
+                "validFrom": openvtc_core::time_fmt::rfc3339_offset(SystemTime::now()),
+                "validUntil": openvtc_core::time_fmt::rfc3339_offset(until),
                 "credentialSubject": { "id": "did:webvh:scid:example.com:me" },
             }),
         });
 
-        let creds = collect_membership_creds(&config, chrono::Utc::now());
+        let creds = collect_membership_creds(&config, SystemTime::now());
         let grant = creds
             .iter()
             .find(|c| c.kind.as_deref() == Some("Vetter"))
@@ -2226,7 +2228,7 @@ pub(crate) mod tests {
             Some("Kernel Developers"),
         );
         let persona = *config.account.personas.keys().next().unwrap();
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         let app = config
             .private
             .vetting
@@ -2241,12 +2243,12 @@ pub(crate) mod tests {
             claims_verified: vec!["name.legal".into()],
             identity_commitment: "zCommitment".into(),
             valid_from: now,
-            valid_until: now + chrono::Duration::days(120),
+            valid_until: now + openvtc_core::time_fmt::days(120),
             received_at: now,
             credential: serde_json::json!({ "id": "urn:uuid:statement-1" }),
         });
 
-        let statements = collect_vetting_statements(&config, chrono::Utc::now());
+        let statements = collect_vetting_statements(&config, SystemTime::now());
         let [statement] = statements.as_slice() else {
             panic!("one statement listed, got {}", statements.len());
         };
@@ -2306,7 +2308,7 @@ pub(crate) mod tests {
             let app = config
                 .private
                 .vetting
-                .start_application(JOIN_VTC, persona, JOIN_PERSONA, chrono::Utc::now())
+                .start_application(JOIN_VTC, persona, JOIN_PERSONA, SystemTime::now())
                 .unwrap();
             app.requirements = Some(one_statement_required());
             app.id.clone()
@@ -2336,7 +2338,7 @@ pub(crate) mod tests {
         use vta_sdk::protocols::vetting::{VettingMethod, VettingRelationship};
 
         let (mut config, persona) = applicant_config();
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         let app = config
             .private
             .vetting
@@ -2351,8 +2353,8 @@ pub(crate) mod tests {
             document_classes: vec![],
             claims_verified: vec![],
             identity_commitment: "zCommitment".into(),
-            valid_from: now - chrono::Duration::days(1),
-            valid_until: now + chrono::Duration::days(120),
+            valid_from: now - openvtc_core::time_fmt::days(1),
+            valid_until: now + openvtc_core::time_fmt::days(120),
             received_at: now,
             credential: serde_json::json!({ "id": "urn:uuid:statement-1" }),
         });
@@ -2375,7 +2377,7 @@ pub(crate) mod tests {
         config
             .private
             .vetting
-            .start_application(JOIN_VTC, member, JOIN_PERSONA, chrono::Utc::now())
+            .start_application(JOIN_VTC, member, JOIN_PERSONA, SystemTime::now())
             .unwrap();
 
         let mut page = MainPageState::default();
@@ -2399,7 +2401,7 @@ pub(crate) mod tests {
                 JOIN_VTC,
                 other,
                 "did:webvh:QmScidOther:example.com:other",
-                chrono::Utc::now(),
+                SystemTime::now(),
             )
             .unwrap();
         page.sync_from_config(&config);
@@ -2419,7 +2421,7 @@ pub(crate) mod tests {
         config
             .private
             .vetting
-            .start_application(JOIN_VTC, member, JOIN_PERSONA, chrono::Utc::now())
+            .start_application(JOIN_VTC, member, JOIN_PERSONA, SystemTime::now())
             .unwrap();
         for record in config.account.communities.values_mut().flatten() {
             record.status = CommunityStatus::Rejected;
@@ -2444,7 +2446,7 @@ pub(crate) mod tests {
         config
             .private
             .vetting
-            .start_application(JOIN_VTC, PersonaId::new(), JOIN_PERSONA, chrono::Utc::now())
+            .start_application(JOIN_VTC, PersonaId::new(), JOIN_PERSONA, SystemTime::now())
             .unwrap();
         let mut page = MainPageState::default();
         page.sync_from_config(&config);
@@ -2460,7 +2462,7 @@ pub(crate) mod tests {
         config
             .private
             .vetting
-            .start_application(JOIN_VTC, persona, JOIN_PERSONA, chrono::Utc::now())
+            .start_application(JOIN_VTC, persona, JOIN_PERSONA, SystemTime::now())
             .unwrap();
         let mut page = MainPageState::default();
         page.content_panel.communities.selected_index = 5;
@@ -2482,10 +2484,10 @@ pub(crate) mod tests {
                 "did:web:vtc",
                 persona,
                 "did:webvh:scid:example.com:me",
-                chrono::Utc::now(),
+                SystemTime::now(),
             )
             .unwrap();
-        assert!(collect_vetting_statements(&config, chrono::Utc::now()).is_empty());
+        assert!(collect_vetting_statements(&config, SystemTime::now()).is_empty());
     }
 
     /// A grant whose stored credential this build cannot read still shows a
@@ -2506,12 +2508,12 @@ pub(crate) mod tests {
             community: "did:web:vtc".into(),
             persona,
             credential_id: None,
-            valid_until: Some(chrono::Utc::now() - chrono::Duration::days(1)),
-            received_at: chrono::Utc::now(),
+            valid_until: Some(SystemTime::now() - openvtc_core::time_fmt::days(1)),
+            received_at: SystemTime::now(),
             credential: serde_json::json!({ "shape": "from a newer build" }),
         });
 
-        let creds = collect_membership_creds(&config, chrono::Utc::now());
+        let creds = collect_membership_creds(&config, SystemTime::now());
         let grant = creds
             .iter()
             .find(|c| c.kind.as_deref() == Some("Vetter"))
@@ -2551,7 +2553,7 @@ pub(crate) mod tests {
         let persona_did = "did:webvh:QmScidPersonaAAAAAAAAAAAAAAAAAAA:example.com:persona";
         let vtc_did = "did:webvh:QmScidCommunityBBBBBBBBBBBBBBBBBB:example.com:community";
         let mut config = config_with_membership(persona_did, None, vtc_did, None);
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         config.set_cached_agent_name(persona_did, Some("example.com/@alice".into()), now);
         config.set_cached_agent_name(vtc_did, Some("example.com/@acme".into()), now);
 
@@ -2587,11 +2589,7 @@ pub(crate) mod tests {
         let vtc_did = "did:webvh:QmScidCommunityBBBBBBBBBBBBBBBBBB:example.com:community";
         let mut config =
             with_active_persona(config_with_membership(persona_did, None, vtc_did, None));
-        config.set_cached_agent_name(
-            vtc_did,
-            Some("example.com/@acme".into()),
-            chrono::Utc::now(),
-        );
+        config.set_cached_agent_name(vtc_did, Some("example.com/@acme".into()), SystemTime::now());
 
         let header = MainMenuConfigState::from(&config);
         assert_eq!(header.community, "example.com/@acme");
@@ -2608,11 +2606,7 @@ pub(crate) mod tests {
             vtc_did,
             Some("Acme Corp"),
         ));
-        config.set_cached_agent_name(
-            vtc_did,
-            Some("example.com/@acme".into()),
-            chrono::Utc::now(),
-        );
+        config.set_cached_agent_name(vtc_did, Some("example.com/@acme".into()), SystemTime::now());
 
         assert_eq!(MainMenuConfigState::from(&config).community, "Acme Corp");
     }
@@ -2641,11 +2635,7 @@ pub(crate) mod tests {
         let vtc_did = "did:webvh:QmScidCommunityBBBBBBBBBBBBBBBBBB:example.com:community";
         let mut config = config_with_membership(persona_did, None, vtc_did, None);
         config.public.friendly_name = vtc_did.to_string();
-        config.set_cached_agent_name(
-            vtc_did,
-            Some("example.com/@acme".into()),
-            chrono::Utc::now(),
-        );
+        config.set_cached_agent_name(vtc_did, Some("example.com/@acme".into()), SystemTime::now());
 
         assert_eq!(MainMenuConfigState::from(&config).name, "example.com/@acme");
     }
@@ -2664,11 +2654,7 @@ pub(crate) mod tests {
         assert!(community_label(&config, vtc_did, None, 40).contains("did:webvh:"));
 
         // A verified agent name takes over.
-        config.set_cached_agent_name(
-            vtc_did,
-            Some("example.com/@acme".into()),
-            chrono::Utc::now(),
-        );
+        config.set_cached_agent_name(vtc_did, Some("example.com/@acme".into()), SystemTime::now());
         assert_eq!(
             community_label(&config, vtc_did, None, 40),
             "example.com/@acme"
@@ -2696,9 +2682,7 @@ pub(crate) mod tests {
     /// answered without the reader doing date arithmetic on RFC 3339 stamps.
     #[test]
     fn validity_reads_in_human_terms_with_a_relative_note() {
-        let now = chrono::DateTime::parse_from_rfc3339("2026-07-23T00:00:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
+        let now = affinidi_time::parse_rfc3339("2026-07-23T00:00:00Z").unwrap();
         let (validity, status) =
             format_validity("2026-07-22T01:36:31Z", Some("2026-08-21T01:36:31Z"), now);
         assert_eq!(status, "valid");
@@ -2710,9 +2694,7 @@ pub(crate) mod tests {
     /// An elapsed window reads as expired rather than as a countdown.
     #[test]
     fn validity_reports_an_expired_window() {
-        let now = chrono::DateTime::parse_from_rfc3339("2026-09-01T00:00:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
+        let now = affinidi_time::parse_rfc3339("2026-09-01T00:00:00Z").unwrap();
         let (validity, status) =
             format_validity("2026-07-22T01:36:31Z", Some("2026-08-21T01:36:31Z"), now);
         assert_eq!(status, "expired");
@@ -2722,9 +2704,7 @@ pub(crate) mod tests {
     /// A window that has not opened yet is neither valid nor expired.
     #[test]
     fn validity_reports_a_future_window() {
-        let now = chrono::DateTime::parse_from_rfc3339("2026-07-01T00:00:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
+        let now = affinidi_time::parse_rfc3339("2026-07-01T00:00:00Z").unwrap();
         let (_, status) =
             format_validity("2026-07-22T01:36:31Z", Some("2026-08-21T01:36:31Z"), now);
         assert_eq!(status, "not yet valid");
@@ -2734,9 +2714,7 @@ pub(crate) mod tests {
     /// must not invent an end date.
     #[test]
     fn validity_handles_an_open_ended_credential() {
-        let now = chrono::DateTime::parse_from_rfc3339("2026-07-23T00:00:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
+        let now = affinidi_time::parse_rfc3339("2026-07-23T00:00:00Z").unwrap();
         let (validity, status) = format_validity("2026-07-22T01:36:31Z", None, now);
         assert_eq!(status, "valid");
         assert!(validity.starts_with("from "), "{validity}");
@@ -2747,7 +2725,7 @@ pub(crate) mod tests {
     /// credential with an odd date should still display something truthful.
     #[test]
     fn validity_falls_back_to_the_raw_string() {
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         let (validity, _) = format_validity("not-a-date", None, now);
         assert!(validity.contains("not-a-date"), "{validity}");
     }
@@ -2760,7 +2738,7 @@ pub(crate) mod tests {
         let persona_did = "did:webvh:QmScidPersonaAAAAAAAAAAAAAAAAAAA:example.com:persona";
         let vtc_did = "did:webvh:QmScidCommunityBBBBBBBBBBBBBBBBBB:example.com:community";
         let mut config = config_with_membership(persona_did, None, vtc_did, None);
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         config.set_cached_agent_name(persona_did, Some("example.com/@alice".into()), now);
         config.set_cached_agent_name(vtc_did, Some("example.com/@acme".into()), now);
 
@@ -2785,7 +2763,7 @@ pub(crate) mod tests {
         let persona_did = "did:webvh:QmScidPersonaAAAAAAAAAAAAAAAAAAA:example.com:persona";
         let vtc_did = "did:webvh:QmScidCommunityBBBBBBBBBBBBBBBBBB:example.com:community";
         let mut config = config_with_membership(persona_did, None, vtc_did, None);
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         config.set_cached_agent_name(persona_did, None, now);
         config.set_cached_agent_name(vtc_did, None, now);
 
@@ -2806,7 +2784,7 @@ pub(crate) mod tests {
         let vtc_did = "did:webvh:QmScidCommunityBBBBBBBBBBBBBBBBBB:example.com:community";
         let mut config =
             config_with_membership(persona_did, Some("Work me"), vtc_did, Some("Acme Co"));
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         config.set_cached_agent_name(persona_did, Some("example.com/@alice".into()), now);
         config.set_cached_agent_name(vtc_did, Some("example.com/@acme".into()), now);
 
@@ -2825,7 +2803,7 @@ pub(crate) mod tests {
         let persona_did = "did:webvh:QmScidPersonaAAAAAAAAAAAAAAAAAAA:example.com:persona";
         let vtc_did = "did:webvh:QmScidCommunityBBBBBBBBBBBBBBBBBB:example.com:community";
         let mut config = config_with_membership(persona_did, None, vtc_did, None);
-        config.set_cached_agent_name(persona_did, None, chrono::Utc::now());
+        config.set_cached_agent_name(persona_did, None, SystemTime::now());
 
         let mut page = MainPageState::default();
         page.sync_from_config(&config);
@@ -2887,7 +2865,7 @@ pub(crate) mod tests {
     #[test]
     fn vrc_summary_carries_verified_agent_names() {
         let mut config = config_with_received_vrc();
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         config.set_cached_agent_name(BOB_DID, Some("example.com/@bob".into()), now);
         config.set_cached_agent_name(ALICE_DID, Some("example.com/@alice".into()), now);
 
@@ -2911,7 +2889,7 @@ pub(crate) mod tests {
     #[test]
     fn vrc_summary_has_no_name_without_a_verified_lookup() {
         let mut config = config_with_received_vrc();
-        config.set_cached_agent_name(BOB_DID, None, chrono::Utc::now());
+        config.set_cached_agent_name(BOB_DID, None, SystemTime::now());
 
         let mut page = MainPageState::default();
         page.sync_from_config(&config);
@@ -2936,7 +2914,7 @@ pub(crate) mod tests {
     #[test]
     fn inbox_task_carries_verified_agent_name() {
         let mut config = crate::state_handler::dispatch_util::test_config();
-        config.set_cached_agent_name(BOB_DID, Some("example.com/@bob".into()), chrono::Utc::now());
+        config.set_cached_agent_name(BOB_DID, Some("example.com/@bob".into()), SystemTime::now());
 
         let task = task_summary_for(
             &mut config,
@@ -2964,7 +2942,7 @@ pub(crate) mod tests {
         use openvtc_core::relationships::RelationshipRequestBody;
 
         let mut config = crate::state_handler::dispatch_util::test_config();
-        config.set_cached_agent_name(BOB_DID, Some("example.com/@bob".into()), chrono::Utc::now());
+        config.set_cached_agent_name(BOB_DID, Some("example.com/@bob".into()), SystemTime::now());
 
         let task = task_summary_for(
             &mut config,
@@ -3019,7 +2997,7 @@ pub(crate) mod tests {
         config.set_cached_agent_name(
             ALICE_DID,
             Some("example.com/@alice".into()),
-            chrono::Utc::now(),
+            SystemTime::now(),
         );
 
         let mut page = MainPageState::default();
@@ -3065,7 +3043,7 @@ pub(crate) mod tests {
             path: openvtc_core::config::secured_config::KeySourceMaterial::Derived {
                 path: String::new(),
             },
-            create_time: chrono::Utc::now(),
+            create_time: SystemTime::now(),
             purpose,
         }
     }
@@ -3146,7 +3124,7 @@ pub(crate) mod tests {
                 our_did: Arc::new(ALICE_DID.to_string()),
                 remote_did: remote.clone(),
                 remote_p_did: remote.clone(),
-                created: chrono::Utc::now(),
+                created: SystemTime::now(),
                 state: RelationshipState::Established,
                 our_persona: None,
                 needs_reestablishment: false,
@@ -3171,7 +3149,7 @@ pub(crate) mod tests {
     #[test]
     fn relationship_vrc_rows_carry_verified_agent_names() {
         let mut config = config_with_relationship_vrcs();
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         config.set_cached_agent_name(BOB_DID, Some("example.com/@bob".into()), now);
         config.set_cached_agent_name(ALICE_DID, Some("example.com/@alice".into()), now);
 
@@ -3226,7 +3204,7 @@ pub(crate) mod tests {
     #[test]
     fn relationship_vrc_rows_ignore_a_cached_negative_lookup() {
         let mut config = config_with_relationship_vrcs();
-        config.set_cached_agent_name(BOB_DID, None, chrono::Utc::now());
+        config.set_cached_agent_name(BOB_DID, None, SystemTime::now());
 
         let mut page = MainPageState::default();
         page.sync_from_config(&config);
@@ -3270,11 +3248,7 @@ pub(crate) mod tests {
     fn vic_row_carries_the_issuers_verified_agent_name() {
         let vtc_did = "did:webvh:QmScidCommunityBBBBBBBBBBBBBBBBBB:example.com:community";
         let mut config = config_with_membership(ALICE_DID, None, vtc_did, None);
-        config.set_cached_agent_name(
-            vtc_did,
-            Some("example.com/@acme".into()),
-            chrono::Utc::now(),
-        );
+        config.set_cached_agent_name(vtc_did, Some("example.com/@acme".into()), SystemTime::now());
 
         let mut page = page_with_vic(vtc_did);
         page.sync_from_config(&config);
@@ -3297,7 +3271,7 @@ pub(crate) mod tests {
     fn vic_row_ignores_a_cached_negative_lookup() {
         let vtc_did = "did:webvh:QmScidCommunityBBBBBBBBBBBBBBBBBB:example.com:community";
         let mut config = config_with_membership(ALICE_DID, None, vtc_did, None);
-        config.set_cached_agent_name(vtc_did, None, chrono::Utc::now());
+        config.set_cached_agent_name(vtc_did, None, SystemTime::now());
 
         let mut page = page_with_vic(vtc_did);
         page.sync_from_config(&config);
@@ -3322,17 +3296,13 @@ pub(crate) mod tests {
     fn vic_row_name_clears_when_the_lookup_turns_negative() {
         let vtc_did = "did:webvh:QmScidCommunityBBBBBBBBBBBBBBBBBB:example.com:community";
         let mut config = config_with_membership(ALICE_DID, None, vtc_did, None);
-        config.set_cached_agent_name(
-            vtc_did,
-            Some("example.com/@acme".into()),
-            chrono::Utc::now(),
-        );
+        config.set_cached_agent_name(vtc_did, Some("example.com/@acme".into()), SystemTime::now());
 
         let mut page = page_with_vic(vtc_did);
         page.sync_from_config(&config);
         assert!(page.content_panel.vta.vics[0].issuer_agent_name.is_some());
 
-        config.set_cached_agent_name(vtc_did, None, chrono::Utc::now());
+        config.set_cached_agent_name(vtc_did, None, SystemTime::now());
         page.sync_from_config(&config);
         assert!(page.content_panel.vta.vics[0].issuer_agent_name.is_none());
     }
@@ -3342,7 +3312,7 @@ pub(crate) mod tests {
     fn persona_row_ignores_a_cached_negative_lookup() {
         let vtc_did = "did:webvh:QmScidCommunityBBBBBBBBBBBBBBBBBB:example.com:community";
         let mut config = config_with_membership(ALICE_DID, None, vtc_did, None);
-        config.set_cached_agent_name(ALICE_DID, None, chrono::Utc::now());
+        config.set_cached_agent_name(ALICE_DID, None, SystemTime::now());
 
         let mut page = MainPageState::default();
         page.sync_from_config(&config);
@@ -3456,16 +3426,15 @@ pub(crate) mod tests {
     /// the previous eager `serde_json::to_string_pretty(vrc.credential())`.
     #[test]
     fn test_raw_credential_vrc_matches_eager_output() {
-        use chrono::{TimeZone, Utc};
         use dtg_credentials::DTGCredential;
 
-        let valid_from = Utc.with_ymd_and_hms(2024, 1, 2, 3, 4, 5).unwrap();
+        let valid_from = openvtc_core::time_fmt::utc_ymd_hms(2024, 1, 2, 3, 4, 5).unwrap();
         let vrc = DTGCredential::new_vrc(
             "did:test:issuer".to_string(),
             dtg_credentials::IssuerScope::Pairwise,
             "did:test:subject".to_string(),
-            valid_from,
-            Some(Utc.with_ymd_and_hms(2025, 6, 7, 8, 9, 10).unwrap()),
+            valid_from.into(),
+            Some((openvtc_core::time_fmt::utc_ymd_hms(2025, 6, 7, 8, 9, 10).unwrap()).into()),
         );
         // Old eager output, computed exactly as `sync_from_config` used to.
         let eager = serde_json::to_string_pretty(vrc.credential()).unwrap();
@@ -3496,7 +3465,7 @@ pub(crate) mod tests {
                     key_refs: vec![],
                     mediator_did: None,
                     origin_context_id: "ctx".into(),
-                    created_at: chrono::Utc::now(),
+                    created_at: SystemTime::now(),
                     label: label.map(Into::into),
                 },
             );
@@ -3529,7 +3498,6 @@ pub(crate) mod tests {
     /// credentials are always checked (there is nothing to serialise).
     #[test]
     fn post_quantum_memo_checks_a_vrc_once_across_syncs() {
-        use chrono::{TimeZone, Utc};
         use dtg_credentials::DTGCredential;
         use std::cell::Cell;
 
@@ -3537,7 +3505,7 @@ pub(crate) mod tests {
             "did:test:issuer".to_string(),
             dtg_credentials::IssuerScope::Pairwise,
             "did:test:subject".to_string(),
-            Utc.with_ymd_and_hms(2024, 1, 2, 3, 4, 5).unwrap(),
+            (openvtc_core::time_fmt::utc_ymd_hms(2024, 1, 2, 3, 4, 5).unwrap()).into(),
             None,
         )));
         let value = content::RawCredential::Value(Arc::new(serde_json::json!({})));
@@ -3790,7 +3758,7 @@ pub(crate) mod tests {
         let persona = config.active_persona.unwrap();
         load_identity(&mut config, persona, ALICE_DID);
         config.public.friendly_name = "Alice".into();
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
 
         // More memberships of the same persona: a second Active one (later in
         // display order), and three inactive or pending ones.
@@ -3895,7 +3863,7 @@ pub(crate) mod tests {
             claims_verified: vec!["name.legal".into()],
             identity_commitment: "zCommitment".into(),
             valid_from: now,
-            valid_until: now + chrono::Duration::days(120),
+            valid_until: now + openvtc_core::time_fmt::days(120),
             received_at: now,
             credential: serde_json::json!({ "id": "urn:uuid:statement-1" }),
         });
@@ -3905,7 +3873,7 @@ pub(crate) mod tests {
             community: VTC.into(),
             persona,
             credential_id: Some("urn:uuid:grant-1".into()),
-            valid_until: Some(now + chrono::Duration::days(90)),
+            valid_until: Some(now + openvtc_core::time_fmt::days(90)),
             received_at: now,
             credential: serde_json::json!({}),
         });
@@ -3944,7 +3912,7 @@ pub(crate) mod tests {
     /// The fixture reaches what each panel reads, not just something on it.
     #[test]
     fn the_sync_fixture_fills_what_each_panel_reads() {
-        let _clock = test_clock::freeze(chrono::Utc::now());
+        let _clock = test_clock::freeze(SystemTime::now());
         let config = busy_config();
         let mut page = blank_page();
         page.sync_from_config(&config);
@@ -3986,7 +3954,7 @@ pub(crate) mod tests {
     /// leaves every other panel as it was.
     #[test]
     fn each_panel_synced_alone_shows_what_the_full_sync_shows() {
-        let _clock = test_clock::freeze(chrono::Utc::now());
+        let _clock = test_clock::freeze(SystemTime::now());
         let config = busy_config();
         let mut full = blank_page();
         full.sync_from_config(&config);
@@ -4014,7 +3982,7 @@ pub(crate) mod tests {
     /// The full sync is every panel synced, in any order.
     #[test]
     fn the_full_sync_is_every_panel_synced() {
-        let _clock = test_clock::freeze(chrono::Utc::now());
+        let _clock = test_clock::freeze(SystemTime::now());
         let config = busy_config();
         let mut full = blank_page();
         full.sync_from_config(&config);
@@ -4042,7 +4010,7 @@ pub(crate) mod tests {
         each_changes: bool,
         change: impl FnOnce(&mut Config, &mut MainPageState),
     ) {
-        let _clock = test_clock::freeze(chrono::Utc::now());
+        let _clock = test_clock::freeze(SystemTime::now());
         let mut config = busy_config();
         let mut page = blank_page();
         page.sync_from_config(&config);
@@ -4114,7 +4082,7 @@ pub(crate) mod tests {
                 "did:web:third.example",
                 persona,
                 ALICE_DID,
-                chrono::Utc::now(),
+                SystemTime::now(),
             )
             .unwrap();
             book.communities[0].branding.accent_color = Some("#993366".into());
@@ -4188,7 +4156,7 @@ pub(crate) mod tests {
     #[test]
     fn time_passing_reaches_only_the_panels_the_minute_refresh_syncs() {
         let config = busy_config();
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         let mut page = blank_page();
         {
             let _clock = test_clock::freeze(now);
@@ -4196,7 +4164,7 @@ pub(crate) mod tests {
         }
         let before = page.clone();
 
-        let _clock = test_clock::freeze(now + chrono::Duration::days(400));
+        let _clock = test_clock::freeze(now + openvtc_core::time_fmt::days(400));
         page.sync_panels(&config, Panels::FROM_CLOCK);
         assert_fully_synced(&page, &config);
         for panel in EACH_PANEL {

@@ -41,8 +41,9 @@
 
 use crate::specs::vtc::rooms::memberships::list::v0_2 as memberships;
 use crate::specs::vtc::rooms::offers::{accept::v0_1 as accept, list::v0_4 as offers};
-use chrono::{DateTime, Utc};
 use serde_json::Value;
+use std::time::Duration;
+use std::time::SystemTime;
 use trust_tasks_rs::TrustTask;
 use uuid::Uuid;
 use vta_sdk::client::VtaClient;
@@ -389,7 +390,7 @@ pub enum RoomCondition {
     /// Archived with no access: every member's credentials are withdrawn until it reopens.
     Closed,
     /// Scheduled for removal (or being purged): its content is deleted at this time.
-    Going(Option<DateTime<Utc>>),
+    Going(Option<SystemTime>),
     /// Removed: nothing of it is left at the host.
     Removed,
 }
@@ -406,7 +407,7 @@ impl RoomCondition {
             R::RemovalScheduled | R::Purging => RoomCondition::Going(
                 room.purge_at
                     .as_ref()
-                    .map(crate::time_compat::from_timestamp),
+                    .map(crate::time_fmt::Rfc3339Timestamp::system_time),
             ),
             R::Removed => RoomCondition::Removed,
         }
@@ -447,7 +448,7 @@ impl RoomCondition {
             ),
             RoomCondition::Going(Some(at)) => Some(format!(
                 "Being removed: its content is deleted on {}. Your access is withdrawn.",
-                at.format("%Y-%m-%d %H:%M UTC")
+                crate::time_fmt::date_time_utc(at)
             )),
             RoomCondition::Going(None) => Some(
                 "Being removed: its content is being deleted. Your access is withdrawn.".into(),
@@ -688,8 +689,10 @@ pub async fn join(
 
 /// When `until` is in the future, how long remains — for "finish within" hints.
 #[must_use]
-pub fn remaining(until: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Option<chrono::Duration> {
-    until.filter(|u| *u > now).map(|u| u - now)
+pub fn remaining(until: Option<SystemTime>, now: SystemTime) -> Option<Duration> {
+    until
+        .filter(|u| *u > now)
+        .map(|u| crate::time_fmt::since(u, now))
 }
 
 #[cfg(test)]

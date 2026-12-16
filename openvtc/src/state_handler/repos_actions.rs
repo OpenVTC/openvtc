@@ -28,11 +28,11 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
 use openvtc_core::capabilities::{RequestDocument, correlation_thread};
 use openvtc_core::config::Config;
 use openvtc_core::config::account::PersonaId;
 use openvtc_core::git_ns::{self, GitRight, Reply, Request};
+use std::time::SystemTime;
 
 use crate::state_handler::actions::ReposAction as Act;
 use crate::state_handler::actions::WorkspaceAction;
@@ -986,7 +986,7 @@ fn plan_add(state: &mut State) -> Option<Step> {
         subject: subject.clone(),
         right,
         resource: form.resource.clone(),
-        expires_at: form.expires_at(Utc::now()),
+        expires_at: form.expires_at(SystemTime::now()),
         reason: Some(form.reason.clone()),
     };
     if let Err(e) = request.payload() {
@@ -1471,8 +1471,7 @@ fn apply_reply(state: &mut State, config: &Config, thid: &str, reply: Reply) -> 
                     link.link_id = Some(r.link_id.to_string());
                     link.url = Some(r.url.clone());
                     link.user_code = r.user_code.as_ref().map(|c| sanitize_display(c, 64));
-                    link.expires_at =
-                        Some(openvtc_core::time_compat::from_timestamp(&r.expires_at));
+                    link.expires_at = Some(r.expires_at.system_time());
                 } else {
                     link.phase = LinkPhase::Failed(format!(
                         "The community offered a link that is not an https address on {} — not \
@@ -1550,14 +1549,14 @@ fn unexpected(reply: &Reply) -> String {
 /// Expire what waited too long, and poll a link attempt that is due. Called
 /// from the loop's five-second sweep: [`plan_tick`], then [`run_steps`].
 pub(crate) async fn tick(lp: &mut Loop<'_>) {
-    let steps = plan_tick(lp.state, Instant::now(), Utc::now());
+    let steps = plan_tick(lp.state, Instant::now(), SystemTime::now());
     run_steps(lp, steps).await;
 }
 
 /// Plan the sweep at `now` (`wall` for the link's expiry). Pure: it ends the
 /// waits past their windows and expires the link attempt, then returns the
 /// due poll, the workspace probe and the did-git-sign read, in that order.
-pub(crate) fn plan_tick(state: &mut State, now: Instant, wall: DateTime<Utc>) -> Vec<Step> {
+pub(crate) fn plan_tick(state: &mut State, now: Instant, wall: SystemTime) -> Vec<Step> {
     let mut poll = None;
     let mut lost = false;
     if let Some(view) = view_mut(state) {
@@ -2492,7 +2491,7 @@ mod tests {
         let link = view(&state).link.clone().unwrap();
         assert_eq!(link.phase, LinkPhase::Waiting);
         assert_eq!(link.user_code.as_deref(), Some("WDJB-MJHT"));
-        assert!(link.poll_due(Instant::now(), Utc::now()));
+        assert!(link.poll_due(Instant::now(), SystemTime::now()));
     }
 
     #[test]
@@ -2502,11 +2501,11 @@ mod tests {
         link.link_id = Some("lnk_1".into());
         let now = Instant::now();
         link.last_poll = Some(now);
-        assert!(!link.poll_due(now, Utc::now()));
-        assert!(link.poll_due(now + git_ns::LINK_POLL_INTERVAL, Utc::now()));
-        link.expires_at = Some(Utc::now() - chrono::TimeDelta::seconds(1));
+        assert!(!link.poll_due(now, SystemTime::now()));
+        assert!(link.poll_due(now + git_ns::LINK_POLL_INTERVAL, SystemTime::now()));
+        link.expires_at = Some(SystemTime::now() - Duration::from_secs(1));
         assert!(
-            !link.poll_due(now + git_ns::LINK_POLL_INTERVAL, Utc::now()),
+            !link.poll_due(now + git_ns::LINK_POLL_INTERVAL, SystemTime::now()),
             "not past the attempt's expiry"
         );
     }
@@ -2525,8 +2524,8 @@ mod tests {
             seen.push(link.poll_interval().as_secs());
         }
         assert_eq!(seen, vec![10, 20, 40, 60, 60, 60]);
-        assert!(!link.poll_due(now + Duration::from_secs(59), Utc::now()));
-        assert!(link.poll_due(now + Duration::from_secs(60), Utc::now()));
+        assert!(!link.poll_due(now + Duration::from_secs(59), SystemTime::now()));
+        assert!(link.poll_due(now + Duration::from_secs(60), SystemTime::now()));
         link.poll_answered();
         assert_eq!(link.poll_interval(), git_ns::LINK_POLL_INTERVAL);
     }
@@ -2564,7 +2563,7 @@ mod tests {
         };
 
         lose(&mut state, start);
-        let steps = plan_tick(&mut state, later, Utc::now());
+        let steps = plan_tick(&mut state, later, SystemTime::now());
         assert!(
             !steps.iter().any(|s| matches!(s, Step::Send(_))),
             "not polled again at once"
@@ -2581,7 +2580,7 @@ mod tests {
         plan_tick(
             &mut state,
             later + REPLY_WINDOW + Duration::from_secs(1),
-            Utc::now(),
+            SystemTime::now(),
         );
         let v = view(&state);
         assert_eq!(v.link.as_ref().unwrap().failures, 2);
@@ -3065,7 +3064,7 @@ mod tests {
         link.phase = LinkPhase::Waiting;
         link.link_id = Some("lnk_1".into());
         view_mut(&mut state).unwrap().link = Some(link);
-        let planned = plan_tick(&mut state, Instant::now(), Utc::now());
+        let planned = plan_tick(&mut state, Instant::now(), SystemTime::now());
         assert!(matches!(
             planned.as_slice(),
             [Step::Send(out), Step::Probe, Step::CheckDidGitSign]
@@ -3082,7 +3081,7 @@ mod tests {
         let mut state = open_state();
         pend(&mut state, "t", Purpose::View);
         let sent = view(&state).pending.as_ref().unwrap().sent_at;
-        let planned = plan_tick(&mut state, sent + REPLY_WINDOW, Utc::now());
+        let planned = plan_tick(&mut state, sent + REPLY_WINDOW, SystemTime::now());
         assert!(
             view(&state).pending.is_some(),
             "the window's edge is inside it"
@@ -3095,7 +3094,7 @@ mod tests {
         plan_tick(
             &mut state,
             sent + REPLY_WINDOW + Duration::from_secs(1),
-            Utc::now(),
+            SystemTime::now(),
         );
         assert!(view(&state).pending.is_none());
         assert!(view(&state).status_text().unwrap().contains("within 30s"));

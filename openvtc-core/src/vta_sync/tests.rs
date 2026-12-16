@@ -3,9 +3,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use chrono::Utc;
 use serde_json::Value;
+use std::time::SystemTime;
 use uuid::Uuid;
 use vta_sdk::protocols::app_state::{
     AppStateListResponse, AppStateRecord, AppStateWrite, WriteResult,
@@ -272,11 +273,11 @@ fn persona(label: &str) -> PersonaRecord {
         key_refs: vec![KeyRef {
             key_id: format!("key-{label}"),
             purpose: KeyTypes::PersonaSigning,
-            created_at: Utc::now(),
+            created_at: SystemTime::now(),
         }],
         mediator_did: None,
         origin_context_id: format!("{CTX}/{label}"),
-        created_at: Utc::now(),
+        created_at: SystemTime::now(),
         label: Some(label.to_string()),
     }
 }
@@ -293,7 +294,7 @@ fn seeded() -> Device {
         format!("{CTX}/example"),
         p.persona_id,
         Uuid::new_v4(),
-        Utc::now(),
+        SystemTime::now(),
     );
     c.reject(DecisionEvidence::default());
     d.account.personas.insert(p.persona_id, p);
@@ -304,7 +305,7 @@ fn seeded() -> Device {
             path: KeySourceMaterial::VtaManaged {
                 key_id: "vta-key-1".to_string(),
             },
-            create_time: Utc::now(),
+            create_time: SystemTime::now(),
             purpose: KeyTypes::PersonaSigning,
         },
     );
@@ -484,7 +485,7 @@ async fn a_locally_held_key_never_leaves_the_device() {
             path: KeySourceMaterial::Imported {
                 seed: SecretString::from("z-secret".to_string()),
             },
-            create_time: Utc::now(),
+            create_time: SystemTime::now(),
             purpose: KeyTypes::PersonaSigning,
         },
     );
@@ -498,9 +499,13 @@ async fn a_locally_held_key_never_leaves_the_device() {
 /// `a` with one hidden-vetting application whose engine the VTA holds as `id`.
 fn with_hidden_application(mut d: Device, id: &str) -> Device {
     let persona = *d.account.personas.keys().next().expect("a persona");
-    let mut application =
-        crate::vetting::applicant::Application::new(VTC, persona, "did:key:z6Mkjoin", Utc::now())
-            .unwrap();
+    let mut application = crate::vetting::applicant::Application::new(
+        VTC,
+        persona,
+        "did:key:z6Mkjoin",
+        SystemTime::now(),
+    )
+    .unwrap();
     application.hidden_app = Some(crate::vetting::pcs_vta::ApplicationView {
         application_id: "app-on-this-device".to_string(),
         id: id.to_string(),
@@ -676,7 +681,7 @@ async fn a_record_from_a_newer_build_is_held_not_applied() {
 
 const THEIRS: &str = "did:webvh:scid:example.com:bob-persona";
 
-fn witnessing(session: &str, at: chrono::DateTime<Utc>) -> crate::witness::WitnessRecord {
+fn witnessing(session: &str, at: SystemTime) -> crate::witness::WitnessRecord {
     crate::witness::WitnessRecord {
         remote_p_did: THEIRS.to_string(),
         relationship_did: "did:peer:2.Vz6MkOurs".to_string(),
@@ -702,7 +707,7 @@ async fn a_witnessing_reaches_the_other_device_with_its_evidence() {
     let mut b = Device::default();
     b.load(&store).await;
 
-    let w = witnessing("urn:uuid:s1", Utc::now());
+    let w = witnessing("urn:uuid:s1", SystemTime::now());
     a.private.witnessings.push(w.clone());
     let report = a.live(&store).await;
     assert_eq!(report.pushed, 1);
@@ -724,8 +729,11 @@ async fn witnessings_from_two_devices_merge_in_time_order() {
     let mut b = Device::default();
     b.load(&store).await;
 
-    let earlier = witnessing("urn:uuid:early", Utc::now() - chrono::Duration::hours(1));
-    let later = witnessing("urn:uuid:late", Utc::now());
+    let earlier = witnessing(
+        "urn:uuid:early",
+        SystemTime::now() - Duration::from_hours(1),
+    );
+    let later = witnessing("urn:uuid:late", SystemTime::now());
     b.private.witnessings.push(later.clone());
     b.live(&store).await;
     a.private.witnessings.push(earlier.clone());
@@ -750,7 +758,7 @@ async fn removing_a_relationships_witnessings_removes_them_everywhere() {
     let mut a = seeded();
     a.private
         .witnessings
-        .push(witnessing("urn:uuid:s1", Utc::now()));
+        .push(witnessing("urn:uuid:s1", SystemTime::now()));
     a.load(&store).await;
     let mut b = Device::default();
     b.load(&store).await;
@@ -775,7 +783,7 @@ async fn a_witnessing_recorded_before_the_save_survives_a_crash() {
     let mut b = seeded();
     b.load(&store).await;
 
-    let w = witnessing("urn:uuid:crash", Utc::now());
+    let w = witnessing("urn:uuid:crash", SystemTime::now());
     let (key, value) = records::witnessing_record(&w).expect("record");
     let outcome = put_new(&store, CTX, &key, &value).await.expect("written");
     assert_eq!(outcome, WriteOutcome::Written);
@@ -802,7 +810,7 @@ async fn a_witnessing_pulled_before_its_outcome_is_kept_once() {
     let store = MemStore::default();
     let mut a = seeded();
     a.load(&store).await;
-    let w = witnessing("urn:uuid:race", Utc::now());
+    let w = witnessing("urn:uuid:race", SystemTime::now());
     let (key, value) = records::witnessing_record(&w).unwrap();
     put_new(&store, CTX, &key, &value).await.unwrap();
     a.live(&store).await;
@@ -814,8 +822,9 @@ async fn a_witnessing_pulled_before_its_outcome_is_kept_once() {
 #[test]
 fn a_witnessing_under_another_key_is_refused() {
     let mut d = Device::default();
-    let (key, _) = records::witnessing_record(&witnessing("urn:uuid:a", Utc::now())).unwrap();
-    let other = serde_json::to_value(witnessing("urn:uuid:b", Utc::now())).unwrap();
+    let (key, _) =
+        records::witnessing_record(&witnessing("urn:uuid:a", SystemTime::now())).unwrap();
+    let other = serde_json::to_value(witnessing("urn:uuid:b", SystemTime::now())).unwrap();
     let (mut parts, _) = d.parts();
     assert!(records::apply(&mut parts, &key, Some(&other)).is_err());
     assert!(d.private.witnessings.is_empty());
@@ -835,7 +844,7 @@ fn a_key_tombstone_does_not_strand_a_live_relationship() {
             path: KeySourceMaterial::VtaManaged {
                 key_id: "vta-rel-key".to_string(),
             },
-            create_time: Utc::now(),
+            create_time: SystemTime::now(),
             purpose: KeyTypes::PersonaSigning,
         },
     );
@@ -847,7 +856,7 @@ fn a_key_tombstone_does_not_strand_a_live_relationship() {
             our_did: Arc::new(ours.to_string()),
             remote_did: Arc::new("did:key:z6MkTheirs".to_string()),
             remote_p_did: Arc::clone(&p_did),
-            created: Utc::now(),
+            created: SystemTime::now(),
             state: crate::relationships::RelationshipState::Established,
             our_persona: None,
             needs_reestablishment: false,
@@ -888,7 +897,7 @@ async fn a_received_vrc_pulled_live_is_filed_under_the_relationship_key() {
                 our_did: Arc::new("did:key:z6MkOurs".to_string()),
                 remote_did: Arc::clone(&r_did),
                 remote_p_did: Arc::clone(&p_did),
-                created: Utc::now(),
+                created: SystemTime::now(),
                 state: crate::relationships::RelationshipState::Established,
                 our_persona: None,
                 needs_reestablishment: false,
@@ -908,7 +917,7 @@ async fn a_received_vrc_pulled_live_is_filed_under_the_relationship_key() {
         issuer,
         dtg_credentials::IssuerScope::Pairwise,
         "did:key:z6MkOurs".to_string(),
-        Utc::now(),
+        SystemTime::now().into(),
         None,
     );
     vrc.sign(&secret, None).await.expect("signs");
@@ -938,7 +947,7 @@ fn a_synced_agent_name_is_not_shown_until_verified_here() {
     let did = "did:webvh:QmA:example.com:alice";
     let entry = CachedAgentName {
         name: Some("example.com/@alice".to_string()),
-        checked_at: Utc::now(),
+        checked_at: SystemTime::now(),
     };
     let value = serde_json::json!({ "did": did, "entry": serde_json::to_value(&entry).unwrap() });
     let key = records::simple_key(RecordKind::AgentName, did);

@@ -2038,7 +2038,6 @@ version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
- "arbitrary",
  "iana-time-zone",
  "js-sys",
  "num-traits",
@@ -6474,10 +6473,10 @@ name = "openvtc"
 version = "0.10.0"
 dependencies = [
  "affinidi-tdk",
+ "affinidi-time",
  "anyhow",
  "arboard",
  "base64 0.23.1",
- "chrono",
  "clap",
  "console",
  "crossterm",
@@ -6503,6 +6502,7 @@ dependencies = [
  "strum",
  "strum_macros",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "tokio-stream",
  "tokio-util",
@@ -6542,7 +6542,6 @@ dependencies = [
  "bip39",
  "byteorder",
  "card-backend-pcsc",
- "chrono",
  "criterion",
  "did-git-sign",
  "didwebvh-rs 0.11.0",
@@ -6569,6 +6568,7 @@ dependencies = [
  "sysinfo",
  "tempfile",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "tokio-util",
  "tracing",

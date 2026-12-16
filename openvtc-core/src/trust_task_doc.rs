@@ -55,7 +55,7 @@ pub fn build<P: Serialize>(
     let mut doc = TrustTask::new(document_id.into(), type_uri, payload);
     doc.issuer = Some(issuer_did.to_string());
     doc.recipient = Some(recipient_did.to_string());
-    doc.issued_at = Some(crate::time_compat::now_timestamp());
+    doc.issued_at = Some(crate::time_fmt::now_timestamp());
     Ok(doc)
 }
 

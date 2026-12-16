@@ -164,7 +164,7 @@ impl IdentityContext {
 mod tests {
     use super::*;
     use crate::config::account::{CommunityStatus, KeyRef, PersonaRecord};
-    use chrono::Utc;
+    use std::time::SystemTime;
     use uuid::Uuid;
 
     fn persona() -> PersonaRecord {
@@ -177,7 +177,7 @@ mod tests {
             key_refs: Vec::<KeyRef>::new(),
             mediator_did: Some("did:webvh:mediator".into()),
             origin_context_id: "openvtc/p".into(),
-            created_at: Utc::now(),
+            created_at: SystemTime::now(),
             label: None,
         }
     }

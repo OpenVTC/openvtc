@@ -43,9 +43,9 @@ use std::time::Duration;
 use crate::specs::vta::witness as vta_witness;
 use crate::specs::witness::session;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::time::SystemTime;
 use tokio::sync::mpsc;
 use trust_tasks_rs::{ErrorPayload, Payload, TrustTask};
 use vta_sdk::client::VtaClient;
@@ -1039,7 +1039,8 @@ pub struct WitnessRecord {
     /// Our DID in the relationship.
     pub relationship_did: String,
     /// When the VTA accepted the witness's credential.
-    pub witnessed_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub witnessed_at: SystemTime,
     /// What the witnessing produced.
     #[serde(flatten)]
     pub witnessed: Witnessed,
@@ -1218,7 +1219,7 @@ pub fn recover_records(
         recovered.push(WitnessRecord {
             remote_p_did,
             relationship_did,
-            witnessed_at: crate::time_compat::from_timestamp(&s.accepted_at),
+            witnessed_at: s.accepted_at.system_time(),
             witnessed: Witnessed {
                 session_id,
                 credential_id,
@@ -1496,7 +1497,7 @@ mod tests {
         WitnessRecord {
             remote_p_did: "did:webvh:bob".into(),
             relationship_did: RELATIONSHIP.into(),
-            witnessed_at: DateTime::from_timestamp(at, 0).unwrap(),
+            witnessed_at: affinidi_time::from_unix_seconds(at).unwrap(),
             witnessed: Witnessed {
                 session_id: format!("urn:uuid:{at}"),
                 credential_id: format!("vwc-{at}"),
@@ -1547,7 +1548,7 @@ mod tests {
     /// One `vta/witness/list` entry, as the VTA answers it.
     fn stored(at: i64, relationship_did: &str) -> vta_witness::list::v0_2::StoredWitnessing {
         serde_json::from_value(json!({
-            "acceptedAt": DateTime::from_timestamp(at, 0).unwrap(),
+            "acceptedAt": crate::time_fmt::rfc3339(affinidi_time::from_unix_seconds(at).unwrap()),
             "credentialId": format!("vwc-{at}"),
             "relationshipDid": relationship_did,
             "witness": WITNESS,
@@ -1592,7 +1593,7 @@ mod tests {
         assert_eq!(r.witnessed.session_id, "urn:uuid:2");
         assert_eq!(r.witnessed.credential_id, "vwc-2");
         assert_eq!(r.witnessed.witness, WITNESS);
-        assert_eq!(r.witnessed_at, DateTime::from_timestamp(2, 0).unwrap());
+        assert_eq!(r.witnessed_at, affinidi_time::from_unix_seconds(2).unwrap());
         assert_eq!(
             r.witnessed.vwc(),
             Some(&json!({ "id": "urn:vwc:2" })),
@@ -1640,7 +1641,7 @@ mod tests {
                 our_did: Arc::new(RELATIONSHIP.into()),
                 remote_did: Arc::new(remote.into()),
                 remote_p_did: Arc::new(key.into()),
-                created: Utc::now(),
+                created: SystemTime::now(),
                 state: crate::relationships::RelationshipState::Established,
                 our_persona: None,
                 needs_reestablishment: false,

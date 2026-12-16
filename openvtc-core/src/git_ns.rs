@@ -42,8 +42,8 @@ use crate::specs::git_ns::repo::{
 };
 use crate::specs::git_ns::right::{grant::v0_4 as grant, revoke::v0_4 as revoke};
 use affinidi_tdk::secrets_resolver::secrets::Secret;
-use chrono::{DateTime, Utc};
 use serde_json::Value;
+use std::time::SystemTime;
 use trust_tasks_rs::TrustTask;
 use uuid::Uuid;
 
@@ -255,7 +255,7 @@ pub enum Request {
         /// The namespace or repository resource it is granted on.
         resource: String,
         /// When the grant lapses; `None` for never.
-        expires_at: Option<DateTime<Utc>>,
+        expires_at: Option<SystemTime>,
         /// Why, for the record; blank sends none.
         reason: Option<String>,
     },
@@ -451,7 +451,7 @@ impl Request {
                     .resource(resource.as_str())
                     .expires_at(
                         expires_at
-                            .map(crate::time_compat::to_timestamp)
+                            .map(crate::time_fmt::timestamp)
                             .transpose()
                             .map_err(|e| conversion("expiresAt", e))?,
                     )
@@ -1301,7 +1301,7 @@ pub struct Creatable {
     /// `grantedBy` of the right that allows it.
     pub granted_by: String,
     /// `grantedAt` of the right that allows it.
-    pub granted_at: DateTime<Utc>,
+    pub granted_at: SystemTime,
 }
 
 /// The bound namespaces `me` holds `repo.create` or `ns.admin` on.
@@ -1323,7 +1323,7 @@ pub fn creatable_namespaces(resp: &view::Response, me: &str) -> Vec<Creatable> {
             Some(Creatable {
                 namespace: ns.clone(),
                 granted_by: right.granted_by.to_string(),
-                granted_at: crate::time_compat::from_timestamp(&right.granted_at),
+                granted_at: right.granted_at.system_time(),
             })
         })
         .collect()
@@ -1351,9 +1351,9 @@ pub struct Person {
     /// see (owners are visible to every member; their records are not).
     pub granted_by: Option<String>,
     /// When it was granted; `None` when no record is visible.
-    pub granted_at: Option<DateTime<Utc>>,
+    pub granted_at: Option<SystemTime>,
     /// When it lapses; `None` for never, or when no record is visible.
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<SystemTime>,
     /// The reason recorded with the grant, if any.
     pub reason: Option<String>,
     /// Whether the record is on the namespace rather than the repository —
@@ -1382,11 +1382,11 @@ pub fn people_on(resp: &view::Response, resource: &str) -> Vec<Person> {
                 did: r.subject.to_string(),
                 right,
                 granted_by: Some(r.granted_by.to_string()),
-                granted_at: Some(crate::time_compat::from_timestamp(&r.granted_at)),
+                granted_at: Some(r.granted_at.system_time()),
                 expires_at: r
                     .expires_at
                     .as_ref()
-                    .map(crate::time_compat::from_timestamp),
+                    .map(crate::time_fmt::Rfc3339Timestamp::system_time),
                 reason: r.reason.as_ref().map(|s| s.to_string()),
                 namespace_wide: *r.resource != *resource,
                 break_glass: r.break_glass.as_ref().map(BreakGlassState::of),
@@ -1498,11 +1498,11 @@ pub struct BreakGlassAlert {
     /// The resource it is on.
     pub resource: String,
     /// `breakGlass.at` — what a ratification names (`breakGlassAt`).
-    pub at: DateTime<Utc>,
+    pub at: SystemTime,
     /// The justification recorded with it.
     pub justification: String,
     /// When a policy delay lets it take effect, if that is still ahead.
-    pub pending_until: Option<DateTime<Utc>>,
+    pub pending_until: Option<SystemTime>,
     /// The viewer broke this glass themselves: they cannot ratify it, only
     /// wait for someone else to, or resign it.
     pub mine: bool,
@@ -1518,7 +1518,7 @@ impl BreakGlassAlert {
             shell_word(&self.subject),
             shell_word(&self.right),
             shell_word(&self.resource),
-            shell_word(&self.at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+            shell_word(&crate::time_fmt::rfc3339_secs(self.at)),
         )
     }
 
@@ -1547,7 +1547,7 @@ impl BreakGlassAlert {
 pub fn unratified_break_glass(
     resp: &view::Response,
     me: &str,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> Vec<BreakGlassAlert> {
     let mut out: Vec<BreakGlassAlert> = resp
         .rights
@@ -1561,12 +1561,12 @@ pub fn unratified_break_glass(
                 subject: r.subject.to_string(),
                 right: to_wire_string(&r.right),
                 resource: r.resource.to_string(),
-                at: crate::time_compat::from_timestamp(&bg.recorded_at),
+                at: bg.recorded_at.system_time(),
                 justification: bg.justification.to_string(),
                 pending_until: bg
                     .effective_at
                     .as_ref()
-                    .map(crate::time_compat::from_timestamp)
+                    .map(crate::time_fmt::Rfc3339Timestamp::system_time)
                     .filter(|e| *e > now),
                 mine: *r.subject == *me,
             })
@@ -1703,7 +1703,7 @@ mod tests {
             subject: DAN.into(),
             right: GitRight::CommitSign,
             resource: "github.com/acme/gadgets".into(),
-            expires_at: Some("2026-12-22T00:00:00Z".parse().unwrap()),
+            expires_at: Some(affinidi_time::parse_rfc3339("2026-12-22T00:00:00Z").unwrap()),
             reason: Some("External contributor for the 1.0 push".into()),
         };
         assert_eq!(
@@ -2552,7 +2552,7 @@ mod tests {
 
     #[test]
     fn only_unratified_break_glass_records_raise_the_banner() {
-        let now: DateTime<Utc> = "2026-09-25T03:00:00Z".parse().unwrap();
+        let now: SystemTime = affinidi_time::parse_rfc3339("2026-09-25T03:00:00Z").unwrap();
         assert!(unratified_break_glass(&bob_view(), BOB, now).is_empty());
 
         let alerts = unratified_break_glass(&view_with_break_glass(), BOB, now);
@@ -2573,11 +2573,11 @@ mod tests {
         let mut v = serde_json::to_value(view_with_break_glass()).unwrap();
         v["rights"][3]["breakGlass"]["effectiveAt"] = json!("2026-09-25T04:10:31Z");
         let v: view::Response = serde_json::from_value(v).unwrap();
-        let before: DateTime<Utc> = "2026-09-25T03:00:00Z".parse().unwrap();
-        let after: DateTime<Utc> = "2026-09-25T05:00:00Z".parse().unwrap();
+        let before: SystemTime = affinidi_time::parse_rfc3339("2026-09-25T03:00:00Z").unwrap();
+        let after: SystemTime = affinidi_time::parse_rfc3339("2026-09-25T05:00:00Z").unwrap();
         assert_eq!(
             unratified_break_glass(&v, BOB, before)[0].pending_until,
-            Some("2026-09-25T04:10:31Z".parse().unwrap())
+            Some(affinidi_time::parse_rfc3339("2026-09-25T04:10:31Z").unwrap())
         );
         assert!(
             unratified_break_glass(&v, BOB, after)[0]
@@ -2608,7 +2608,7 @@ mod tests {
 
     #[test]
     fn printed_commands_name_the_record_and_are_quoted() {
-        let now: DateTime<Utc> = "2026-09-25T03:00:00Z".parse().unwrap();
+        let now: SystemTime = affinidi_time::parse_rfc3339("2026-09-25T03:00:00Z").unwrap();
         let a = &unratified_break_glass(&view_with_break_glass(), BOB, now)[0];
         assert_eq!(
             a.ratify_command(),

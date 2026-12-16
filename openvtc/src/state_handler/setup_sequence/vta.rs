@@ -4,8 +4,8 @@ use affinidi_tdk::TDK;
 use affinidi_tdk::did_common::Document;
 use affinidi_tdk::secrets_resolver::secrets::Secret;
 use anyhow::Result;
-use chrono::Utc;
 use openvtc_core::config::{KeyInfo, PersonaDIDKeys, secured_config::KeySourceMaterial};
+use std::time::SystemTime;
 use vta_sdk::{
     client::{CreateDidWebvhRequest, CreateKeyRequest, DidPresentation, VtaClient},
     error::VtaError,
@@ -116,7 +116,7 @@ pub async fn create_persona_keys(
     client: &VtaClient,
     context_id: Option<&str>,
 ) -> Result<PersonaDIDKeys> {
-    let created = Utc::now();
+    let created = SystemTime::now();
 
     // Signing key (Ed25519)
     let sign_resp = vta_retry("create persona signing key", || {
@@ -344,7 +344,7 @@ pub async fn create_did_via_server(
     path_mode: WebvhPathMode,
     presentation: DidPresentation,
 ) -> Result<MintedDid> {
-    let created = Utc::now();
+    let created = SystemTime::now();
 
     // `path_mode` is the authoritative path selector (WellKnown / Explicit /
     // AutoAssign). The legacy `path` field carries the same answer, from

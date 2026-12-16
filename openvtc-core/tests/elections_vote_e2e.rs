@@ -23,6 +23,7 @@ use openvtc_core::elections::{
     ShownElection, Voter,
 };
 use serde_json::{Value, json};
+use std::time::{Duration, SystemTime};
 use trust_tasks_rs::TrustTask;
 use vta_sdk::client::{ClientIdentity, CreateContextRequest, VtaClient};
 use vta_sdk::provision_client::EphemeralSetupKey;
@@ -63,8 +64,8 @@ async fn admin_client(mock: &MockVta) -> VtaClient {
 /// above the 1 it allows, so the whole flow runs on the voting/_shared/0.3 manifest, which a 0.2
 /// task would refuse.
 fn manifest(ballot_box: &str) -> Value {
-    let now = chrono::Utc::now();
-    let t = |d: chrono::DateTime<chrono::Utc>| d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let now = SystemTime::now();
+    let t = |d: SystemTime| openvtc_core::time_fmt::rfc3339_secs(d);
     json!({
         "electionId": "agm-2027", "community": COMMUNITY, "title": "Annual general meeting",
         "questions": [
@@ -73,9 +74,9 @@ fn manifest(ballot_box: &str) -> Value {
               "minSelections": 1, "maxSelections": 1, "optional": false }
         ],
         "secrecy": "open", "roll": { "rule": "members" },
-        "registrationOpensAt": t(now - chrono::Duration::days(2)),
-        "votingOpensAt": t(now - chrono::Duration::hours(1)),
-        "votingClosesAt": t(now + chrono::Duration::days(1)),
+        "registrationOpensAt": t(now - openvtc_core::time_fmt::days(2)),
+        "votingOpensAt": t(now - Duration::from_hours(1)),
+        "votingClosesAt": t(now + openvtc_core::time_fmt::days(1)),
         "revote": "replace",
         "board": { "visibility": "public", "auditors": [] }, "ballotBox": ballot_box,
         "binding": false, "allowEarlyClose": false, "resultsBeforeClose": false,
@@ -91,7 +92,7 @@ async fn receipt(signer_did: &str, key: &HolderKey, cast: &Cast, payload: Value)
         "issuer": signer_did,
         "recipient": cast.issuer(),
         "threadId": cast.id(),
-        "issuedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        "issuedAt": openvtc_core::time_fmt::rfc3339_secs(SystemTime::now()),
         "payload": payload,
     }))
     .unwrap();
@@ -197,16 +198,16 @@ async fn a_member_takes_a_ticket_then_votes_and_keeps_the_receipt() {
     );
 
     let mut bb = BallotBox::new(&box_key.did);
-    let now = chrono::Utc::now();
+    let now = SystemTime::now();
     bb.register(
         COMMUNITY,
         &json!({ "community": COMMUNITY, "manifest": m, "manifestDigest": digest_text,
                  "parameters": parameters }),
-        now,
+        now.into(),
     )
     .expect("the ballot box registers the election");
     let counted = bb
-        .cast(&cast.document["payload"], now)
+        .cast(&cast.document["payload"], now.into())
         .expect("the ballot box counts the cast");
 
     // 4. The receipt: checked here, kept by the VTA.

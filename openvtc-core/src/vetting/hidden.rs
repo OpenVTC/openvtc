@@ -19,6 +19,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::time::{Duration, SystemTime};
 
 /// The namespace this build implements.
 pub const HIDDEN_VETTING_NS: &str = "org.openvtc.hidden-vetting";
@@ -70,7 +71,7 @@ impl HiddenParams {
     /// How long one tick of this community's drip lasts. [`DEFAULT_TICK_LENGTH`] when it
     /// publishes none, or one this build cannot read.
     #[must_use]
-    pub fn tick_length(&self) -> chrono::Duration {
+    pub fn tick_length(&self) -> Duration {
         match self.tick_length.as_deref() {
             None => DEFAULT_TICK_LENGTH,
             Some(text) => parse_tick_length(text).unwrap_or(DEFAULT_TICK_LENGTH),
@@ -89,16 +90,16 @@ impl HiddenParams {
 }
 
 /// The tick length a community that publishes none is taken to mean.
-pub const DEFAULT_TICK_LENGTH: chrono::Duration = chrono::Duration::days(3);
+pub const DEFAULT_TICK_LENGTH: Duration = crate::time_fmt::days(3);
 
 /// The shortest tick length a community may publish. Shorter is malformed.
-pub const MIN_TICK_LENGTH: chrono::Duration = chrono::Duration::hours(1);
+pub const MIN_TICK_LENGTH: Duration = Duration::from_hours(1);
 
 /// Read a published tick length: an ISO 8601 duration of days and hours, at least
 /// [`MIN_TICK_LENGTH`]. `None` for anything else — weeks, months, minutes, fractions, an empty
 /// duration — which the caller treats as the default.
 #[must_use]
-pub fn parse_tick_length(text: &str) -> Option<chrono::Duration> {
+pub fn parse_tick_length(text: &str) -> Option<Duration> {
     let rest = text.strip_prefix('P')?;
     let (date, time) = match rest.split_once('T') {
         Some((date, time)) => {
@@ -128,8 +129,15 @@ pub fn parse_tick_length(text: &str) -> Option<chrono::Duration> {
     if days.is_none() && hours.is_none() {
         return None;
     }
-    let total = chrono::Duration::try_days(days.unwrap_or(0))?
-        .checked_add(&chrono::Duration::try_hours(hours.unwrap_or(0))?)?;
+    let day_secs = u64::try_from(days.unwrap_or(0)).ok()?.checked_mul(86_400)?;
+    let hour_secs = u64::try_from(hours.unwrap_or(0)).ok()?.checked_mul(3_600)?;
+    // The span the previous parser accepted at most (`i64::MAX` milliseconds), so a published
+    // length can never push an instant past what the platform holds.
+    let secs = day_secs.checked_add(hour_secs)?;
+    if secs > (i64::MAX / 1_000).unsigned_abs() {
+        return None;
+    }
+    let total = Duration::from_secs(secs);
     (total >= MIN_TICK_LENGTH).then_some(total)
 }
 
@@ -140,9 +148,11 @@ pub struct HiddenEventOffer {
     /// The community's name for the gathering.
     pub event_id: String,
     /// First day, inclusive.
-    pub start_date: chrono::NaiveDate,
+    #[serde(with = "crate::time_fmt::serde_date")]
+    pub start_date: time::Date,
     /// Last day, inclusive.
-    pub end_date: chrono::NaiveDate,
+    #[serde(with = "crate::time_fmt::serde_date")]
+    pub end_date: time::Date,
     /// How many vetters the community needs before it will open the event's label at all. Shown
     /// because it is the price of the higher rate: a spend under an event label came from
     /// someone in that group, and the floor is what keeps the group from being a name.
@@ -391,8 +401,8 @@ pub fn statement_meta(
         "declaredRelationship": members.declared_relationship,
         "identityCommitment": members.identity_commitment.to_string(),
         "cardDigestMultibase": members.card_digest_multibase.to_string(),
-        "validFrom": crate::time_compat::from_system(draft.valid_from).date_naive(),
-        "validUntil": crate::time_compat::from_system(draft.valid_until).date_naive(),
+        "validFrom": crate::time_fmt::date(draft.valid_from),
+        "validUntil": crate::time_fmt::date(draft.valid_until),
     }))
 }
 
@@ -552,31 +562,29 @@ pub struct EventDraw {
     /// The rate of the tier this vetter asked for — not the community's ordinary drip.
     pub rate: usize,
     /// The event's first day. Its label's ticks are counted from midnight UTC on it.
-    pub opens_on: chrono::NaiveDate,
+    pub opens_on: time::Date,
     /// The last day this label is issued or accepted.
-    pub closes_after: chrono::NaiveDate,
+    pub closes_after: time::Date,
 }
 
 /// Midnight UTC on `day`.
-fn midnight(day: chrono::NaiveDate) -> chrono::DateTime<chrono::Utc> {
-    day.and_time(chrono::NaiveTime::MIN).and_utc()
+fn midnight(day: time::Date) -> SystemTime {
+    crate::time_fmt::midnight_utc(day)
 }
 
 /// The month a `token/YYYY-MM` label covers, as `[start, end)`: midnight UTC on its first day
 /// to midnight UTC on the next month's. `None` for any other label.
 #[must_use]
-pub fn month_of_label(
-    label: &str,
-) -> Option<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> {
+pub fn month_of_label(label: &str) -> Option<(SystemTime, SystemTime)> {
     let period = label.strip_prefix("token/")?;
     let (year, month) = period.split_once('-')?;
     if year.len() != 4 || month.len() != 2 {
         return None;
     }
     let year: i32 = year.parse().ok()?;
-    let month: u32 = month.parse().ok()?;
-    let first = chrono::NaiveDate::from_ymd_opt(year, month, 1)?;
-    let next = first.checked_add_months(chrono::Months::new(1))?;
+    let month: u8 = month.parse().ok()?;
+    let first = crate::time_fmt::ymd(year, month, 1)?;
+    let next = crate::time_fmt::first_of_next_month(first)?;
     Some((midnight(first), midnight(next)))
 }
 
@@ -587,26 +595,18 @@ pub fn month_of_label(
 /// vetter — or one client that lost its state — agree about which tick they are in, and the
 /// community can refuse a tick that has not begun (`tickNotYet`) as well as one it has served.
 #[must_use]
-pub fn tick_of(
-    start: chrono::DateTime<chrono::Utc>,
-    length: chrono::Duration,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Option<u32> {
-    if now < start || length <= chrono::Duration::zero() {
+pub fn tick_of(start: SystemTime, length: Duration, now: SystemTime) -> Option<u32> {
+    if now < start || length.as_secs() == 0 {
         return None;
     }
-    let elapsed = (now - start).num_seconds();
-    u32::try_from(elapsed / length.num_seconds()).ok()
+    let elapsed = crate::time_fmt::since(now, start).as_secs();
+    u32::try_from(elapsed / length.as_secs()).ok()
 }
 
 /// When tick `tick` of a label starting at `start` opens.
 #[must_use]
-pub fn tick_start(
-    start: chrono::DateTime<chrono::Utc>,
-    length: chrono::Duration,
-    tick: u32,
-) -> chrono::DateTime<chrono::Utc> {
-    start + length * i32::try_from(tick).unwrap_or(i32::MAX)
+pub fn tick_start(start: SystemTime, length: Duration, tick: u32) -> SystemTime {
+    crate::time_fmt::add(start, length.saturating_mul(tick))
 }
 
 /// The community's current monthly label: the published `token/YYYY-MM` label whose month
@@ -619,12 +619,8 @@ pub fn tick_start(
 #[must_use]
 pub fn current_month_label(
     params: &HiddenParams,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Option<(
-    &str,
-    chrono::DateTime<chrono::Utc>,
-    chrono::DateTime<chrono::Utc>,
-)> {
+    now: SystemTime,
+) -> Option<(&str, SystemTime, SystemTime)> {
     params.token_labels.iter().find_map(|label| {
         let (start, end) = month_of_label(label)?;
         (start <= now && now < end).then_some((label.as_str(), start, end))
@@ -639,10 +635,10 @@ pub fn current_month_label(
 /// would otherwise stand in front of every real tick of the label for decades. It is read as
 /// nothing served.
 fn next_tick(
-    start: chrono::DateTime<chrono::Utc>,
-    length: chrono::Duration,
+    start: SystemTime,
+    length: Duration,
     last: Option<u32>,
-    now: chrono::DateTime<chrono::Utc>,
+    now: SystemTime,
 ) -> Option<u32> {
     let current = tick_of(start, length, now)?;
     let next = last
@@ -682,7 +678,7 @@ pub fn due(
     engine: Option<&super::pcs_vta::VetterView>,
     last_ticks: &std::collections::BTreeMap<String, u32>,
     events: &[EventDraw],
-    now: chrono::DateTime<chrono::Utc>,
+    now: SystemTime,
 ) -> Due {
     let Some(period) = params
         .vetter_labels
@@ -695,7 +691,7 @@ pub fn due(
         return Due::Enrol { period };
     }
     let length = params.tick_length();
-    let today = now.date_naive();
+    let today = crate::time_fmt::utc_date(now);
 
     // The ordinary label first: it is the one that must never be skipped.
     if let Some((label, start, _)) = current_month_label(params, now)
@@ -737,11 +733,11 @@ pub fn due(
 pub fn next_window(
     params: &HiddenParams,
     events: &[EventDraw],
-    now: chrono::DateTime<chrono::Utc>,
-) -> Option<chrono::DateTime<chrono::Utc>> {
+    now: SystemTime,
+) -> Option<SystemTime> {
     let length = params.tick_length();
-    let today = now.date_naive();
-    let next_of = |start: chrono::DateTime<chrono::Utc>| match tick_of(start, length, now) {
+    let today = crate::time_fmt::utc_date(now);
+    let next_of = |start: SystemTime| match tick_of(start, length, now) {
         None => start,
         Some(t) => tick_start(start, length, t.saturating_add(1)),
     };
@@ -761,12 +757,8 @@ pub fn current_window(
     params: &HiddenParams,
     label: &str,
     events: &[EventDraw],
-    now: chrono::DateTime<chrono::Utc>,
-) -> Option<(
-    u32,
-    chrono::DateTime<chrono::Utc>,
-    chrono::DateTime<chrono::Utc>,
-)> {
+    now: SystemTime,
+) -> Option<(u32, SystemTime, SystemTime)> {
     let start = label_start(label, events)?;
     let length = params.tick_length();
     let tick = tick_of(start, length, now)?;
@@ -780,7 +772,7 @@ pub fn current_window(
 /// Where `label`'s ticks are counted from: the first instant of its month, or of its event's
 /// first day. `None` for a label that is neither, or an event we were not approved for.
 #[must_use]
-pub fn label_start(label: &str, events: &[EventDraw]) -> Option<chrono::DateTime<chrono::Utc>> {
+pub fn label_start(label: &str, events: &[EventDraw]) -> Option<SystemTime> {
     if let Some((start, _)) = month_of_label(label) {
         return Some(start);
     }
@@ -800,7 +792,7 @@ pub fn settle_ticks(
     last_ticks: &mut std::collections::BTreeMap<String, u32>,
     params: &HiddenParams,
     events: &[EventDraw],
-    now: chrono::DateTime<chrono::Utc>,
+    now: SystemTime,
 ) -> bool {
     let length = params.tick_length();
     let before = last_ticks.len();
@@ -884,7 +876,7 @@ mod tests {
             criterion_id: "c".into(),
             requirements_digest: None,
             requirements: serde_json::from_value(raw["vetting"].clone()).expect("requirements"),
-            fetched_at: chrono::Utc::now(),
+            fetched_at: SystemTime::now(),
             description: None,
         };
         assert!(known(&as_the_service_serves_it()).hidden_vetting());
@@ -907,7 +899,7 @@ mod tests {
         assert_eq!(params.suite, SUITE);
         assert_eq!(params.vetter_labels, ["vetter/2026-09"]);
         assert_eq!(params.drip_per_tick, 3);
-        assert_eq!(params.tick_length(), chrono::Duration::hours(12));
+        assert_eq!(params.tick_length(), Duration::from_hours(12));
         assert_eq!(params.token_labels.len(), 2);
 
         // The menu a vetter picks an event tier from.
@@ -1035,8 +1027,8 @@ mod tests {
 #[cfg(test)]
 mod schedule_tests {
     use super::*;
-    use chrono::{NaiveDate, TimeZone, Utc};
     use std::collections::BTreeMap;
+    use std::time::SystemTime;
 
     /// Nothing drawn yet, for any label.
     fn fresh() -> BTreeMap<String, u32> {
@@ -1048,8 +1040,8 @@ mod schedule_tests {
         BTreeMap::from([(label.to_string(), tick)])
     }
 
-    fn at(y: i32, m: u32, d: u32, h: u32, min: u32, s: u32) -> chrono::DateTime<Utc> {
-        Utc.with_ymd_and_hms(y, m, d, h, min, s).unwrap()
+    fn at(y: i32, m: u8, d: u8, h: u8, min: u8, s: u8) -> SystemTime {
+        crate::time_fmt::utc_ymd_hms(y, m, d, h, min, s).unwrap()
     }
 
     fn params(drip: usize) -> HiddenParams {
@@ -1084,8 +1076,8 @@ mod schedule_tests {
         EventDraw {
             label: "token/event/summit".into(),
             rate: 20,
-            opens_on: NaiveDate::from_ymd_opt(2026, 9, 18).unwrap(),
-            closes_after: NaiveDate::from_ymd_opt(2026, 10, 4).unwrap(),
+            opens_on: crate::time_fmt::ymd(2026, 9, 18).unwrap(),
+            closes_after: crate::time_fmt::ymd(2026, 10, 4).unwrap(),
         }
     }
 
@@ -1095,7 +1087,7 @@ mod schedule_tests {
         params: &HiddenParams,
         mut ticks: BTreeMap<String, u32>,
         events: &[EventDraw],
-        now: chrono::DateTime<Utc>,
+        now: SystemTime,
     ) -> Vec<(String, u32)> {
         let engine = enrolled();
         let mut out = Vec::new();
@@ -1114,16 +1106,10 @@ mod schedule_tests {
 
     #[test]
     fn tick_lengths_are_days_and_hours_and_at_least_an_hour() {
-        assert_eq!(parse_tick_length("P3D"), Some(chrono::Duration::days(3)));
-        assert_eq!(
-            parse_tick_length("PT12H"),
-            Some(chrono::Duration::hours(12))
-        );
-        assert_eq!(
-            parse_tick_length("P1DT6H"),
-            Some(chrono::Duration::hours(30))
-        );
-        assert_eq!(parse_tick_length("PT1H"), Some(chrono::Duration::hours(1)));
+        assert_eq!(parse_tick_length("P3D"), Some(crate::time_fmt::days(3)));
+        assert_eq!(parse_tick_length("PT12H"), Some(Duration::from_hours(12)));
+        assert_eq!(parse_tick_length("P1DT6H"), Some(Duration::from_hours(30)));
+        assert_eq!(parse_tick_length("PT1H"), Some(Duration::from_hours(1)));
         for bad in [
             "", "P", "PT", "P3", "3D", "P1W", "P1M", "PT30M", "PT0H", "P0D", "P-1D", "P1.5D",
             "P1DT", "p3d",
@@ -1136,7 +1122,7 @@ mod schedule_tests {
     /// community — the drip is not where a typo in a manifest should stop a vetter.
     #[test]
     fn a_missing_or_malformed_tick_length_is_three_days() {
-        assert_eq!(params(3).tick_length(), chrono::Duration::days(3));
+        assert_eq!(params(3).tick_length(), crate::time_fmt::days(3));
         assert_eq!(with_tick_length("PT30M").tick_length(), DEFAULT_TICK_LENGTH);
         assert_eq!(
             with_tick_length("weekly").tick_length(),
@@ -1144,7 +1130,7 @@ mod schedule_tests {
         );
         assert_eq!(
             with_tick_length("PT12H").tick_length(),
-            chrono::Duration::hours(12)
+            Duration::from_hours(12)
         );
     }
 
@@ -1177,7 +1163,7 @@ mod schedule_tests {
         let (start, end) = month_of_label("token/2026-09").unwrap();
         assert_eq!(start, at(2026, 9, 1, 0, 0, 0));
         assert_eq!(end, at(2026, 10, 1, 0, 0, 0));
-        let len = chrono::Duration::days(3);
+        let len = crate::time_fmt::days(3);
         assert_eq!(tick_of(start, len, at(2026, 8, 31, 23, 59, 59)), None);
         assert_eq!(tick_of(start, len, at(2026, 9, 1, 0, 0, 0)), Some(0));
         assert_eq!(tick_of(start, len, at(2026, 9, 3, 23, 59, 59)), Some(0));
@@ -1412,7 +1398,7 @@ mod schedule_tests {
             ..params(3)
         };
         let closed = [EventDraw {
-            closes_after: NaiveDate::from_ymd_opt(2026, 9, 24).unwrap(),
+            closes_after: crate::time_fmt::ymd(2026, 9, 24).unwrap(),
             ..summit()
         }];
         assert_eq!(plan(&p, drawn("token/2026-09", 8), &closed, now), []);
@@ -1484,7 +1470,7 @@ mod schedule_tests {
         );
         // An event that has not begun opens first.
         let soon = [EventDraw {
-            opens_on: NaiveDate::from_ymd_opt(2026, 9, 21).unwrap(),
+            opens_on: crate::time_fmt::ymd(2026, 9, 21).unwrap(),
             ..summit()
         }];
         assert_eq!(

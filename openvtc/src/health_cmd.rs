@@ -19,6 +19,7 @@ use openvtc_core::health::{
     HealthReport, LinkOutcome, Party, Probe, ProbeGrade, ProbePolicy, Role, Step, Subject,
     build_report_with_progress,
 };
+use std::time::SystemTime;
 
 use crate::colors::{CLI_CAUTION, CLI_ERROR, CLI_EXAMPLE, CLI_INFO, Themed};
 
@@ -983,7 +984,7 @@ async fn report_recoverability(config: &Config) {
     };
 
     let context_id = config.account.top_context_id.clone();
-    let now = chrono::Utc::now();
+    let now = SystemTime::now();
 
     let plan = match openvtc_core::rebuild::plan(&client, &context_id, now).await {
         Ok(p) => p,
@@ -1011,7 +1012,7 @@ async fn report_recoverability(config: &Config) {
                     key_id: k.key_id,
                     label: k.label,
                     key_type,
-                    created_at: openvtc_core::time_compat::from_system(k.created_at),
+                    created_at: k.created_at,
                 })
             })
             .collect::<Vec<_>>(),

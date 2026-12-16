@@ -16,9 +16,9 @@
 //! community knows that. Copy built on it says "meets the published
 //! requirements", never "approved" (D12).
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::time::SystemTime;
 use uuid::Uuid;
 use vta_sdk::protocols::join_requests::manifest;
 use vta_sdk::protocols::vetting::{
@@ -268,7 +268,8 @@ pub struct Application {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub statements: Vec<HeldStatement>,
     /// When the application started.
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub created_at: SystemTime,
     /// Fields written by a newer build, preserved verbatim (D19).
     #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
     pub extra: serde_json::Map<String, Value>,
@@ -290,7 +291,8 @@ pub enum VetterEligibility {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         credential_id: Option<String>,
         /// Its `validUntil`.
-        valid_until: DateTime<Utc>,
+        #[serde(with = "affinidi_time::serde_rfc3339")]
+        valid_until: SystemTime,
     },
     /// The vetter presented nothing.
     NotShown,
@@ -310,31 +312,35 @@ pub enum GrantStatus {
     /// The status list is being fetched.
     Checking {
         /// Since when.
-        since: DateTime<Utc>,
+        #[serde(with = "affinidi_time::serde_rfc3339")]
+        since: SystemTime,
     },
     /// The community's signed status list shows the grant unrevoked.
     Active {
         /// When.
-        checked_at: DateTime<Utc>,
+        #[serde(with = "affinidi_time::serde_rfc3339")]
+        checked_at: SystemTime,
     },
     /// The community has revoked (or suspended) the grant.
     Revoked {
         /// When this was learned.
-        checked_at: DateTime<Utc>,
+        #[serde(with = "affinidi_time::serde_rfc3339")]
+        checked_at: SystemTime,
     },
     /// It could not be established; never read as active.
     Unknown {
         /// Why, for the person and the log.
         reason: String,
         /// When the check gave up.
-        checked_at: DateTime<Utc>,
+        #[serde(with = "affinidi_time::serde_rfc3339")]
+        checked_at: SystemTime,
     },
 }
 
 impl GrantStatus {
     /// The result of a status check made at `now`.
     #[must_use]
-    pub fn from_check(check: StatusCheck, now: DateTime<Utc>) -> Self {
+    pub fn from_check(check: StatusCheck, now: SystemTime) -> Self {
         match check {
             StatusCheck::Active => GrantStatus::Active { checked_at: now },
             StatusCheck::Revoked => GrantStatus::Revoked { checked_at: now },
@@ -362,9 +368,11 @@ pub struct OutboundRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant_status: Option<GrantStatus>,
     /// When we sent it.
-    pub sent_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub sent_at: SystemTime,
     /// When it last moved.
-    pub updated_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub updated_at: SystemTime,
 }
 
 /// Where a request stands.
@@ -437,7 +445,8 @@ pub struct OpenSession {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub optional_claims: Vec<String>,
     /// After this we do not present.
-    pub expires_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub expires_at: SystemTime,
     /// The code both people read aloud.
     pub match_code: String,
     /// The signed `vetting/session` document as it arrived. A statement for
@@ -458,7 +467,8 @@ pub struct SentCard {
     /// Its commitment — the statement must repeat it.
     pub identity_commitment: String,
     /// When we sent it.
-    pub sent_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub sent_at: SystemTime,
 }
 
 /// A statement we hold.
@@ -480,11 +490,14 @@ pub struct HeldStatement {
     /// Our identity commitment, as they signed it.
     pub identity_commitment: String,
     /// Start of validity.
-    pub valid_from: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub valid_from: SystemTime,
     /// End of validity.
-    pub valid_until: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub valid_until: SystemTime,
     /// When it arrived.
-    pub received_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub received_at: SystemTime,
     /// The signed credential, exactly as received.
     pub credential: Value,
 }
@@ -533,7 +546,7 @@ impl Application {
         community: &str,
         persona: PersonaId,
         join_did: &str,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Result<Self, VettingError> {
         Ok(Self {
             id: Uuid::new_v4().to_string(),
@@ -725,7 +738,7 @@ impl Application {
         vetter: &str,
         ticket: request::v0_1::Ticket,
         draft: RequestDraft,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Result<request::v0_1::Payload, ShapeError> {
         let schema = |e: &dyn std::fmt::Display| ShapeError::Schema(e.to_string());
         let languages = draft
@@ -865,7 +878,7 @@ impl Application {
         vetter: &str,
         body: request::v0_1::Response,
         eligibility: VetterEligibility,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Result<(), ApplicantError> {
         body.check_shape()?;
         let request = self.by_thread(thread, vetter)?;
@@ -933,7 +946,7 @@ impl Application {
     /// the first card needs a face, and a request that needs more statements
     /// needs a vetter working on one.
     #[must_use]
-    pub fn next_step(&self, now: DateTime<Utc>) -> NextStep {
+    pub fn next_step(&self, now: SystemTime) -> NextStep {
         if let Some(session_id) = self.requests.iter().find_map(|r| match &r.state {
             RequestState::Session {
                 session,
@@ -982,7 +995,7 @@ impl Application {
         vetter: &str,
         code: String,
         message: Option<String>,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Result<(), ApplicantError> {
         let request = self.by_thread(thread, vetter)?;
         if request.state != RequestState::Sent {
@@ -1009,13 +1022,13 @@ impl Application {
         document: &Value,
         vetter: &str,
         body: session::v0_1::Payload,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Result<OpenSession, ApplicantError> {
         body.check_shape()?;
         if body.domain.as_str() != self.community {
             return Err(ApplicantError::WrongCommunity);
         }
-        if crate::time_compat::from_timestamp(&body.expires_at) <= now {
+        if body.expires_at.system_time() <= now {
             return Err(ApplicantError::SessionExpired);
         }
         let request = self.by_request_id(body.request_id.as_str(), vetter)?;
@@ -1044,7 +1057,7 @@ impl Application {
                 .flatten()
                 .map(|c| c.as_str().to_string())
                 .collect(),
-            expires_at: crate::time_compat::from_timestamp(&body.expires_at),
+            expires_at: body.expires_at.system_time(),
             match_code: vetting_match_code(session_document_id),
             document: Some(Box::new(document.clone())),
         };
@@ -1156,7 +1169,7 @@ impl Application {
         session_id: &str,
         card: SentCard,
         claims: &[session::v0_1::VettingCardClaim],
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Result<(), ApplicantError> {
         if let Some(changed) = claims.iter().find(|c| {
             self.identity_claims
@@ -1199,7 +1212,7 @@ impl Application {
         &self,
         session_id: &str,
         claims: Vec<session::v0_1::VettingCardClaim>,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Result<CardDraft, ApplicantError> {
         let (vetter, session) = self
             .session(session_id)
@@ -1229,10 +1242,9 @@ impl Application {
             community: self.community.clone(),
             challenge: session.challenge.clone(),
             domain: session.domain.clone(),
-            issued_at: crate::time_compat::to_system(now),
+            issued_at: now,
             // An expired session leaves no validity (a negative span `std` cannot hold).
-            validity: MAX_CARD_VALIDITY
-                .min(crate::time_compat::to_std(session.expires_at - now).unwrap_or_default()),
+            validity: MAX_CARD_VALIDITY.min(crate::time_fmt::since(session.expires_at, now)),
             claims,
             identity_types: session.required_claims.clone(),
             salt: self.commitment_salt.clone(),
@@ -1251,7 +1263,7 @@ impl Application {
         session_id: &str,
         card: &Value,
         resolver: &TrustTaskVmResolver,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Result<SentCard, ApplicantError> {
         let join_did = self.join_did.clone();
         let community = self.community.clone();
@@ -1277,7 +1289,7 @@ impl Application {
                 challenge: &session.challenge,
                 domain: &session.domain,
                 required_claims: &session.required_claims,
-                now: crate::time_compat::to_system(now),
+                now,
             },
             resolver,
         )
@@ -1306,10 +1318,9 @@ impl Application {
         vetter: &str,
         credential: &Value,
         resolver: &TrustTaskVmResolver,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Result<HeldStatement, ApplicantError> {
-        let verified =
-            verify_statement(credential, crate::time_compat::to_system(now), resolver).await?;
+        let verified = verify_statement(credential, now, resolver).await?;
         if verified.issuer() != vetter {
             return Err(ApplicantError::Binding("issuer"));
         }
@@ -1378,8 +1389,8 @@ impl Application {
                 .map(|c| c.as_str().to_string())
                 .collect(),
             identity_commitment: members.identity_commitment.to_string(),
-            valid_from: crate::time_compat::from_system(verified.valid_from()),
-            valid_until: crate::time_compat::from_system(verified.valid_until()),
+            valid_from: verified.valid_from(),
+            valid_until: verified.valid_until(),
             received_at: now,
             credential: credential.clone(),
         };
@@ -1401,7 +1412,7 @@ impl Application {
         &mut self,
         vetter: &str,
         body: decline::v0_1::Payload,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Result<(), ApplicantError> {
         body.check_shape()?;
         let request = self.by_request_id(body.request_id.as_str(), vetter)?;
@@ -1419,7 +1430,7 @@ impl Application {
     /// Progress against the published requirements, as far as this client can
     /// tell. `None` until the requirements are known.
     #[must_use]
-    pub fn checklist(&self, now: DateTime<Utc>) -> Option<Evaluation> {
+    pub fn checklist(&self, now: SystemTime) -> Option<Evaluation> {
         let requirements = self.requirements.as_ref()?;
         let facts: Vec<StatementFacts> = self
             .statements
@@ -1433,7 +1444,7 @@ impl Application {
                 document_classes: s.document_classes.clone(),
                 declared_relationship: s.declared_relationship,
                 identity_commitment: s.identity_commitment.clone(),
-                valid_from: crate::time_compat::to_system(s.valid_from),
+                valid_from: s.valid_from,
                 community_matches: true,
                 // Only the community can say; see the module docs.
                 eligible: true,
@@ -1454,22 +1465,18 @@ impl Application {
         } else {
             facts
         };
-        Some(evaluate(
-            requirements,
-            &facts,
-            crate::time_compat::to_system(now),
-        ))
+        Some(evaluate(requirements, &facts, now))
     }
 
     /// The facts a hidden application's held attestations bind, for its own checklist.
-    fn hidden_facts(&self, now: DateTime<Utc>) -> Vec<StatementFacts> {
+    fn hidden_facts(&self, now: SystemTime) -> Vec<StatementFacts> {
         let Some(app) = self.hidden_app.as_ref() else {
             return Vec::new();
         };
         app.attestations
             .iter()
             .enumerate()
-            .filter(|(_, held)| held.valid_until >= now.date_naive())
+            .filter(|(_, held)| held.valid_until >= crate::time_fmt::utc_date(now))
             // One the community will refuse is not progress, whatever it once was: the
             // checklist that called a join with only stale attestations "satisfied" is how a
             // join went in and came back "needs more vetting" with no reason anyone could see.
@@ -1485,11 +1492,7 @@ impl Application {
                 document_classes: Vec::new(),
                 declared_relationship: held.declared_relationship,
                 identity_commitment: held.identity_commitment.clone(),
-                valid_from: crate::time_compat::to_system(
-                    held.valid_from
-                        .and_hms_opt(0, 0, 0)
-                        .map_or(now, |d| d.and_utc()),
-                ),
+                valid_from: crate::time_fmt::midnight_utc(held.valid_from),
                 community_matches: true,
                 eligible: true,
                 revoked: false,
@@ -1499,7 +1502,7 @@ impl Application {
 
     /// The statements to present with the join request.
     #[must_use]
-    pub fn presentable_statements(&self, now: DateTime<Utc>) -> Vec<Value> {
+    pub fn presentable_statements(&self, now: SystemTime) -> Vec<Value> {
         self.statements
             .iter()
             .filter(|s| s.valid_until > now)

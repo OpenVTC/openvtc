@@ -5,6 +5,7 @@
 //! simply absent — so the harness assembles a real [`Runtime`] and drives one
 //! arm at a time, or the whole loop until it is told to stop.
 
+use std::time::SystemTime;
 use std::time::{Duration, Instant};
 
 use tokio::sync::{broadcast, mpsc, watch};
@@ -211,7 +212,7 @@ async fn an_unclaimed_vetting_job_does_not_free_a_persons_send() {
         "did:web:vtc.example",
         openvtc_core::config::account::PersonaId::new(),
         "did:key:zApplicant",
-        chrono::Utc::now(),
+        SystemTime::now(),
     )
     .expect("application");
     rt.config.private.vetting.applications.push(app);

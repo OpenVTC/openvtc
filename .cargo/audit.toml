@@ -33,10 +33,11 @@ ignore = [
     "RUSTSEC-2026-0387",
 
     # chrono / chrono-tz: "unmaintained" notices published 2026-11-17, no
-    # vulnerability and no safe upgrade. chrono is a direct dependency and is
-    # used throughout the SDK stack (affinidi-*, didwebvh-rs, dtg-credentials,
-    # did-git-sign); chrono-tz comes with it. Moving off chrono is an ecosystem
-    # change, not ours alone. Re-check on the next SDK bump, or when
+    # vulnerability and no safe upgrade. openvtc no longer uses chrono itself
+    # (2026-12-16); it is still pulled in transitively by the VTI / SDK stack
+    # (vta-sdk and the vta-* crates, dtg-credentials, did-git-sign, regorus),
+    # and chrono-tz comes with it. Drop this once `cargo tree -i chrono` is
+    # empty. Re-check on the next SDK bump, or when
     # chronotope/chrono#1768 names a successor. (humantime, RUSTSEC-2026-0542,
     # left the graph and its entry was pruned on 2026-11-25.)
     "RUSTSEC-2026-0543",

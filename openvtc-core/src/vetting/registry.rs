@@ -13,10 +13,10 @@
 //! SDK type. That type refuses unknown members, and a profile written by a
 //! newer build must not stop an older one from opening the config.
 
-use crate::time_compat::Rfc3339Date;
-use chrono::{DateTime, NaiveDate, Utc};
+use crate::time_fmt::Rfc3339Date;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::time::SystemTime;
 use vta_sdk::protocols::vetting::vetters::list::v0_1 as list;
 use vta_sdk::protocols::vetting::vetters::profile::v0_1::{
     self as profile, CalendarDate, CountryCode, LanguageTag, PlaceName, VetterAcceptsDocumentation,
@@ -141,9 +141,8 @@ fn optional(text: &str) -> Option<String> {
 }
 
 fn date(field: &'static str, text: &str) -> Result<Rfc3339Date, DraftError> {
-    NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d")
-        .ok()
-        .and_then(|d| crate::time_compat::to_date(d).ok())
+    crate::time_fmt::parse_date(text.trim())
+        .and_then(|d| crate::time_fmt::to_rfc3339_date(d).ok())
         .ok_or(DraftError::Date(field))
 }
 
@@ -577,21 +576,24 @@ pub enum ProfileState {
     /// Sent; no answer yet.
     Sent {
         /// When.
-        sent_at: DateTime<Utc>,
+        #[serde(with = "affinidi_time::serde_rfc3339")]
+        sent_at: SystemTime,
     },
     /// Stored.
     Stored {
         /// Whether it lists us.
         listed: bool,
         /// When it stored the profile.
-        updated_at: DateTime<Utc>,
+        #[serde(with = "affinidi_time::serde_rfc3339")]
+        updated_at: SystemTime,
     },
     /// Refused, e.g. `notEligible`.
     Refused {
         /// The error code.
         code: String,
         /// When the refusal arrived.
-        at: DateTime<Utc>,
+        #[serde(with = "affinidi_time::serde_rfc3339")]
+        at: SystemTime,
     },
 }
 
@@ -651,7 +653,7 @@ impl VettingBook {
         community: &str,
         persona: PersonaId,
         body: &profile::Payload,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Option<VetterProfileRecord> {
         let record = VetterProfileRecord {
             community: community.to_string(),
@@ -691,7 +693,7 @@ impl VettingBook {
             Some(record) => {
                 record.state = ProfileState::Stored {
                     listed: response.listed,
-                    updated_at: crate::time_compat::from_timestamp(&response.updated_at),
+                    updated_at: response.updated_at.system_time(),
                 };
                 true
             }
@@ -705,7 +707,7 @@ impl VettingBook {
         community: &str,
         persona: PersonaId,
         code: &str,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> bool {
         match self.vetter_profile_mut(community, persona) {
             Some(record) => {
@@ -757,8 +759,8 @@ fn place_line(city: Option<&str>, region: Option<&str>, country: &str) -> String
 pub fn event_line(event: &VetterEvent) -> String {
     event_line_parts(
         event.name.as_str(),
-        crate::time_compat::from_date(&event.start_date.0),
-        crate::time_compat::from_date(&event.end_date.0),
+        crate::time_fmt::from_rfc3339_date(&event.start_date.0),
+        crate::time_fmt::from_rfc3339_date(&event.end_date.0),
         event.location.as_ref().map(location_line),
     )
 }
@@ -769,17 +771,26 @@ pub fn event_line(event: &VetterEvent) -> String {
 pub fn listed_event_line(event: &list::VetterEvent) -> String {
     event_line_parts(
         event.name.as_str(),
-        crate::time_compat::from_date(&event.start_date.0),
-        crate::time_compat::from_date(&event.end_date.0),
+        crate::time_fmt::from_rfc3339_date(&event.start_date.0),
+        crate::time_fmt::from_rfc3339_date(&event.end_date.0),
         event.location.as_ref().map(listed_location_line),
     )
 }
 
-fn event_line_parts(name: &str, start: NaiveDate, end: NaiveDate, place: Option<String>) -> String {
+fn event_line_parts(
+    name: &str,
+    start: time::Date,
+    end: time::Date,
+    place: Option<String>,
+) -> String {
     let dates = if start == end {
-        start.format("%Y-%m-%d").to_string()
+        crate::time_fmt::date_string(start)
     } else {
-        format!("{} to {}", start.format("%Y-%m-%d"), end.format("%Y-%m-%d"))
+        format!(
+            "{} to {}",
+            crate::time_fmt::date_string(start),
+            crate::time_fmt::date_string(end)
+        )
     };
     match place {
         Some(place) => format!("{name} — {dates}, {place}"),
@@ -1011,7 +1022,7 @@ mod tests {
     fn the_last_profile_sent_is_kept_and_follows_the_communitys_answer() {
         let mut book = VettingBook::default();
         let persona = PersonaId::new();
-        let now = Utc::now();
+        let now = SystemTime::now();
         let policy = VetterPolicy::default();
         let mut draft = ProfileDraft::new(&policy);
         draft.display_name = "Carol".into();
@@ -1031,7 +1042,7 @@ mod tests {
         let stored = profile::Response::try_from(
             profile::Response::builder()
                 .listed(false)
-                .updated_at(crate::time_compat::to_timestamp(now).unwrap()),
+                .updated_at(crate::time_fmt::timestamp(now).unwrap()),
         )
         .unwrap();
         assert!(book.on_profile_stored("did:web:a", persona, &stored));

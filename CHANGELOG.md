@@ -53,6 +53,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **openvtc no longer depends on chrono.** Both crates use
+  `std::time::SystemTime` / `Duration`, `affinidi-time` and `time` (for
+  calendar days and formatting); `openvtc_core::time_compat` is gone, and its
+  remaining helpers plus the TUI's date formatting live in
+  `openvtc_core::time_fmt`. Stored data stays readable: every persisted time
+  (config, account, persona and community records, caches, the vetting book)
+  is still written as RFC 3339 with `Z` and 0/3/6/9 fractional digits, and
+  dates as `YYYY-MM-DD`, exactly as before, with fixture tests for each record
+  in the form earlier releases wrote. The TUI shows the same text. A span that
+  would have been negative (a peer clock ahead of ours) now saturates at zero.
+  chrono is still in the graph through the VTI / SDK crates, so the
+  RUSTSEC-2026-0543 ignore stays.
+
 - **pgp 0.21 → 0.22 and openpgp-card-rpgp 0.9 → 0.10**, the OpenPGP card path. No
   source changes. rand 0.10 and x25519-dalek 3 wait: pgp 0.22 still takes rand 0.8 and
   curve25519-dalek 4 types from openvtc, and so do vti-vetting-pcs and vti-voting for
@@ -66,9 +79,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (yanked) → 0.11, trust-tasks-rs 0.44 → 0.46, trust-tasks-build 0.3 → 0.4,
   dtg-credentials 0.17 → 0.18, and did-git-sign / vgi-core 0.43 → 0.45. These
   APIs take `SystemTime`, `std::time::Duration` and `affinidi_time`'s
-  `Rfc3339Timestamp` / `Rfc3339Date` instead of chrono types; openvtc keeps
-  chrono inside and converts where it meets them (`openvtc_core::time_compat`),
-  so nothing OpenVTC has stored changes shape. A new Trust Task is stamped in
+  `Rfc3339Timestamp` / `Rfc3339Date` instead of chrono types, which openvtc
+  now uses directly (see the entry above), so nothing OpenVTC has stored
+  changes shape. A new Trust Task is stamped in
   whole seconds. did:webvh logs now follow didwebvh-rs 0.11: an unknown
   `parameters.method` is refused and every proof of a proof set is verified.
 

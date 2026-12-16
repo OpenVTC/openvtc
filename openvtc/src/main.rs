@@ -36,6 +36,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::time::Duration;
+use std::time::SystemTime;
 #[cfg(unix)]
 use tokio::signal::unix::signal;
 use tokio::sync::broadcast;
@@ -468,8 +469,18 @@ fn resolve_profile(matches: &clap::ArgMatches) -> Result<String> {
 // MAIN Function
 // ****************************************************************************
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    // The local UTC offset for the activity-log clock, read while this is the
+    // only thread: the `time` crate will not read it once the runtime's
+    // worker threads exist.
+    openvtc_core::time_fmt::init_local_offset();
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(run())
+}
+
+async fn run() -> Result<()> {
     // Optional file-based debug logging.
     // Set OPENVTC_DEBUG_LOG to a file path to enable, e.g.:
     //   OPENVTC_DEBUG_LOG=/tmp/openvtc.log cargo run -p openvtc
@@ -578,7 +589,7 @@ async fn main() -> Result<()> {
             .map_err(|e| {
                 anyhow::anyhow!("could not start a DID resolver to check the invitation: {e}")
             })?;
-            openvtc_core::join::verify_invitation_credential(&vic, &resolver, chrono::Utc::now())
+            openvtc_core::join::verify_invitation_credential(&vic, &resolver, SystemTime::now())
                 .await
                 .map_err(|e| anyhow::anyhow!("invitation file `{path}`: {e}"))?;
             Some(vic)

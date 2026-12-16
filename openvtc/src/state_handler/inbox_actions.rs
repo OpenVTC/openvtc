@@ -11,7 +11,6 @@ use affinidi_tdk::TDK;
 use affinidi_tdk::didcomm::Message;
 use affinidi_tdk::secrets_resolver::secrets::Secret;
 use anyhow::Result;
-use chrono::Utc;
 use openvtc_core::didcomm::Messaging;
 use openvtc_core::{
     config::Config,
@@ -20,6 +19,7 @@ use openvtc_core::{
     tasks::TaskType,
 };
 use serde_json::json;
+use std::time::SystemTime;
 use tracing::{debug, info, warn};
 
 // NOTE (R14): accepting / rejecting a relationship request is split into a
@@ -63,7 +63,7 @@ pub fn accept_vrc(config: &mut Config, task_id: &str) -> Result<()> {
     };
 
     // Checked in full on arrival; it may have lapsed while it waited here.
-    if let Err(reason) = openvtc_core::messaging::vrc_in_validity_window(&vrc, Utc::now()) {
+    if let Err(reason) = openvtc_core::messaging::vrc_in_validity_window(&vrc, SystemTime::now()) {
         anyhow::bail!("the credential is not stored: {reason}");
     }
 
@@ -515,7 +515,7 @@ impl InboxOutcome {
                                 remote_did: Arc::new(their_did),
                                 remote_p_did: Arc::clone(&from_did),
                                 our_did,
-                                created: Utc::now(),
+                                created: SystemTime::now(),
                                 state: RelationshipState::RequestAccepted,
                                 // The accept is built and signed under
                                 // `persona_did_arc()` (the active/selected
@@ -839,7 +839,7 @@ async fn prepare_accept_vrc_request(
     // The VTC's publish path accepts a VRC issued under a relationship DID
     // rather than pinning the issuer to the authenticated session DID
     // (OpenVTC/verifiable-trust-infrastructure#1061).
-    let valid_from = Utc::now();
+    let valid_from = SystemTime::now();
     // The VRC carries its own identifier, set before signing.
     //
     // Same shape as the membership-credential bug: `new_vrc` leaves `id`
@@ -1103,6 +1103,7 @@ pub(crate) async fn dispatch(
 mod r14_tests {
     use super::*;
     use crate::state_handler::dispatch_util::test_config;
+    use std::time::Duration;
 
     /// Accept-relationship success inserts the relationship (RequestAccepted),
     /// removes the task, records minted R-DID key_info, and sets the status —
@@ -1131,7 +1132,7 @@ mod r14_tests {
                         path: openvtc_core::config::secured_config::KeySourceMaterial::Derived {
                             path: "m/3'/1'/1'/0'".to_string(),
                         },
-                        create_time: Utc::now(),
+                        create_time: SystemTime::now(),
                         purpose: openvtc_core::config::KeyTypes::RelationshipVerification,
                     },
                 )],
@@ -1272,7 +1273,7 @@ mod r14_tests {
     async fn vrc_task(
         config: &mut Config,
         issuer_r_did: &str,
-        valid_until: Option<chrono::DateTime<Utc>>,
+        valid_until: Option<SystemTime>,
     ) -> Arc<String> {
         let (_, secret) =
             affinidi_tdk::dids::DID::generate_did_key(affinidi_tdk::dids::KeyType::Ed25519)
@@ -1281,8 +1282,8 @@ mod r14_tests {
             issuer_r_did.to_string(),
             dtg_credentials::IssuerScope::Pairwise,
             "did:peer:our-rdid".to_string(),
-            Utc::now() - chrono::TimeDelta::days(2),
-            valid_until,
+            (SystemTime::now() - openvtc_core::time_fmt::days(2)).into(),
+            valid_until.map(Into::into),
         );
         // Signed only so it carries a proof value to be stored under; the
         // proof itself was checked on arrival.
@@ -1304,7 +1305,7 @@ mod r14_tests {
                 our_did: Arc::new("did:peer:our-rdid".to_string()),
                 remote_did: Arc::new("did:peer:their-rdid".to_string()),
                 remote_p_did: Arc::clone(&p_did),
-                created: Utc::now(),
+                created: SystemTime::now(),
                 state: RelationshipState::Established,
                 our_persona: None,
                 needs_reestablishment: false,
@@ -1344,7 +1345,7 @@ mod r14_tests {
         let task_id = vrc_task(
             &mut config,
             "did:peer:their-rdid",
-            Some(Utc::now() - chrono::TimeDelta::hours(1)),
+            Some(SystemTime::now() - Duration::from_hours(1)),
         )
         .await;
 
