@@ -369,7 +369,7 @@ async fn a_vrc_in_an_established_relationship_is_proven_then_queued() {
         pair.alice_did.clone(),
         dtg_credentials::IssuerScope::Pairwise,
         pair.bob_did.clone(),
-        SystemTime::now().into(),
+        SystemTime::now(),
         None,
     );
     vrc.sign(&pair.alice_key, None).await.expect("Alice signs");

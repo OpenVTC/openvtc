@@ -1282,8 +1282,8 @@ mod r14_tests {
             issuer_r_did.to_string(),
             dtg_credentials::IssuerScope::Pairwise,
             "did:peer:our-rdid".to_string(),
-            (SystemTime::now() - openvtc_core::time_fmt::days(2)).into(),
-            valid_until.map(Into::into),
+            SystemTime::now() - openvtc_core::time_fmt::days(2),
+            valid_until,
         );
         // Signed only so it carries a proof value to be stored under; the
         // proof itself was checked on arrival.

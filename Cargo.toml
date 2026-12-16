@@ -28,7 +28,10 @@ openvtc-core = { version = "0.10.0", path = "openvtc-core", default-features = f
 # not unify. DTG Credentials v1 (0.12+) is not wire-compatible with earlier
 # lines, so VTI, trust-tasks and this client move together. Check: one
 # `dtg-credentials` node in `cargo tree -i`.
-dtg-credentials = "0.18"
+# 0.19 runs ahead of `vta-sdk` 0.111 (still on 0.18; same wire form). The one
+# type that crosses is the Vetting Statement's `IssuerScope`, bridged by
+# `openvtc_core::dtg::sdk_issuer_scope`. Back to one node when `vta-sdk` moves.
+dtg-credentials = "0.19"
 
 aes-gcm = "0.11"
 # Derives the unlock-code and `ProtectedConfig` keys with `hash_password_into`

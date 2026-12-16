@@ -3215,6 +3215,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtg-credentials"
+version = "0.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dbab7fa44109342df4d7fb759b3211c567a347d40d68eff947c0a9ff71b93fa4"
+dependencies = [
+ "affinidi-data-integrity",
+ "affinidi-did-common",
+ "affinidi-secrets-resolver",
+ "affinidi-time",
+ "multibase",
+ "serde",
+ "serde_json",
+ "serde_json_canonicalizer",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "tracing",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6484,7 +6504,7 @@ dependencies = [
  "did-git-sign",
  "didwebvh-rs 0.11.0",
  "dirs",
- "dtg-credentials",
+ "dtg-credentials 0.19.0",
  "ed25519-dalek-bip32",
  "keyring-core",
  "libc",
@@ -6546,7 +6566,7 @@ dependencies = [
  "did-git-sign",
  "didwebvh-rs 0.11.0",
  "dirs",
- "dtg-credentials",
+ "dtg-credentials 0.19.0",
  "ed25519-dalek-bip32",
  "futures-util",
  "hex",
@@ -10413,7 +10433,7 @@ dependencies = [
  "dbus-secret-service-keyring-store",
  "didwebvh-rs 0.11.0",
  "dirs",
- "dtg-credentials",
+ "dtg-credentials 0.18.0",
  "ed25519-dalek 3.0.0",
  "futures-util",
  "getrandom 0.4.4",
@@ -10478,7 +10498,7 @@ dependencies = [
  "coset",
  "didwebvh-rs 0.11.0",
  "dirs",
- "dtg-credentials",
+ "dtg-credentials 0.18.0",
  "ed25519-dalek 3.0.0",
  "futures-util",
  "hex",
@@ -10794,7 +10814,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "chrono",
- "dtg-credentials",
+ "dtg-credentials 0.18.0",
  "serde_json",
  "tracing",
  "vti-common",

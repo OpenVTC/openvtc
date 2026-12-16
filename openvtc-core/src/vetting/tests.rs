@@ -123,8 +123,8 @@ fn role_vac(issuer: &Secret, community: &str, subject: &str, role: &str) -> DTGC
         subject.to_string(),
         community.to_string(),
         vec![vta_sdk::protocols::vetting::role_action(role)],
-        (now - Duration::from_mins(1)).into(),
-        (now + crate::time_fmt::days(365)).into(),
+        now - Duration::from_mins(1),
+        now + crate::time_fmt::days(365),
     )
     .unwrap()
     .with_max_attenuation(0)

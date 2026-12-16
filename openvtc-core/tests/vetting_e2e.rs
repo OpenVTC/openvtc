@@ -281,8 +281,8 @@ async fn role_credential(issuer: &Secret, community: &str, subject: &str) -> Val
         dtg_credentials::IssuerScope::Public,
         subject.to_string(),
         VETTER_ROLE,
-        (now - Duration::from_mins(1)).into(),
-        (now + openvtc_core::time_fmt::days(365)).into(),
+        now - Duration::from_mins(1),
+        now + openvtc_core::time_fmt::days(365),
     )
     .expect("a role VAC")
     .with_max_attenuation(0)

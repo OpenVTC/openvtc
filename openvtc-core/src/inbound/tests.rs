@@ -473,8 +473,8 @@ async fn role_vac(vtc: &str, key: &Secret) -> serde_json::Value {
         dtg_credentials::IssuerScope::Public,
         PERSONA.to_string(),
         "member",
-        (SystemTime::now() - Duration::from_mins(1)).into(),
-        (SystemTime::now() + crate::time_fmt::days(365)).into(),
+        SystemTime::now() - Duration::from_mins(1),
+        SystemTime::now() + crate::time_fmt::days(365),
     )
     .unwrap()
     .with_max_attenuation(0)

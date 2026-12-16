@@ -53,6 +53,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **dtg-credentials 0.18 → 0.19.** Its API takes and returns `std::time::SystemTime`
+  instead of chrono's `DateTime<Utc>`, so the conversions at that boundary are gone.
+  Credentials, signatures and stored data are unchanged. `vta-sdk` 0.111 still builds on
+  0.18, so both lines are in the graph for now; the Vetting Statement's `IssuerScope`,
+  the one type that crosses, is mapped across.
+
 - **openvtc no longer depends on chrono.** Both crates use
   `std::time::SystemTime` / `Duration`, `affinidi-time` and `time` (for
   calendar days and formatting); `openvtc_core::time_compat` is gone, and its

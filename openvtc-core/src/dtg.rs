@@ -61,6 +61,20 @@ pub use dtg_credentials::{
 /// both of which are issued under that same persona DID.
 pub const MEMBER_IDENTIFIER_SCOPE: IssuerScope = IssuerScope::Directed;
 
+/// `scope` as the `IssuerScope` `vta-sdk` names in its own API (the Vetting
+/// Statement draft). `vta-sdk` may build against an older `dtg-credentials`
+/// line than this client, whose `IssuerScope` is then a distinct type; the wire
+/// value is the same either way. When the two lines unify this is the identity.
+#[allow(clippy::needless_match)]
+pub(crate) fn sdk_issuer_scope(scope: IssuerScope) -> vta_sdk::vetting::statement::IssuerScope {
+    use vta_sdk::vetting::statement::IssuerScope as Sdk;
+    match scope {
+        IssuerScope::Pairwise => Sdk::Pairwise,
+        IssuerScope::Directed => Sdk::Directed,
+        IssuerScope::Public => Sdk::Public,
+    }
+}
+
 /// The scope a persona annotation (VPC) declares for its issuer, the DID under
 /// which the persona is asserted: `directed`, since a persona exists to be
 /// recognised across counterparties the holder chooses (DTG Credentials §VPC).
@@ -327,8 +341,8 @@ pub(crate) mod fixtures {
             community.to_string(),
             scope,
             member.to_string(),
-            (SystemTime::now() - Duration::from_mins(1)).into(),
-            Some((SystemTime::now() + crate::time_fmt::days(365)).into()),
+            SystemTime::now() - Duration::from_mins(1),
+            Some(SystemTime::now() + crate::time_fmt::days(365)),
             false,
         ))
         .expect("serialise")
@@ -357,8 +371,8 @@ pub(crate) mod fixtures {
                 scope,
                 member.to_string(),
                 role,
-                (SystemTime::now() - Duration::from_mins(1)).into(),
-                (SystemTime::now() + crate::time_fmt::days(365)).into(),
+                SystemTime::now() - Duration::from_mins(1),
+                SystemTime::now() + crate::time_fmt::days(365),
             )
             .expect("a role VAC")
             .with_max_attenuation(0)
@@ -405,7 +419,7 @@ pub(crate) mod fixtures {
                 member.into(),
                 value,
                 &task,
-                (SystemTime::now() - Duration::from_mins(1)).into(),
+                SystemTime::now() - Duration::from_mins(1),
                 None,
             )
             .expect("a vetted/1 statement"),
@@ -470,8 +484,8 @@ mod tests {
             "did:example:m".into(),
             "did:example:elsewhere".into(),
             vec!["role:vetter".into()],
-            SystemTime::now().into(),
-            (SystemTime::now() + crate::time_fmt::days(1)).into(),
+            SystemTime::now(),
+            SystemTime::now() + crate::time_fmt::days(1),
         )
         .unwrap();
         assert_eq!(community_roles(&other), None);
@@ -498,8 +512,8 @@ mod tests {
             "did:example:m".into(),
             "did:example:c".into(),
             vec!["role:vetter".into()],
-            SystemTime::now().into(),
-            (SystemTime::now() + crate::time_fmt::days(1)).into(),
+            SystemTime::now(),
+            SystemTime::now() + crate::time_fmt::days(1),
         )
         .unwrap();
         assert_eq!(community_roles(&pairwise), None);
@@ -538,7 +552,7 @@ mod tests {
             "did:example:m".into(),
             value,
             &task,
-            SystemTime::now().into(),
+            SystemTime::now(),
             None,
         )
         .unwrap()
@@ -597,7 +611,7 @@ mod tests {
             "did:example:s".into(),
             "https://example.org/predicates/likes/1",
             StatementObject::Value(json!({ "what": "tea" })),
-            SystemTime::now().into(),
+            SystemTime::now(),
             None,
         )
         .unwrap();

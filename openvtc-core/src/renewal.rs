@@ -790,8 +790,8 @@ mod tests {
                 MEMBER.into(),
                 "did:example:elsewhere".into(),
                 vec!["role:member".into()],
-                (SystemTime::now() - Duration::from_mins(1)).into(),
-                (SystemTime::now() + crate::time_fmt::days(1)).into(),
+                SystemTime::now() - Duration::from_mins(1),
+                SystemTime::now() + crate::time_fmt::days(1),
             )
             .unwrap(),
         )

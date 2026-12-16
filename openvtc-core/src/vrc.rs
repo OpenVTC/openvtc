@@ -335,9 +335,8 @@ pub fn new_identified_vrc(
         issuer.to_string(),
         issuer_scope,
         subject.to_string(),
-        // `dtg-credentials` takes its own `DateTime<Utc>`, which converts from `SystemTime`.
-        valid_from.into(),
-        valid_until.map(Into::into),
+        valid_from,
+        valid_until,
     )
     .with_id(format!("urn:uuid:{}", uuid::Uuid::new_v4()))
 }

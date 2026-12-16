@@ -4351,7 +4351,7 @@ mod tests {
             dtg_credentials::IssuerScope::Pairwise,
             // The DID `relationship()` says we use.
             "did:webvh:example:us".to_string(),
-            SystemTime::now().into(),
+            SystemTime::now(),
             None,
         )
     }
@@ -4369,7 +4369,7 @@ mod tests {
             sender.to_string(),
             dtg_credentials::IssuerScope::Pairwise,
             "did:webvh:example:someone-else".to_string(),
-            SystemTime::now().into(),
+            SystemTime::now(),
             None,
         );
         let err = vet_vrc_issued(&rels, &Tasks::default(), &vrc, &from, None)
@@ -4408,8 +4408,8 @@ mod tests {
             issuer_did.clone(),
             dtg_credentials::IssuerScope::Pairwise,
             "did:webvh:example:us".to_string(),
-            (now - crate::time_fmt::days(30)).into(),
-            Some((now - crate::time_fmt::days(1)).into()),
+            now - crate::time_fmt::days(30),
+            Some(now - crate::time_fmt::days(1)),
         );
         expired.sign(&issuer_secret, None).await.expect("signs");
         let err = verify_inbound_vrc(&tdk, &expired, now).await.unwrap_err();
@@ -4420,7 +4420,7 @@ mod tests {
             issuer_did,
             dtg_credentials::IssuerScope::Pairwise,
             "did:webvh:example:us".to_string(),
-            (now + crate::time_fmt::days(30)).into(),
+            now + crate::time_fmt::days(30),
             None,
         );
         future.sign(&issuer_secret, None).await.expect("signs");
