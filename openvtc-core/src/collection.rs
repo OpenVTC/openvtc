@@ -215,7 +215,7 @@ pub fn classify(answer: Result<Value, VtaError>) -> ClaimAnswer {
     match answer {
         Ok(v) => match serde_json::from_value::<claim::Response>(v) {
             Ok(r) => ClaimAnswer::Granted {
-                ends_at: r.ends_at,
+                ends_at: crate::time_compat::from_timestamp(&r.ends_at),
                 renewed: r.renewed.unwrap_or(false),
             },
             Err(e) => ClaimAnswer::Unreachable(format!("an answer that is not a grant: {e}")),

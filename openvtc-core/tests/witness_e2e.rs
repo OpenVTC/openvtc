@@ -133,7 +133,7 @@ impl TestWitness {
         let mut reply = doc.respond_with(urn(), payload);
         reply.issuer = Some(self.did().to_string());
         reply.recipient = Some(sender.to_string());
-        reply.issued_at = Some(Utc::now());
+        reply.issued_at = Some(openvtc_core::time_compat::now_timestamp());
         sign_in_place_with(&mut reply, &holder(&self.key))
             .await
             .expect("sign the answer");
@@ -145,7 +145,7 @@ impl TestWitness {
         let mut reply: TrustTask<Value> =
             serde_json::from_value(serde_json::to_value(reply).unwrap()).unwrap();
         reply.issuer = Some(self.did().to_string());
-        reply.issued_at = Some(Utc::now());
+        reply.issued_at = Some(openvtc_core::time_compat::now_timestamp());
         sign_in_place_with(&mut reply, &holder(&self.key))
             .await
             .expect("sign the refusal");
@@ -243,8 +243,10 @@ impl World {
         // them: no context named, then exported. The export is the VTA's own operation, called
         // as the account over an end-to-end channel: the client exports over DIDComm, and the
         // VTA refuses an export over this test's REST client.
+        let member_did = member.did.clone();
         let secret = |key_type| {
             let client = &client;
+            let member_did = member_did.clone();
             let state = &mock.ctx.state;
             async move {
                 let created = client
@@ -264,9 +266,14 @@ impl World {
                     &state.imported_ks,
                     &state.contexts_ks,
                     &state.acl_ks,
-                    &state.seed_store,
+                    &state.key_engine,
                     &state.audit_sink,
-                    &vta_test_support::admin_claims_for_context(CTX),
+                    // As the account that created the key: a free-standing key lives in
+                    // its creator's namespace (VTI-B084), as the client's own export does.
+                    &vta_service::auth::AuthClaims {
+                        did: member_did.clone(),
+                        ..vta_test_support::admin_claims_for_context(CTX)
+                    },
                     &created.key_id,
                     vta_service::operations::keys::ExportChannel::EndToEnd("didcomm"),
                 )

@@ -903,14 +903,14 @@ async fn accepted(
                 role: application.vetter_role(),
                 challenge: thread,
                 domain: &application.join_did,
-                now: ctx.now,
+                now: crate::time_compat::to_system(ctx.now),
             };
             match verify_eligibility_vp(vp, &expect, ctx.resolver).await {
                 Ok(verified) => {
                     grant_status_entry = Some(verified.credential_status().cloned());
                     VetterEligibility::Shown {
                         credential_id: verified.credential_id().map(str::to_string),
-                        valid_until: verified.valid_until(),
+                        valid_until: crate::time_compat::from_system(verified.valid_until()),
                     }
                 }
                 Err(e) => {
@@ -1928,7 +1928,11 @@ fn withdrawal_recorded(book: &mut VettingBook, message: &Message, sender: &str) 
     else {
         return Handled::default();
     };
-    match book.on_withdrawal_recorded(sender, &thread, body.recorded_at) {
+    match book.on_withdrawal_recorded(
+        sender,
+        &thread,
+        crate::time_compat::from_timestamp(&body.recorded_at),
+    ) {
         Some(issued) => Handled {
             changed: true,
             notice: Some(Notice::WithdrawalRecorded {
@@ -2079,7 +2083,7 @@ fn profile_stored(book: &mut VettingBook, message: &Message, sender: &str) -> Ha
             answer: Some(CommunityAnswer::ProfileStored {
                 community: sender.to_string(),
                 listed: body.listed,
-                updated_at: body.updated_at,
+                updated_at: crate::time_compat::from_timestamp(&body.updated_at),
             }),
             ..Handled::default()
         },
@@ -2103,11 +2107,11 @@ fn resent(book: &mut VettingBook, message: &Message, sender: &str) -> Handled {
         Ok(body) => Handled {
             notice: Some(Notice::GrantResent {
                 community: sender.to_string(),
-                valid_until: body.valid_until,
+                valid_until: crate::time_compat::from_timestamp(&body.valid_until),
             }),
             answer: Some(CommunityAnswer::Resent {
                 community: sender.to_string(),
-                valid_until: body.valid_until,
+                valid_until: crate::time_compat::from_timestamp(&body.valid_until),
             }),
             ..Handled::default()
         },

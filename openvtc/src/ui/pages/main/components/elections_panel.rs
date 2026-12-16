@@ -189,7 +189,8 @@ fn render_list(view: &ElectionsView, lines: &mut Vec<Line<'static>>) {
                 ),
                 text(format!(
                     "{:<24}",
-                    e.voting_closes_at.format("%Y-%m-%d %H:%M UTC")
+                    openvtc_core::time_compat::from_timestamp(&e.voting_closes_at)
+                        .format("%Y-%m-%d %H:%M UTC")
                 )),
                 if e.ticket_held {
                     Span::styled("held", Style::default().fg(COLOR_SUCCESS))
@@ -356,14 +357,20 @@ fn render_disclosure(shown: &ShownElection, lines: &mut Vec<Line<'static>>) {
     let fmt = |t: &chrono::DateTime<chrono::Utc>| t.format("%Y-%m-%d %H:%M UTC").to_string();
     lines.push(Line::from(vec![
         dim("    tickets from  "),
-        text(fmt(&m.registration_opens_at)),
+        text(fmt(&openvtc_core::time_compat::from_timestamp(
+            &m.registration_opens_at,
+        ))),
     ]));
     lines.push(Line::from(vec![
         dim("    voting        "),
         text(format!(
             "{} → {}",
-            fmt(&m.voting_opens_at),
-            fmt(&m.voting_closes_at)
+            fmt(&openvtc_core::time_compat::from_timestamp(
+                &m.voting_opens_at
+            )),
+            fmt(&openvtc_core::time_compat::from_timestamp(
+                &m.voting_closes_at
+            ))
         )),
     ]));
     lines.push(Line::from(vec![

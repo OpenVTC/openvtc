@@ -449,7 +449,12 @@ impl Request {
                     .subject(subject.trim())
                     .right(right.as_str())
                     .resource(resource.as_str())
-                    .expires_at(*expires_at)
+                    .expires_at(
+                        expires_at
+                            .map(crate::time_compat::to_timestamp)
+                            .transpose()
+                            .map_err(|e| conversion("expiresAt", e))?,
+                    )
                     .reason(reason)
                     .try_into()
                     .map_err(|e| conversion("grant", e))?;
@@ -1318,7 +1323,7 @@ pub fn creatable_namespaces(resp: &view::Response, me: &str) -> Vec<Creatable> {
             Some(Creatable {
                 namespace: ns.clone(),
                 granted_by: right.granted_by.to_string(),
-                granted_at: right.granted_at,
+                granted_at: crate::time_compat::from_timestamp(&right.granted_at),
             })
         })
         .collect()
@@ -1377,8 +1382,11 @@ pub fn people_on(resp: &view::Response, resource: &str) -> Vec<Person> {
                 did: r.subject.to_string(),
                 right,
                 granted_by: Some(r.granted_by.to_string()),
-                granted_at: Some(r.granted_at),
-                expires_at: r.expires_at,
+                granted_at: Some(crate::time_compat::from_timestamp(&r.granted_at)),
+                expires_at: r
+                    .expires_at
+                    .as_ref()
+                    .map(crate::time_compat::from_timestamp),
                 reason: r.reason.as_ref().map(|s| s.to_string()),
                 namespace_wide: *r.resource != *resource,
                 break_glass: r.break_glass.as_ref().map(BreakGlassState::of),
@@ -1553,9 +1561,13 @@ pub fn unratified_break_glass(
                 subject: r.subject.to_string(),
                 right: to_wire_string(&r.right),
                 resource: r.resource.to_string(),
-                at: bg.recorded_at,
+                at: crate::time_compat::from_timestamp(&bg.recorded_at),
                 justification: bg.justification.to_string(),
-                pending_until: bg.effective_at.filter(|e| *e > now),
+                pending_until: bg
+                    .effective_at
+                    .as_ref()
+                    .map(crate::time_compat::from_timestamp)
+                    .filter(|e| *e > now),
                 mine: *r.subject == *me,
             })
         })

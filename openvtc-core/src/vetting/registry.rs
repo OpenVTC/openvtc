@@ -13,6 +13,7 @@
 //! SDK type. That type refuses unknown members, and a profile written by a
 //! newer build must not stop an older one from opening the config.
 
+use crate::time_compat::Rfc3339Date;
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -139,8 +140,11 @@ fn optional(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
-fn date(field: &'static str, text: &str) -> Result<NaiveDate, DraftError> {
-    NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").map_err(|_| DraftError::Date(field))
+fn date(field: &'static str, text: &str) -> Result<Rfc3339Date, DraftError> {
+    NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d")
+        .ok()
+        .and_then(|d| crate::time_compat::to_date(d).ok())
+        .ok_or(DraftError::Date(field))
 }
 
 /// A value the published type refuses outright — a place name past its bound, a
@@ -244,8 +248,8 @@ impl EventDraft {
         let place = event.location.as_ref();
         Self {
             name: event.name.as_str().to_string(),
-            start_date: event.start_date.0.format("%Y-%m-%d").to_string(),
-            end_date: event.end_date.0.format("%Y-%m-%d").to_string(),
+            start_date: event.start_date.0.as_str().to_string(),
+            end_date: event.end_date.0.as_str().to_string(),
             country: place
                 .map(|l| l.country.as_str().to_string())
                 .unwrap_or_default(),
@@ -687,7 +691,7 @@ impl VettingBook {
             Some(record) => {
                 record.state = ProfileState::Stored {
                     listed: response.listed,
-                    updated_at: response.updated_at,
+                    updated_at: crate::time_compat::from_timestamp(&response.updated_at),
                 };
                 true
             }
@@ -753,8 +757,8 @@ fn place_line(city: Option<&str>, region: Option<&str>, country: &str) -> String
 pub fn event_line(event: &VetterEvent) -> String {
     event_line_parts(
         event.name.as_str(),
-        event.start_date.0,
-        event.end_date.0,
+        crate::time_compat::from_date(&event.start_date.0),
+        crate::time_compat::from_date(&event.end_date.0),
         event.location.as_ref().map(location_line),
     )
 }
@@ -765,8 +769,8 @@ pub fn event_line(event: &VetterEvent) -> String {
 pub fn listed_event_line(event: &list::VetterEvent) -> String {
     event_line_parts(
         event.name.as_str(),
-        event.start_date.0,
-        event.end_date.0,
+        crate::time_compat::from_date(&event.start_date.0),
+        crate::time_compat::from_date(&event.end_date.0),
         event.location.as_ref().map(listed_location_line),
     )
 }
@@ -1024,9 +1028,12 @@ mod tests {
             "edited later from what was sent"
         );
 
-        let stored =
-            profile::Response::try_from(profile::Response::builder().listed(false).updated_at(now))
-                .unwrap();
+        let stored = profile::Response::try_from(
+            profile::Response::builder()
+                .listed(false)
+                .updated_at(crate::time_compat::to_timestamp(now).unwrap()),
+        )
+        .unwrap();
         assert!(book.on_profile_stored("did:web:a", persona, &stored));
         assert!(matches!(
             book.vetter_profile("did:web:a", persona).unwrap().state,

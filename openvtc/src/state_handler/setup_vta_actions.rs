@@ -670,7 +670,7 @@ pub(crate) async fn handle_recover_plan_context(
                             key_id: k.key_id,
                             label: k.label,
                             key_type,
-                            created_at: k.created_at,
+                            created_at: openvtc_core::time_compat::from_system(k.created_at),
                         })
                     })
                     .collect::<Vec<_>>(),

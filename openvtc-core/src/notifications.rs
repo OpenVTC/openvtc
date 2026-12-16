@@ -294,8 +294,16 @@ pub fn notified_elections(page: &Value) -> Result<(Vec<NotifiedElection>, Option
             audience: clean(h.notification.audience.as_str()),
             originator: clean(h.originator.as_str()),
             relayed_by: h.relayed_by.iter().map(|d| clean(d.as_str())).collect(),
-            valid_from: h.notification.valid_from.map(|t| t.to_rfc3339()),
-            valid_until: h.notification.valid_until.map(|t| t.to_rfc3339()),
+            valid_from: h
+                .notification
+                .valid_from
+                .as_ref()
+                .map(crate::time_compat::timestamp_text),
+            valid_until: h
+                .notification
+                .valid_until
+                .as_ref()
+                .map(crate::time_compat::timestamp_text),
             open_with: clean(h.notification.subject.open_with.as_str()),
         })
         .collect();

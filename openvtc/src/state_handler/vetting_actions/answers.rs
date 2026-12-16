@@ -193,7 +193,9 @@ fn listed_row(config: &Config, listed: &vetters::list::v0_1::ListedVetter) -> Li
             .iter()
             .map(|e| sanitize_display(&listed_event_line(e), 300))
             .collect(),
-        grant_until: listed.grant_valid_until.format("%Y-%m-%d").to_string(),
+        grant_until: openvtc_core::time_compat::from_timestamp(&listed.grant_valid_until)
+            .format("%Y-%m-%d")
+            .to_string(),
     }
 }
 

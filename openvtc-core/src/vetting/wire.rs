@@ -895,8 +895,8 @@ pub(crate) mod tests {
             community: "did:webvh:QmScid:example.com:vtc".to_string(),
             challenge: "c".repeat(43),
             domain: "did:webvh:QmScid:example.com:vtc".to_string(),
-            issued_at: chrono::Utc::now(),
-            validity: chrono::Duration::minutes(10),
+            issued_at: std::time::SystemTime::now(),
+            validity: std::time::Duration::from_secs(10 * 60),
             claims: vec![
                 session::v0_1::VettingCardClaim::try_from(
                     session::v0_1::VettingCardClaim::builder()

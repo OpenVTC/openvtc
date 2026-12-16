@@ -2490,6 +2490,7 @@ impl VettingBook {
         from_application
             .or_else(from_criteria)
             .and_then(|sla| vta_sdk::protocols::vetting::parse_iso8601_duration(sla.as_str()))
+            .map(crate::time_compat::from_std)
     }
 
     /// Our application to `community` as `persona`.

@@ -391,8 +391,8 @@ pub fn statement_meta(
         "declaredRelationship": members.declared_relationship,
         "identityCommitment": members.identity_commitment.to_string(),
         "cardDigestMultibase": members.card_digest_multibase.to_string(),
-        "validFrom": draft.valid_from.date_naive(),
-        "validUntil": draft.valid_until.date_naive(),
+        "validFrom": crate::time_compat::from_system(draft.valid_from).date_naive(),
+        "validUntil": crate::time_compat::from_system(draft.valid_until).date_naive(),
     }))
 }
 

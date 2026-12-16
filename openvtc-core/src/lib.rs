@@ -84,6 +84,7 @@ pub mod specs {
 }
 pub mod status_list;
 pub mod tasks;
+pub mod time_compat;
 /// Building a Trust Task document — once, for every verb that sends one.
 pub mod trust_task_doc;
 pub mod tsp;
