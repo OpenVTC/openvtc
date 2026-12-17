@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **`openvtc setup --vta-did … --transport <tsp|didcomm|rest>`.** Headless setup can pin
+  provisioning to one transport, as the wizard already can. Provisioning spends the one-time
+  grant, and `rest` is a single request and response that does not depend on a mediator
+  delivering the reply. Without the flag the transport is picked automatically, as before.
+
+- **Headless `openvtc setup` says what to run next.** After the summary it prints a `Next:`
+  line with the `openvtc community join` command, including `--profile` when the profile is
+  not the default.
+
 - **`openvtc community join --persona-path <PATH>`.** With `--new-persona`, the persona is
   minted at the `did:webvh` path you name instead of one the hosting server assigns.
 
@@ -43,6 +52,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the membership credential were discarded and the join stayed Pending after an administrator
   admitted it. The sender and the listeners now share one store, as in the TUI. A join left
   Pending by this recovers when the command is run again with `--persona`.
+
+- **Headless `openvtc setup --vta-did` no longer replaces another account's secret.** It
+  decided the profile was free from the config file alone, then wrote to the credential store
+  entry named after the profile. Run from another home directory, or after the config file
+  was moved or deleted, it replaced the first account's secret, which could then no longer be
+  opened. Setup now refuses, before the setup DID is minted, when the credential store holds
+  an entry for the profile and no config file matches it, or when the store cannot be read.
+  The second refusal names both causes: a locked store, or an entry another program wrote
+  that the OS was not allowed to show. A line now announces the OS prompt before the check.
+
+- **A failed headless setup says whether the VTA's grant was used.** `openvtc setup
+  --vta-did` could fail before anything was sent, while waiting for the grant, or after the
+  VTA had accepted it, and the error did not say which, so a retry could not tell whether a
+  new grant was needed. Every failure now ends with one line: `Grant not requested: nothing
+  was sent to the VTA.`, `Grant not used. A new run needs a new grant.` or `Grant may have
+  been used. A new run needs a new grant for the existing context.`
 
 - **First-time setup no longer stops at "This Trust Context is already in use"**
   ([#632](https://github.com/OpenVTC/openvtc/issues/632)). The context probe counted every

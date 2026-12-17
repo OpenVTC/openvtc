@@ -23,10 +23,12 @@ use openvtc_core::{
     config::{Config, KeyBackend, UnlockCode, public_config::PublicConfig},
     context_probe::ProbeOutcome,
     errors::OpenVTCError,
+    secure_store::EntryStatus,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
+use vta_sdk::provision_client::Protocol;
 
 /// The wizard's default context id (`vta_acl_instructions.rs`).
 /// Pause between provisioning attempts while the grant is missing: starts
@@ -70,7 +72,28 @@ pub fn args() -> Vec<Arg> {
                 "Headless setup: how long to wait for the VTA grant, e.g. 90s, \
                  30m, 1h (the grant itself lasts 1h)",
             ),
+        Arg::new("transport")
+            .long("transport")
+            .value_name("TRANSPORT")
+            .requires("vta-did")
+            .value_parser(parse_transport)
+            .help(
+                "Headless setup: provision over this transport only (tsp, didcomm \
+                 or rest) instead of picking one automatically. Provisioning spends \
+                 the one-time grant; `rest` is a single request and response that \
+                 does not depend on a mediator delivering the reply.",
+            ),
     ]
+}
+
+/// `--transport`: `tsp`, `didcomm` or `rest`.
+fn parse_transport(raw: &str) -> Result<Protocol, String> {
+    match raw {
+        "tsp" => Ok(Protocol::Tsp),
+        "didcomm" => Ok(Protocol::DidComm),
+        "rest" => Ok(Protocol::Rest),
+        _ => Err(format!("`{raw}` is not a transport (tsp, didcomm or rest)")),
+    }
 }
 
 /// True when `setup` was given the headless flags.
@@ -78,8 +101,48 @@ pub fn requested(args: &ArgMatches) -> bool {
     args.get_one::<String>("vta-did").is_some()
 }
 
+/// What a failed run did with the VTA's one-time grant: it decides whether a
+/// retry needs a new one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GrantState {
+    /// Failed before any provisioning attempt.
+    NotRequested,
+    /// The VTA never accepted the setup DID.
+    NotUsed,
+    /// A provisioning attempt was, or could have been, accepted by the VTA.
+    MaybeUsed,
+}
+
+impl GrantState {
+    /// The last line of a failed run's error.
+    fn closing_line(self) -> &'static str {
+        match self {
+            Self::NotRequested => "Grant not requested: nothing was sent to the VTA.",
+            Self::NotUsed => "Grant not used. A new run needs a new grant.",
+            Self::MaybeUsed => {
+                "Grant may have been used. A new run needs a new grant for the existing context."
+            }
+        }
+    }
+
+    /// The state a failed provisioning attempt leaves.
+    fn after_attempt(failure: ProvisionFailure) -> Self {
+        match failure {
+            ProvisionFailure::NotAuthorised | ProvisionFailure::Unreachable => Self::NotUsed,
+            ProvisionFailure::GrantSpent(_) | ProvisionFailure::Other => Self::MaybeUsed,
+        }
+    }
+}
+
 /// Run the headless setup. The caller holds the profile lock.
 pub async fn run(args: &ArgMatches, profile: &str) -> Result<()> {
+    let mut grant = GrantState::NotRequested;
+    let result = run_steps(args, profile, &mut grant).await;
+    // Debug form keeps the cause chain as it printed before.
+    result.map_err(|e| anyhow::anyhow!("{e:?}\n\n{}", grant.closing_line()))
+}
+
+async fn run_steps(args: &ArgMatches, profile: &str, grant: &mut GrantState) -> Result<()> {
     let vta_did = args
         .get_one::<String>("vta-did")
         .map(|s| s.trim().to_string())
@@ -91,6 +154,7 @@ pub async fn run(args: &ArgMatches, profile: &str) -> Result<()> {
         .filter(|s| !s.is_empty())
         .context("--context is empty")?;
     let wait = *args.get_one::<Duration>("wait").expect("defaulted");
+    let transport = args.get_one::<Protocol>("transport").copied();
     let unlock_path = args
         .get_one::<String>("unlock-code-file")
         .expect("required with --vta-did");
@@ -123,6 +187,16 @@ pub async fn run(args: &ArgMatches, profile: &str) -> Result<()> {
         .as_ref()
         .map(|k| k.did.clone())
         .context("setup DID was not minted")?;
+    // The provisioning runner falls back to automatic when the forced transport
+    // is not advertised; refuse before the grant can be spent on another one.
+    if let Some(t) = transport
+        && !state.setup.vta.advertised.contains(&t)
+    {
+        bail!(
+            "{vta_did} does not advertise {}; drop --transport or pick another",
+            t.label()
+        );
+    }
 
     // 3. What the "ask your admin" page shows.
     println!();
@@ -145,25 +219,27 @@ pub async fn run(args: &ArgMatches, profile: &str) -> Result<()> {
     let deadline = Instant::now() + wait;
     let mut pause = POLL_FIRST;
     let client = loop {
+        // An attempt that errors out may already have reached the VTA.
+        *grant = GrantState::MaybeUsed;
         state.setup.vta.messages.clear();
         let attempt = setup_vta_actions::handle_vta_start_provision(
             &mut state,
             &state_tx,
             context_id.clone(),
-            None,
+            transport,
         )
         .await?;
         if let Some(client) = attempt {
             break client;
         }
         let failure = provision_failure::classify(&state.setup.vta);
+        *grant = GrantState::after_attempt(failure);
         match failure {
             ProvisionFailure::NotAuthorised | ProvisionFailure::Unreachable => {
                 if Instant::now() + pause > deadline {
                     print_messages(&state.setup.vta.messages);
                     bail!(
-                        "timed out after {}s waiting for the VTA grant. Re-run `openvtc setup \
-                         --vta-did …` — a new setup DID is minted, so the admin must grant that one.",
+                        "timed out after {}s waiting for the VTA grant.",
                         wait.as_secs()
                     );
                 }
@@ -180,8 +256,7 @@ pub async fn run(args: &ArgMatches, profile: &str) -> Result<()> {
                 print_messages(&state.setup.vta.messages);
                 bail!(
                     "the grant for {setup_did} cannot be used ({problem:?}). Ask the admin to \
-                     run `pnm acl delete {setup_did}` and then the existing-context command \
-                     above, then re-run."
+                     run `pnm acl delete {setup_did}`."
                 );
             }
             ProvisionFailure::Other => {
@@ -205,7 +280,7 @@ pub async fn run(args: &ArgMatches, profile: &str) -> Result<()> {
     // The account is State A: VTA admin + top-level context. A persona is
     // minted later by the join flow, as in the wizard.
     step(format!("Saving account `{profile}`"));
-    progress("Your OS may ask to allow access to its secure storage.");
+    progress(STORE_ACCESS_HINT);
     let created = Config::create_account(&state.setup, profile).await;
     client.shutdown().await;
     created.context("couldn't create the OpenVTC account")?;
@@ -244,17 +319,62 @@ pub async fn run(args: &ArgMatches, profile: &str) -> Result<()> {
         println!("  Transport:   {}", p.label());
     }
     println!("  Persona:     none yet — one is minted when you join a community");
+    println!();
+    println!("{}", next_step(profile));
     Ok(())
 }
 
+/// The line after the summary: the command that comes next for this profile.
+fn next_step(profile: &str) -> String {
+    let profile_arg = headless::profile_arg(profile);
+    format!(
+        "Next: run `openvtc community join{profile_arg} <COMMUNITY_DID>` to get a persona and \
+         membership; `openvtc repo sign{profile_arg}` then sets up commit signing."
+    )
+}
+
+/// Said before the credential store is touched, so an OS prompt is expected.
+const STORE_ACCESS_HINT: &str = "Your OS may ask to allow access to its secure storage.";
+
 /// Setup writes a fresh profile; overwriting one silently is not headless-safe.
 fn refuse_existing_profile(profile: &str) -> Result<()> {
-    match PublicConfig::load(profile) {
-        Err(OpenVTCError::ConfigNotFound(_, _)) => Ok(()),
-        Ok(_) => {
-            bail!("profile `{profile}` already exists. Use another --profile, or remove it first.")
-        }
+    let config_exists = match PublicConfig::load(profile) {
+        Err(OpenVTCError::ConfigNotFound(_, _)) => false,
+        Ok(_) => true,
         Err(e) => bail!("profile `{profile}` exists but cannot be read ({e}); not overwriting it"),
+    };
+    refuse_occupied_profile(profile, config_exists, || {
+        progress(STORE_ACCESS_HINT);
+        openvtc_core::secure_store::probe(profile).status
+    })
+}
+
+/// The decision behind [`refuse_existing_profile`]. `entry` is asked only when
+/// there is no config file, as reading the store can prompt the user.
+fn refuse_occupied_profile(
+    profile: &str,
+    config_exists: bool,
+    entry: impl FnOnce() -> EntryStatus,
+) -> Result<()> {
+    if config_exists {
+        bail!("profile `{profile}` already exists. Use another --profile, or remove it first.");
+    }
+    match entry() {
+        EntryStatus::Missing => Ok(()),
+        EntryStatus::Present => bail!(
+            "the credential store already holds a secret for profile `{profile}`, but there is \
+             no config file for it here. Setup would replace that secret, and the account it \
+             belongs to could no longer be opened. Nothing was sent to the VTA. Use another \
+             --profile, or run from the place that has that account's config file."
+        ),
+        EntryStatus::Unavailable(why) => bail!(
+            "couldn't read the credential store for profile `{profile}` ({why}). This happens \
+             when the store is locked, or when it holds an entry for this profile that another \
+             program wrote and the OS prompt to allow access was not answered or was denied; \
+             in that case an account's secret is there and setup would have replaced it. \
+             Nothing was sent to the VTA. Run again and allow the prompt to learn which it is, \
+             unlock the store, or use another --profile."
+        ),
     }
 }
 
@@ -285,6 +405,42 @@ fn print_messages(messages: &[MessageType]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn occupied_profile_is_refused_before_anything_is_sent() {
+        let unavailable = EntryStatus::Unavailable("keychain is locked".to_string());
+        let unreadable = [
+            "keychain is locked",
+            "when the store is locked",
+            "another program wrote",
+            "allow the prompt",
+        ];
+        // (config file, credential store entry, what the refusal must say; empty = no refusal)
+        let cases: [(bool, EntryStatus, &[&str]); 5] = [
+            (false, EntryStatus::Missing, &[]),
+            (false, EntryStatus::Present, &["already holds a secret"]),
+            (false, unavailable, &unreadable),
+            (true, EntryStatus::Missing, &["already exists"]),
+            (true, EntryStatus::Present, &["already exists"]),
+        ];
+        for (config_exists, entry, wanted) in cases {
+            let label = format!("config={config_exists} entry={entry:?}");
+            match refuse_occupied_profile("trial", config_exists, || entry) {
+                Ok(()) => assert!(wanted.is_empty(), "{label}: not refused"),
+                Err(e) => {
+                    let text = e.to_string();
+                    assert!(!wanted.is_empty(), "{label}: refused: {text}");
+                    for want in wanted.iter().copied().chain(["`trial`"]) {
+                        assert!(text.contains(want), "{label}: no `{want}` in: {text}");
+                    }
+                }
+            }
+        }
+
+        // With a config file the store is not read: no consent prompt.
+        let refused = refuse_occupied_profile("trial", true, || panic!("store was read"));
+        assert!(refused.is_err());
+    }
 
     #[test]
     fn headless_flags_parse() {
@@ -324,5 +480,102 @@ mod tests {
                 .is_err(),
             "--context alone is not headless"
         );
+    }
+
+    #[test]
+    fn transport_flag_parses() {
+        let headless = ["openvtc", "setup", "--vta-did", "did:x"];
+        let headless = headless.into_iter().chain(["--unlock-code-file", "-"]);
+        for (transport, expected) in [
+            (None, Ok(None)),
+            (Some("tsp"), Ok(Some(Protocol::Tsp))),
+            (Some("didcomm"), Ok(Some(Protocol::DidComm))),
+            (Some("rest"), Ok(Some(Protocol::Rest))),
+            (Some("REST"), Err(())),
+            (Some("http"), Err(())),
+        ] {
+            let argv = headless
+                .clone()
+                .chain(transport.into_iter().flat_map(|t| ["--transport", t]));
+            let parsed = crate::cli::cli()
+                .try_get_matches_from(argv)
+                .map(|m| {
+                    let (_, setup) = m.subcommand().expect("setup");
+                    setup.get_one::<Protocol>("transport").copied()
+                })
+                .map_err(|_| ());
+            assert_eq!(parsed, expected, "--transport {transport:?}");
+        }
+
+        assert!(
+            crate::cli::cli()
+                .try_get_matches_from(["openvtc", "setup", "--transport", "rest"])
+                .is_err(),
+            "--transport alone is not headless"
+        );
+    }
+
+    #[test]
+    fn next_step_names_the_join_command_for_the_profile() {
+        for (profile, join, sign) in [
+            (
+                "default",
+                "`openvtc community join <COMMUNITY_DID>`",
+                "`openvtc repo sign`",
+            ),
+            (
+                "work",
+                "`openvtc community join --profile work <COMMUNITY_DID>`",
+                "`openvtc repo sign --profile work`",
+            ),
+        ] {
+            let line = next_step(profile);
+            assert!(line.starts_with("Next: "), "{line}");
+            assert!(line.contains(join), "{profile}: {line}");
+            assert!(line.contains(sign), "{profile}: {line}");
+            assert_eq!(line.contains("--profile"), profile != "default", "{line}");
+        }
+    }
+
+    #[test]
+    fn closing_line_names_each_grant_state() {
+        let cases = [
+            (
+                GrantState::NotRequested,
+                "Grant not requested: nothing was sent to the VTA.",
+            ),
+            (
+                GrantState::NotUsed,
+                "Grant not used. A new run needs a new grant.",
+            ),
+            (
+                GrantState::MaybeUsed,
+                "Grant may have been used. A new run needs a new grant for the existing context.",
+            ),
+        ];
+        for (state, line) in cases {
+            assert_eq!(state.closing_line(), line, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn failed_attempt_maps_to_grant_state() {
+        use super::provision_failure::GrantProblem;
+        let cases = [
+            (ProvisionFailure::NotAuthorised, GrantState::NotUsed),
+            (ProvisionFailure::Unreachable, GrantState::NotUsed),
+            (
+                ProvisionFailure::GrantSpent(GrantProblem::Expired),
+                GrantState::MaybeUsed,
+            ),
+            (
+                ProvisionFailure::GrantSpent(GrantProblem::ReplyLost),
+                GrantState::MaybeUsed,
+            ),
+            (ProvisionFailure::Other, GrantState::MaybeUsed),
+        ];
+        for (failure, state) in cases {
+            assert_eq!(GrantState::after_attempt(failure), state, "{failure:?}");
+        }
     }
 }
