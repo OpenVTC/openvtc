@@ -20,7 +20,7 @@ use openvtc_core::git_signing::{self, BinaryStatus, CheckoutSigning, VtaEndpoint
 use openvtc_core::git_workspace::{self, RepoCoords};
 use vta_sdk::client::VtaClient;
 
-use crate::headless::{self, Admin, step, warn};
+use crate::headless::{self, Admin, progress, step, warn};
 use crate::state_handler::DeferredLoad;
 use crate::state_handler::repos_workspace;
 
@@ -145,6 +145,7 @@ async fn sign(
     step(format!(
         "Enabling profile '{profile_name}' in the checkout…"
     ));
+    progress("Your OS may ask to allow access to its secure storage.");
     let (r, p) = (repo.to_path_buf(), profile_name.clone());
     blocking(move || git_signing::enable_in(&r, &p))
         .await?
