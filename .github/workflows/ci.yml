@@ -78,6 +78,13 @@ jobs:
     # carries its own, shorter timeout so it fails rather than the job being
     # cancelled, and cache-on-failure then saves what it compiled.
     timeout-minutes: 130
+    # Full debuginfo plus the Linux leg's 16 GiB swap file ran the runner out
+    # of disk once the vta-sdk 0.114 move linked a second (dev-only) TDK into
+    # the test binaries: the linker died with SIGBUS writing a doctest (#682).
+    # Line-tables-only debuginfo, as `test-no-default-features` and the Windows
+    # leg already use, keeps file:line in backtraces.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     strategy:
       # One runner's trouble (a Windows runner losing its D: drive) cancelled
       # the other platforms' runs with it; each platform's result stands alone.
