@@ -327,8 +327,8 @@ pub(crate) mod fixtures {
             community.to_string(),
             scope,
             member.to_string(),
-            (SystemTime::now() - Duration::from_mins(1)).into(),
-            Some((SystemTime::now() + crate::time_fmt::days(365)).into()),
+            SystemTime::now() - Duration::from_mins(1),
+            Some(SystemTime::now() + crate::time_fmt::days(365)),
             false,
         ))
         .expect("serialise")
@@ -357,8 +357,8 @@ pub(crate) mod fixtures {
                 scope,
                 member.to_string(),
                 role,
-                (SystemTime::now() - Duration::from_mins(1)).into(),
-                (SystemTime::now() + crate::time_fmt::days(365)).into(),
+                SystemTime::now() - Duration::from_mins(1),
+                SystemTime::now() + crate::time_fmt::days(365),
             )
             .expect("a role VAC")
             .with_max_attenuation(0)
@@ -405,7 +405,7 @@ pub(crate) mod fixtures {
                 member.into(),
                 value,
                 &task,
-                (SystemTime::now() - Duration::from_mins(1)).into(),
+                SystemTime::now() - Duration::from_mins(1),
                 None,
             )
             .expect("a vetted/1 statement"),
@@ -470,8 +470,8 @@ mod tests {
             "did:example:m".into(),
             "did:example:elsewhere".into(),
             vec!["role:vetter".into()],
-            SystemTime::now().into(),
-            (SystemTime::now() + crate::time_fmt::days(1)).into(),
+            SystemTime::now(),
+            SystemTime::now() + crate::time_fmt::days(1),
         )
         .unwrap();
         assert_eq!(community_roles(&other), None);
@@ -498,8 +498,8 @@ mod tests {
             "did:example:m".into(),
             "did:example:c".into(),
             vec!["role:vetter".into()],
-            SystemTime::now().into(),
-            (SystemTime::now() + crate::time_fmt::days(1)).into(),
+            SystemTime::now(),
+            SystemTime::now() + crate::time_fmt::days(1),
         )
         .unwrap();
         assert_eq!(community_roles(&pairwise), None);
@@ -538,7 +538,7 @@ mod tests {
             "did:example:m".into(),
             value,
             &task,
-            SystemTime::now().into(),
+            SystemTime::now(),
             None,
         )
         .unwrap()
@@ -597,7 +597,7 @@ mod tests {
             "did:example:s".into(),
             "https://example.org/predicates/likes/1",
             StatementObject::Value(json!({ "what": "tea" })),
-            SystemTime::now().into(),
+            SystemTime::now(),
             None,
         )
         .unwrap();

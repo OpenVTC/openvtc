@@ -111,7 +111,7 @@ impl TestWitness {
                 IssuerScope::Public,
                 &vrc,
                 &session_document,
-                SystemTime::now().into(),
+                SystemTime::now(),
                 None,
                 None,
             )
@@ -332,7 +332,7 @@ impl World {
             self.community.did.clone(),
             dtg_credentials::IssuerScope::Public,
             member.to_string(),
-            (SystemTime::now() - openvtc_core::time_fmt::days(1)).into(),
+            SystemTime::now() - openvtc_core::time_fmt::days(1),
             None,
             false,
         )

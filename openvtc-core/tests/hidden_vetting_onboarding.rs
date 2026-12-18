@@ -288,10 +288,7 @@ async fn an_applicant_is_admitted_with_every_pcs_key_in_the_vta() {
     .expect("the VTA proves");
     let submission: SubmissionWire = serde_json::from_value(proof).unwrap();
     let decision = vtc
-        .submit(
-            &submission.to_submission().unwrap(),
-            SystemTime::now().into(),
-        )
+        .submit(&submission.to_submission().unwrap(), SystemTime::now())
         .expect("the community verifies the proof");
     assert!(
         decision.evaluation.satisfied(),

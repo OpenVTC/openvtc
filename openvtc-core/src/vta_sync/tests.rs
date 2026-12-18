@@ -917,7 +917,7 @@ async fn a_received_vrc_pulled_live_is_filed_under_the_relationship_key() {
         issuer,
         dtg_credentials::IssuerScope::Pairwise,
         "did:key:z6MkOurs".to_string(),
-        SystemTime::now().into(),
+        SystemTime::now(),
         None,
     );
     vrc.sign(&secret, None).await.expect("signs");

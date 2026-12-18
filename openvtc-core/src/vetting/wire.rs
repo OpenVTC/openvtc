@@ -988,7 +988,13 @@ pub(crate) mod tests {
         let mut request = vetter_resend_request(&did(&vetter), "did:key:zVtc").unwrap();
         sign(&mut request, &vetter).await.unwrap();
         assert_eq!(
-            request.proof.as_ref().unwrap().proof_purpose,
+            request
+                .proof
+                .as_ref()
+                .unwrap()
+                .as_single()
+                .unwrap()
+                .proof_purpose,
             "authentication"
         );
     }

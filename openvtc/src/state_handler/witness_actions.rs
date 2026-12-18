@@ -67,10 +67,8 @@ fn issued_vrc(config: &Config, remote_p_did: &str, rel: &Relationship) -> Option
             vrc.issuer() == rel.our_did.as_str()
                 && vrc.subject() == rel.remote_did.as_str()
                 && vrc.id().is_some()
-                && SystemTime::from(vrc.valid_from()) <= now
-                && vrc
-                    .valid_until()
-                    .is_none_or(|until| now < SystemTime::from(until))
+                && vrc.valid_from() <= now
+                && vrc.valid_until().is_none_or(|until| now < until)
         })
         .max_by_key(|vrc| vrc.valid_from())
         .and_then(|vrc| serde_json::to_value(vrc.as_ref()).ok())

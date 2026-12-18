@@ -111,14 +111,12 @@ pub async fn build_member_vmc(
     let valid_until = grant
         .get("validUntil")
         .and_then(Value::as_str)
-        .and_then(|t| affinidi_time::parse_rfc3339(t).ok())
-        // `dtg-credentials` takes its own `DateTime<Utc>`, which converts from `SystemTime`.
-        .map(Into::into);
+        .and_then(|t| affinidi_time::parse_rfc3339(t).ok());
     let mut vmc = DTGCredential::new_member_vmc_for(
         grant,
         member_did,
         crate::dtg::MEMBER_IDENTIFIER_SCOPE,
-        SystemTime::now().into(),
+        SystemTime::now(),
         valid_until,
     )
     .map_err(|e| {

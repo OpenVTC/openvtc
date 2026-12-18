@@ -482,6 +482,7 @@ pub async fn revoke_device_grant(
                     allowed_keys: None,
                     capabilities: None,
                     purposes: None,
+                    attestation_grants: None,
                 },
             )
             .await

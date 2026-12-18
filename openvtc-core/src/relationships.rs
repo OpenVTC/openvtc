@@ -1787,7 +1787,7 @@ mod tests {
             issuer,
             dtg_credentials::IssuerScope::Pairwise,
             subject.to_string(),
-            SystemTime::now().into(),
+            SystemTime::now(),
             None,
         );
         vrc.sign(&secret, None).await.expect("signs");

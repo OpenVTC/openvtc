@@ -53,6 +53,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **dtg-credentials 0.18 → 0.19.** Its API takes and returns `std::time::SystemTime`
+  instead of chrono's `DateTime<Utc>`, so the conversions at that boundary are gone.
+  Credentials, signatures and stored data are unchanged.
+
+- **vta-sdk 0.111 → 0.114, with the line it is built on:** affinidi-tdk 0.59,
+  affinidi-messaging-sdk 0.57, trust-tasks-rs / trust-tasks-capability-client 0.47
+  (a Trust Task's `proof` may now be a proof set), dtg-credentials 0.19 and
+  did-git-sign / vgi-core 0.46. The tests move to vta-service 0.107, vta-backup 0.67,
+  vta-test-support 0.26, vti-vetting-pcs 0.48 and vti-voting 0.44. A device-access
+  narrow leaves the entry's attestation grants as they are.
+
 - **openvtc no longer depends on chrono.** Both crates use
   `std::time::SystemTime` / `Duration`, `affinidi-time` and `time` (for
   calendar days and formatting); `openvtc_core::time_compat` is gone, and its

@@ -627,12 +627,8 @@ impl MainPageState {
                                     .agent_name_for(vrc.subject())
                                     .map(|n| sanitize_display(n, 256)),
                                 subject_full: vrc.subject().to_string(),
-                                valid_from: openvtc_core::time_fmt::date(SystemTime::from(
-                                    vrc.valid_from(),
-                                )),
-                                valid_until: vrc
-                                    .valid_until()
-                                    .map(|d| openvtc_core::time_fmt::date(SystemTime::from(d))),
+                                valid_from: openvtc_core::time_fmt::date(vrc.valid_from()),
+                                valid_until: vrc.valid_until().map(openvtc_core::time_fmt::date),
                                 // Defer pretty-printing to detail-view render
                                 // time; share the credential by Arc pointer.
                                 raw_json: content::RawCredential::Vrc(Arc::clone(vrc)),
@@ -657,12 +653,8 @@ impl MainPageState {
                                     .agent_name_for(vrc.subject())
                                     .map(|n| sanitize_display(n, 256)),
                                 subject_full: vrc.subject().to_string(),
-                                valid_from: openvtc_core::time_fmt::date(SystemTime::from(
-                                    vrc.valid_from(),
-                                )),
-                                valid_until: vrc
-                                    .valid_until()
-                                    .map(|d| openvtc_core::time_fmt::date(SystemTime::from(d))),
+                                valid_from: openvtc_core::time_fmt::date(vrc.valid_from()),
+                                valid_until: vrc.valid_until().map(openvtc_core::time_fmt::date),
                                 // Defer pretty-printing to detail-view render
                                 // time; share the credential by Arc pointer.
                                 raw_json: content::RawCredential::Vrc(Arc::clone(vrc)),
@@ -1289,19 +1281,13 @@ fn collect_vrcs(
                         .agent_name_for(vrc.subject())
                         .map(|n| sanitize_display(n, 256)),
                     validity: {
-                        let (v, _) = format_validity_from_dates(
-                            vrc.valid_from().into(),
-                            vrc.valid_until().map(Into::into),
-                            now,
-                        );
+                        let (v, _) =
+                            format_validity_from_dates(vrc.valid_from(), vrc.valid_until(), now);
                         v
                     },
                     status: {
-                        let (_, s) = format_validity_from_dates(
-                            vrc.valid_from().into(),
-                            vrc.valid_until().map(Into::into),
-                            now,
-                        );
+                        let (_, s) =
+                            format_validity_from_dates(vrc.valid_from(), vrc.valid_until(), now);
                         s
                     },
                     // A peer-to-peer VRC carries no membership/role kind; the
@@ -1310,10 +1296,8 @@ fn collect_vrcs(
                     subject_is_self: config.is_persona_did(vrc.subject()),
                     subject_label: None,
                     post_quantum: false,
-                    valid_from: openvtc_core::time_fmt::date(SystemTime::from(vrc.valid_from())),
-                    valid_until: vrc
-                        .valid_until()
-                        .map(|d| openvtc_core::time_fmt::date(SystemTime::from(d))),
+                    valid_from: openvtc_core::time_fmt::date(vrc.valid_from()),
+                    valid_until: vrc.valid_until().map(openvtc_core::time_fmt::date),
                     note: None,
                     facts: Vec::new(),
                 });
@@ -3433,8 +3417,8 @@ pub(crate) mod tests {
             "did:test:issuer".to_string(),
             dtg_credentials::IssuerScope::Pairwise,
             "did:test:subject".to_string(),
-            valid_from.into(),
-            Some((openvtc_core::time_fmt::utc_ymd_hms(2025, 6, 7, 8, 9, 10).unwrap()).into()),
+            valid_from,
+            Some(openvtc_core::time_fmt::utc_ymd_hms(2025, 6, 7, 8, 9, 10).unwrap()),
         );
         // Old eager output, computed exactly as `sync_from_config` used to.
         let eager = serde_json::to_string_pretty(vrc.credential()).unwrap();
@@ -3505,7 +3489,7 @@ pub(crate) mod tests {
             "did:test:issuer".to_string(),
             dtg_credentials::IssuerScope::Pairwise,
             "did:test:subject".to_string(),
-            (openvtc_core::time_fmt::utc_ymd_hms(2024, 1, 2, 3, 4, 5).unwrap()).into(),
+            openvtc_core::time_fmt::utc_ymd_hms(2024, 1, 2, 3, 4, 5).unwrap(),
             None,
         )));
         let value = content::RawCredential::Value(Arc::new(serde_json::json!({})));
