@@ -720,7 +720,7 @@ impl VettingBook {
         Ok(StatementDraft {
             id: format!("urn:uuid:{}", Uuid::new_v4()),
             issuer: vetter_did.to_string(),
-            issuer_scope: crate::dtg::sdk_issuer_scope(crate::dtg::MEMBER_IDENTIFIER_SCOPE),
+            issuer_scope: crate::dtg::MEMBER_IDENTIFIER_SCOPE,
             subject: entry.applicant.clone(),
             value,
             valid_from: now,

@@ -203,11 +203,11 @@ async fn a_member_takes_a_ticket_then_votes_and_keeps_the_receipt() {
         COMMUNITY,
         &json!({ "community": COMMUNITY, "manifest": m, "manifestDigest": digest_text,
                  "parameters": parameters }),
-        now.into(),
+        now,
     )
     .expect("the ballot box registers the election");
     let counted = bb
-        .cast(&cast.document["payload"], now.into())
+        .cast(&cast.document["payload"], now)
         .expect("the ballot box counts the cast");
 
     // 4. The receipt: checked here, kept by the VTA.

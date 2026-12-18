@@ -1338,7 +1338,13 @@ async fn a_vetter_publishes_a_profile_and_hears_the_communitys_answer() {
     let mut request = wire::vetter_profile_request(&vetter.did, COMMUNITY, &body).unwrap();
     wire::sign(&mut request, &vetter.secret).await.unwrap();
     assert_eq!(
-        request.proof.as_ref().unwrap().proof_purpose,
+        request
+            .proof
+            .as_ref()
+            .unwrap()
+            .as_single()
+            .unwrap()
+            .proof_purpose,
         "authentication"
     );
     // It travels in the binding envelope; the community takes that off first.
