@@ -1469,7 +1469,7 @@ fn apply_reply(state: &mut State, config: &Config, thid: &str, reply: Reply) -> 
                 if link_url_ok(&r.url, &link.forge) {
                     link.phase = LinkPhase::Waiting;
                     link.link_id = Some(r.link_id.to_string());
-                    link.url = Some(r.url.clone());
+                    link.url = Some(r.url.clone().into());
                     link.user_code = r.user_code.as_ref().map(|c| sanitize_display(c, 64));
                     link.expires_at = Some(r.expires_at.system_time());
                 } else {

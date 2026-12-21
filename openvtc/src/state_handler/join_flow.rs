@@ -529,7 +529,7 @@ pub(crate) fn wallet_answer(
             awaiting.expires_at = Some(session.expires_at.system_time());
             if let Some(wallet) = state.join.wallet.as_mut() {
                 wallet.phase = WalletPhase::Scan {
-                    wallet_uri: session.wallet_uri.clone(),
+                    wallet_uri: session.wallet_uri.clone().into(),
                     expires_at: session.expires_at.system_time(),
                     retrieved: false,
                 };

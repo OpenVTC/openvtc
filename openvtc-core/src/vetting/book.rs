@@ -2938,14 +2938,22 @@ mod tests {
         ));
         assert!(book.branding("did:web:open").is_none());
 
-        // An accent the published type refuses cannot be built at all now, so
-        // what still reaches this client is branding the schema admits and
-        // `check_shape` refuses by hand: a `logoUrl` that is not an absolute
-        // https URI.
+        // An accent or a non-https logo the published type refuses cannot be
+        // built at all now, so what still reaches this client is branding the
+        // schema admits and `check_shape` refuses by hand: a `logoUrl` that
+        // starts `https://` (all the schema's pattern asks) but is no URI a
+        // client could fetch.
         assert!(manifest::v0_4::CommunityBrandingAccentColor::try_from("red").is_err());
+        assert!(
+            serde_json::from_value::<manifest::v0_4::CommunityBranding>(serde_json::json!({
+                "logoUrl": "http://vtc.example/logo.png"
+            }))
+            .is_err(),
+            "the schema refuses a non-https logo itself"
+        );
         let broken: manifest::v0_4::CommunityBranding = serde_json::from_value(serde_json::json!({
             "displayName": "Elsewhere",
-            "logoUrl": "http://vtc.example/logo.png"
+            "logoUrl": "https://vtc.example/my logo.png"
         }))
         .expect("the schema admits it");
         book.learn_manifest("did:web:broken", &manifest(Some(broken), false), now);
