@@ -31,6 +31,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`openvtc repo sign` waits for you to answer the OS secure-storage prompt.** Enabling a
+  profile runs `did-git-sign enable`, which reads its credential from the OS secure storage,
+  and the first read can stop on a prompt to allow it. That run was killed after 30 seconds
+  with "did-git-sign did not finish in time". It now gets three minutes, `repo sign` says
+  beforehand that the OS may ask, and the error on giving up says to answer the prompt and
+  run it again. Same for `e` in the TUI's Repos view. `did-git-sign disable` reads no
+  credential and keeps the 30-second bound.
+
 - **Commit signing against a VTA with owner namespaces.** A VTA past vta-service 0.99
   keeps a key in its creator's namespace (VTI-B084), so did-git-sign, which signs as a
   credential of its own, no longer found the persona key the account created. openvtc now

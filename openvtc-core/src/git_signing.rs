@@ -68,9 +68,14 @@ pub const MIN_BINARY: (u32, u32) = (0, 14);
 /// How long a VTA round-trip during setup may take (R1.2).
 const VTA_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// How long `did-git-sign enable` / `disable` may take: local file edits, so a
-/// hang means something is wrong.
+/// How long `did-git-sign disable` may take: local file edits, so a hang means
+/// something is wrong.
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long `did-git-sign enable` may take: it reads its credential from the
+/// OS secure storage, which can stop to ask the person to allow it. Under the
+/// TUI's five-minute job watchdog, so this error is the one shown.
+const STORE_CONSENT_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// A persona's signing key, as did-git-sign needs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -813,11 +818,55 @@ pub fn binary_status() -> BinaryStatus {
     }
 }
 
+/// What a `did-git-sign` run can be held up by, which sets how long it gets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wait {
+    /// Nothing but local files.
+    Local,
+    /// A person answering the OS secure storage's prompt.
+    StoreConsent,
+}
+
+impl Wait {
+    /// `enable` checks the profile's credential in the OS secure storage;
+    /// `disable` only edits git config.
+    fn of(args: &[&str]) -> Self {
+        match args.first() {
+            Some(&"enable") => Self::StoreConsent,
+            _ => Self::Local,
+        }
+    }
+
+    fn limit(self) -> Duration {
+        match self {
+            Self::Local => LOCAL_TIMEOUT,
+            Self::StoreConsent => STORE_CONSENT_TIMEOUT,
+        }
+    }
+
+    fn timed_out(self) -> String {
+        match self {
+            Self::Local => "did-git-sign did not finish in time".into(),
+            Self::StoreConsent => format!(
+                "did-git-sign did not finish within {} minutes. Your OS may be asking to allow \
+                 it access to its secure storage: answer the prompt, then try again",
+                STORE_CONSENT_TIMEOUT.as_secs() / 60
+            ),
+        }
+    }
+}
+
 /// Run `did-git-sign <args>` in `dir`, bounded. The error is what it said.
 fn run_in(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let mut child = Command::new("did-git-sign")
-        .args(args)
-        .current_dir(dir)
+    let mut command = Command::new("did-git-sign");
+    command.args(args).current_dir(dir);
+    let wait = Wait::of(args);
+    run_bounded(command, wait, wait.limit())
+}
+
+/// Run `command` for at most `limit`, then kill it.
+fn run_bounded(mut command: Command, wait: Wait, limit: Duration) -> Result<String, String> {
+    let mut child = command
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -828,10 +877,10 @@ fn run_in(dir: &Path, args: &[&str]) -> Result<String, String> {
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() >= LOCAL_TIMEOUT => {
+            Ok(None) if started.elapsed() >= limit => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("did-git-sign did not finish in time".into());
+                return Err(wait.timed_out());
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
             Err(e) => return Err(format!("couldn't wait for did-git-sign: {e}")),
@@ -1016,6 +1065,40 @@ mod tests {
         );
         assert_eq!(parse_version("nonsense"), None);
         assert!((0, 13) < MIN_BINARY && (0, 14) >= MIN_BINARY && (1, 0) >= MIN_BINARY);
+    }
+
+    #[test]
+    fn only_a_run_that_reads_the_secure_storage_waits_for_a_person() {
+        for (args, wait, limit) in [
+            (
+                &["enable", "--profile", "alice"][..],
+                Wait::StoreConsent,
+                180,
+            ),
+            (&["disable"][..], Wait::Local, 30),
+        ] {
+            assert_eq!(Wait::of(args), wait, "{args:?}");
+            assert_eq!(wait.limit(), Duration::from_secs(limit), "{args:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_run_past_its_bound_is_killed_and_says_what_it_waited_for() {
+        for (wait, says_prompt) in [(Wait::StoreConsent, true), (Wait::Local, false)] {
+            let mut sleep = Command::new("sleep");
+            sleep.arg("30");
+            let started = Instant::now();
+            let err = run_bounded(sleep, wait, Duration::from_millis(100))
+                .expect_err("the bound must end the run");
+            assert!(started.elapsed() < Duration::from_secs(10), "{wait:?}");
+            assert!(err.contains("did not finish"), "{wait:?}: {err}");
+            assert_eq!(
+                err.contains("answer the prompt") && err.contains("again"),
+                says_prompt,
+                "{wait:?}: {err}"
+            );
+        }
     }
 
     fn facts(key: Option<&str>, program: Option<&str>, gpgsign: bool) -> CheckoutFacts {
