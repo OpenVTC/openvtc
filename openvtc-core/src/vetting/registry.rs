@@ -260,7 +260,7 @@ impl EventDraft {
                 .and_then(|l| l.city.as_ref())
                 .map(|c| c.as_str().to_string())
                 .unwrap_or_default(),
-            url: event.url.clone().unwrap_or_default(),
+            url: event.url.clone().map(String::from).unwrap_or_default(),
         }
     }
 
@@ -279,7 +279,12 @@ impl EventDraft {
                 .start_date(CalendarDate(date("First day", &self.start_date)?))
                 .end_date(CalendarDate(date("Last day", &self.end_date)?))
                 .location(location(&self.country, &self.region, &self.city)?)
-                .url(optional(&self.url)),
+                .url(
+                    optional(&self.url)
+                        .map(profile::VetterEventUrl::try_from)
+                        .transpose()
+                        .map_err(refused("Web page"))?,
+                ),
         )
         .map_err(refused_payload)?;
         check_event(&event)?;
@@ -884,7 +889,13 @@ mod tests {
 
         let mut http = event();
         http.url = "http://lpc.events".into();
-        assert!(matches!(http.to_event(), Err(DraftError::Shape(_))));
+        assert!(matches!(
+            http.to_event(),
+            Err(DraftError::Field {
+                field: "Web page",
+                ..
+            })
+        ));
     }
 
     /// Every refusal of a typed value names the row it came from, labelled the
