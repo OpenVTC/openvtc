@@ -176,7 +176,14 @@ publisher. `publish.yml` stops with an explanation. To add a crate:
 ### End of life
 
 Set the status in the table. Nothing is deleted: the branch, its tags and its
-crates stay.
+crates stay. Then make the branch read-only and keep it out of the `release`
+environment:
+
+1. Add `refs/heads/release/<major.minor>` to the **EOL release branches
+   (read-only)** ruleset.
+2. Check that no branch pattern on the `release` environment matches it (see
+   below), so neither a push nor a manual run of `publish.yml` can reach the
+   `publish` job.
 
 ## Repository settings this relies on
 
@@ -184,12 +191,20 @@ Settings, not files:
 
 - **Ruleset on `release/**`:** require a PR, require the CI jobs and `branch
   rules`, block force pushes and deletion.
+- **Ruleset "EOL release branches (read-only)":** lists each end-of-life
+  release branch by name (today `release/0.7`, `release/0.8`,
+  `release/0.9`); restrict updates, block force pushes and deletion. No
+  bypass actors, so admins cannot push to it either.
 - **Ruleset on `main`:** require a PR, and require `branch rules`.
 - **Ruleset on `nightly`:** block force pushes and deletion; only the
   workflow's identity may update it.
 - **Environment `release`** — `publish.yml`'s `publish` job runs in it;
-  restrict it to `release/*` branches and require a reviewer, so approval
-  comes after the `verify` job has passed and before any token is minted. Each crate's Trusted Publisher on crates.io
+  restrict it to release branches that are not end of life and require a
+  reviewer, so approval
+  comes after the `verify` job has passed and before any token is minted.
+  Its branch patterns are `release/0.[1-9][0-9]` and `release/[1-9]*`, which
+  match no end-of-life branch; when a new line reaches end of life, narrow
+  them so they stop matching it. Each crate's Trusted Publisher on crates.io
   (`openvtc`, `openvtc-core`) names this repository, `publish.yml` and this
   environment.
 - **`RELEASE_TOKEN`** (required for backports and preps) — a fine-grained PAT
