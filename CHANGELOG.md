@@ -32,7 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - A post-quantum peer whose `did:peer` carries both a DIDComm and a TSP key now resolves;
-  it was refused as too long (`affinidi-did-resolver-cache-sdk` 0.11.5). (#PRNUM)
+  it was refused as too long (`affinidi-did-resolver-cache-sdk` 0.11.5). (#685)
 
 - **Commit signing against a VTA with owner namespaces.** A VTA past vta-service 0.99
   keeps a key in its creator's namespace (VTI-B084), so did-git-sign, which signs as a
