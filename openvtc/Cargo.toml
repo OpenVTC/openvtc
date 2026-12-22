@@ -19,6 +19,7 @@ openpgp-card = [
   "dep:openpgp-card",
   "dep:openpgp-card-rpgp",
   "dep:pgp",
+  "dep:ed25519-dalek",
   "dep:x25519-dalek",
   "openvtc-core/openpgp-card",
 ]
@@ -77,6 +78,7 @@ zeroize.workspace = true
 openpgp-card = { workspace = true, optional = true }
 openpgp-card-rpgp = { workspace = true, optional = true }
 pgp = { workspace = true, optional = true }
+ed25519-dalek = { workspace = true, optional = true }
 x25519-dalek = { workspace = true, optional = true }
 
 # The platform keyring stores come from `vta-sdk`'s `keyring` feature
@@ -97,6 +99,8 @@ tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 # `test-support`: the inbound `VerifyJob`s that hang or panic, for the
 # verify-queue tests. Dev-only, so a release build never carries them.
 openvtc-core = { workspace = true, features = ["test-support"] }
+# Seals a session key in the OpenPGP card packet tests.
+rand-pgp = { workspace = true }
 
 [[bin]]
 name = "openvtc"

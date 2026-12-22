@@ -33,17 +33,14 @@ ignore = [
     # backends exist. Re-check if anything builds with nightly, and drop this
     # when ed25519-dalek 3 / curve25519-dalek 5 reach the graph.
     "RUSTSEC-2026-0620",
-    # rsa: Marvin Attack timing side channel; no patched release. Reached only
-    # through `pgp` / `openpgp-card-rpgp` (local OpenPGP card operations, not
-    # network-observable RSA). Re-check when `pgp` moves.
-    "RUSTSEC-2023-0071",
     # proc-macro-error2: unmaintained build-time proc-macro, no runtime code.
     # Dev graph only: vta-service -> vti-rooms -> openmls_rust_crypto ->
     # hpke-rs -> libcrux-* -> hax-lib-macros. Re-check on the next vta-service bump.
     "RUSTSEC-2026-0173",
     # crypto-bigint 0.5.5: timing variability, fixed only on the 0.7 line.
-    # Reached only through `pgp` 0.20 (cx448, elliptic-curve 0.13); no 0.5.x
-    # patch exists. Re-check when `pgp` moves.
+    # Reached only through the openmls stack (vta-service -> vti-rooms ->
+    # openmls_rust_crypto -> p256 / p384 0.13, elliptic-curve 0.13); no 0.5.x
+    # patch exists. Re-check on the next vta-service bump.
     "RUSTSEC-2026-0387",
     # chrono / chrono-tz: "unmaintained" notices published 2026-11-17, no
     # vulnerability and no safe upgrade. openvtc no longer uses chrono itself

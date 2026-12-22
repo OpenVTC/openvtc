@@ -119,17 +119,19 @@ libc = "0.2"
 keyring-core = "1"
 linux-keyutils-keyring-store = "1"
 multibase = "0.9"
-# Must be the `pgp` line `openpgp-card-rpgp` requires (0.9 -> `^0.21`): the
+# Must be the `pgp` line `openpgp-card-rpgp` requires (0.11 -> `^0.23`): the
 # card's `CardSlot` implements that line's key traits, so the two move in one
-# change (both are on rand 0.8 and x25519-dalek 2). In Dependabot's
-# ignore list with `rand` and `x25519-dalek`.
-pgp = "0.22"
+# change, with `rand-pgp`, `ed25519-dalek` and `x25519-dalek`, whose types go
+# straight to `pgp`. In Dependabot's ignore list with them.
+pgp = "0.23"
 # Default features off: only the module matrix is needed (drawn with
 # half-blocks), not `image` output.
 qrcode = { version = "0.15", default-features = false }
-# Held at 0.8 by `pgp` 0.21, which takes an `R: CryptoRng + Rng` from the
-# rand_core 0.6 traits; our `OsRng` is handed to it directly. Moves with `pgp`.
+# Held at 0.8 by `vti-voting`, whose arkworks stack is on the rand_core 0.6
+# traits: our generator is handed to its ballot pacer directly.
 rand = "0.8"
+# The generator handed to `pgp`, which is on rand 0.10. Moves with `pgp`.
+rand-pgp = { package = "rand", version = "0.10" }
 ratatui = "0.30"
 secrecy = { version = "0.10", features = ["serde"] }
 serde = "1.0"
@@ -213,17 +215,15 @@ vta-sdk = { version = "0.117.0", features = [
   "vp",
 ] }
 reqwest = { version = "0.13", features = ["json"] }
-# Held at 2.x by the OpenPGP stack: our `StaticSecret` goes straight to `pgp`'s
-# `ecdh::SecretKey::Curve25519Legacy`. The 3.x copy in the graph comes from the
-# TDK crypto stack (`affinidi-crypto`) and no type crosses between the two.
-# Moves with `pgp`.
-x25519-dalek = { version = "2.0", features = ["static_secrets"] }
+# Our `VerifyingKey` and `StaticSecret` go straight to `pgp`. Move with `pgp`.
+ed25519-dalek = "3"
+x25519-dalek = { version = "3", features = ["static_secrets"] }
 zeroize = "1.8"
 
 # OpenPGP card support (the default `openpgp-card` feature).
-openpgp-card = "0.7"
+openpgp-card = "0.8"
 card-backend-pcsc = "0.5"
-openpgp-card-rpgp = "0.10"
+openpgp-card-rpgp = "0.11"
 
 [profile.release]
 lto = true
