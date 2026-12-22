@@ -135,6 +135,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- **The OpenPGP card support is on `rsa` 0.10**, which fixes the Marvin timing attack
+  (RUSTSEC-2023-0071, GHSA-c38w-74pg-36hr). Through `pgp` 0.23, `openpgp-card-rpgp` 0.11 and
+  `openpgp-card` 0.8. Keys already on a card and saved configs are unaffected. (#687)
+
 - **The claim-type table no longer falls back to the compiled copy (OVT-B010).** An agent
   answering `persona/claim-types/list` with "unsupported task" used to make OpenVTC mask
   values with its own spec 0.1 table instead of the agent's. Before `vta-sdk` 0.105 that

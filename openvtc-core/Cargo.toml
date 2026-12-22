@@ -21,6 +21,7 @@ openpgp-card = [
   "dep:openpgp-card-rpgp",
   "dep:pgp",
   "dep:byteorder",
+  "dep:rand-pgp",
 ]
 # Derives `Arbitrary` on the pure parse-surface config/message/credential
 # types so the cargo-fuzz harnesses can do structure-aware fuzzing
@@ -104,6 +105,7 @@ openpgp-card = { workspace = true, optional = true }
 card-backend-pcsc = { workspace = true, optional = true }
 openpgp-card-rpgp = { workspace = true, optional = true }
 pgp = { workspace = true, optional = true }
+rand-pgp = { workspace = true, optional = true }
 byteorder = { workspace = true, optional = true }
 
 # The embedded VTA (`embedded-vta`): setup and the in-process service. The same

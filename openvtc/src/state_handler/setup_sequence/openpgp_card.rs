@@ -3,7 +3,7 @@
 use crate::state_handler::state::PublishState;
 
 use anyhow::{Result, bail};
-use ed25519_dalek_bip32::VerifyingKey;
+use ed25519_dalek::VerifyingKey;
 use openpgp_card::{
     Card,
     ocard::{KeyType, data::TouchPolicy},
@@ -16,8 +16,8 @@ use pgp::{
     crypto::{self, ed25519::Mode, public_key::PublicKeyAlgorithm},
     packet::{PacketHeader, PublicKey, SecretKey},
     types::{
-        EcdhKdfType, EcdhPublicParams, EddsaLegacyPublicParams, KeyVersion, PlainSecretParams,
-        PublicParams, SecretParams, Tag,
+        EcdhKdfType, EcdhPublicParams, EcdhPublicParamsCurve, EddsaLegacyPublicParams, KeyVersion,
+        PlainSecretParams, PublicParams, SecretParams, Tag,
     },
 };
 use std::sync::Arc;
@@ -99,8 +99,13 @@ pub fn write_keys_to_card(
     Ok(())
 }
 
-/// Creates a PGP secret key packet from key details
+/// Creates a PGP secret key packet from key details, ready to write to a card
 fn create_pgp_secret_packet(key: &KeyInfo, kp: KeyPurpose) -> Result<UploadableKey> {
+    Ok(pgp_secret_key(key, kp)?.into())
+}
+
+/// The PGP secret key packet for `key` used as `kp`.
+fn pgp_secret_key(key: &KeyInfo, kp: KeyPurpose) -> Result<SecretKey> {
     let (pk, sp) = match kp {
         KeyPurpose::Signing => {
             // Packet Length is 51 octets for EdDSA Legacy Keys (which is what is most supported)
@@ -201,8 +206,8 @@ fn create_pgp_secret_packet(key: &KeyInfo, kp: KeyPurpose) -> Result<UploadableK
                 Timestamp::now(),
                 key.expiry
                     .map(|e| openvtc_core::time_fmt::whole_days(e) as u16),
-                PublicParams::ECDH(EcdhPublicParams::Curve25519Legacy {
-                    p: x25519_pk,
+                PublicParams::ECDH(EcdhPublicParams {
+                    curve_params: EcdhPublicParamsCurve::Curve25519Legacy { p: x25519_pk },
                     hash: crypto::hash::HashAlgorithm::Sha256,
                     alg_sym: crypto::sym::SymmetricKeyAlgorithm::AES256,
                     ecdh_kdf_type: EcdhKdfType::Native,
@@ -219,8 +224,7 @@ fn create_pgp_secret_packet(key: &KeyInfo, kp: KeyPurpose) -> Result<UploadableK
         _ => bail!("Invalid Key Purpose being used to import secret key to hardware token"),
     };
 
-    // Convert to uploadable key
-    Ok(SecretKey::new(pk, sp)?.into())
+    Ok(SecretKey::new(pk, sp)?)
 }
 
 pub fn set_signing_touch_policy(
@@ -295,4 +299,78 @@ pub fn set_cardholder_name(
         ));
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use affinidi_tdk::secrets_resolver::secrets::Secret;
+    use openvtc_core::config::secured_config::KeySourceMaterial;
+    use pgp::{
+        composed::PlainSessionKey,
+        crypto::hash::HashAlgorithm,
+        types::{DecryptionKey, EncryptionKey, EskType, Password, SigningKey, VerifyingKey as _},
+    };
+    use rand_pgp::{rand_core::UnwrapErr, rngs::SysRng};
+    use std::time::SystemTime;
+
+    fn key_info(secret: Secret) -> KeyInfo {
+        KeyInfo {
+            secret,
+            source: KeySourceMaterial::Derived {
+                path: "m/0'".into(),
+            },
+            expiry: None,
+            created: SystemTime::now(),
+        }
+    }
+
+    /// The signing and authentication packets hold the persona's own Ed25519
+    /// key: what they sign verifies under it.
+    #[test]
+    fn the_ed25519_packets_sign_and_verify() {
+        let key = key_info(Secret::generate_ed25519(None, Some(&[7; 32])));
+        for purpose in [KeyPurpose::Signing, KeyPurpose::Authentication] {
+            let packet = pgp_secret_key(&key, purpose).unwrap();
+            let digest = [9u8; 32];
+            let signature = packet
+                .sign(&Password::empty(), HashAlgorithm::Sha256, &digest)
+                .unwrap();
+            let public = packet.public_key();
+            public
+                .verify(HashAlgorithm::Sha256, &digest, &signature)
+                .unwrap();
+            assert!(
+                public
+                    .verify(HashAlgorithm::Sha256, &[8u8; 32], &signature)
+                    .is_err()
+            );
+        }
+    }
+
+    /// The encryption packet opens a session key sealed to its public half, as
+    /// `openvtc_core::openpgp_card::crypt` seals one to the card.
+    #[test]
+    fn the_encryption_packet_opens_what_is_sealed_to_it() {
+        let key = key_info(Secret::generate_x25519(None, Some(&[7; 32])).unwrap());
+        let packet = pgp_secret_key(&key, KeyPurpose::Encryption).unwrap();
+        // Algorithm octet, 32-byte session key, 2-byte checksum.
+        let mut plain = [0u8; 35];
+        plain[1..33].fill(5);
+        plain[33..].copy_from_slice(&(5u16 * 32).to_be_bytes());
+        let sealed = packet
+            .public_key()
+            .encrypt(&mut UnwrapErr(SysRng), &plain, EskType::V6)
+            .unwrap();
+        let opened = packet
+            .decrypt(&Password::empty(), &sealed, EskType::V6)
+            .unwrap()
+            .unwrap();
+        let PlainSessionKey::V6 { ref key } = opened else {
+            panic!("not a v6 session key");
+        };
+        // Everything but the checksum. The algorithm octet stays: only the card's
+        // own decryption (`CardSlot`) strips it.
+        assert_eq!(key.as_ref(), &plain[..33]);
+    }
 }
