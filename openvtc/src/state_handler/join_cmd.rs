@@ -14,7 +14,6 @@ use anyhow::{Context, Result, anyhow, bail};
 use chrono::Utc;
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
 use console::Term;
-use dialoguer::{Confirm, theme::ColorfulTheme};
 use openvtc_core::config::{
     Config, PeerTransports, PersonaDIDKeys,
     account::{CommunityStatus, PersonaId},
@@ -245,7 +244,7 @@ impl Job<'_> {
             bail!("the community advertises no messaging transport (neither TSP nor DIDComm)");
         };
         progress(format!("community reachable over {preferred}"));
-        let directory_digest = self.accept_directory(config, accepted_directory)?;
+        let directory_digest = self.accept_directory(config, accepted_directory).await?;
 
         let mut path_note = None;
         let (persona_id, minted) = match pick {
@@ -333,12 +332,17 @@ impl Job<'_> {
         Ok(())
     }
 
-    /// The community's member-directory statement (`manifest/0.4`), printed
-    /// before anything is sent. The request goes out only when `accepted`
-    /// names the statement's digest or the person at the terminal accepts it;
-    /// the digest is returned to be kept with the join so a later change to
-    /// the terms can be told apart.
-    fn accept_directory(&self, config: &Config, accepted: Option<&str>) -> Result<Option<String>> {
+    /// The community's member-directory statement (`manifest/0.4`). The
+    /// request goes out only when `accepted` names the statement's digest or
+    /// the person at the terminal says yes to a one-line question that offers
+    /// the whole statement; with nobody to ask, the statement is printed. The
+    /// digest is returned to be kept with the join so a later change to the
+    /// terms can be told apart.
+    async fn accept_directory(
+        &self,
+        config: &Config,
+        accepted: Option<&str>,
+    ) -> Result<Option<String>> {
         let vtc_did = self.vtc_did;
         let stated = match config.private.vetting.directory(vtc_did) {
             None => return Ok(None),
@@ -360,10 +364,22 @@ impl Job<'_> {
                 .map(|line| format!("  {line}")),
         );
         shown.push(format!("statement digest: {digest}"));
-        for line in &shown {
-            println!("{line}");
+        let mut question = None;
+        if accepted.is_none() {
+            let name =
+                openvtc_core::agent_name::resolve_verified_name(self.tdk.did_resolver(), vtc_did)
+                    .await
+                    .map_or_else(|| shorten_did(vtc_did, 48), |n| sanitize_display(&n, 64));
+            let new_card = stated.new_card(|label| sanitize_display(label, 64));
+            question = person_terminal().map(|term| (term, format!("Join {name}? {new_card}")));
         }
-        match directory_decision(&digest, accepted, || ask_on_terminal(&shown)) {
+        if question.is_none() {
+            for line in &shown {
+                println!("{line}");
+            }
+        }
+        let ask = || question.and_then(|(term, q)| ask_on_terminal(&term, &q, &shown));
+        match directory_decision(&digest, accepted, ask) {
             DirectoryDecision::Accepted => Ok(Some(digest)),
             DirectoryDecision::Mismatch => bail!(
                 "--accept-directory names another statement than the one above; read it and \
@@ -374,7 +390,7 @@ impl Job<'_> {
                  --accept-directory {digest}. Nothing was sent"
             ),
             DirectoryDecision::Declined => {
-                bail!("the statement above was not accepted. Nothing was sent")
+                bail!("the question above was answered no. Nothing was sent")
             }
         }
     }
@@ -906,24 +922,33 @@ fn person_terminal() -> Option<Term> {
     (std::io::stdin().is_terminal() && term.is_term()).then_some(term)
 }
 
-/// Ask the person at the terminal to accept the statement in `shown`. `None`
-/// when there is no terminal to ask on.
-fn ask_on_terminal(shown: &[String]) -> Option<bool> {
-    use std::io::IsTerminal;
-    let term = person_terminal()?;
-    // Redirected, the statement printed above never reached the person.
-    if !std::io::stdout().is_terminal() {
-        for line in shown {
-            term.write_line(line).ok()?;
-        }
-    }
+/// Ask `question` on the person's terminal: Enter or `y` accepts, `n`
+/// declines, `d` prints `terms` and asks again. `None` when the answer cannot
+/// be read.
+fn ask_on_terminal(term: &Term, question: &str, terms: &[String]) -> Option<bool> {
     // The read blocks; the messaging tasks keep running meanwhile.
     tokio::task::block_in_place(|| {
-        Confirm::with_theme(&ColorfulTheme::default())
-            .with_prompt("Accept this statement and send the join request?")
-            .default(false)
-            .interact_on(&term)
-            .ok()
+        loop {
+            term.write_str(&format!("{question} [Y/n/d = details] "))
+                .ok()?;
+            let key = term.read_char().ok()?.to_ascii_lowercase();
+            term.write_line(match key {
+                'y' | '\n' => "yes",
+                'n' => "no",
+                _ => "",
+            })
+            .ok()?;
+            match key {
+                'y' | '\n' => return Some(true),
+                'n' => return Some(false),
+                'd' => {
+                    for line in terms {
+                        term.write_line(line).ok()?;
+                    }
+                }
+                _ => {}
+            }
+        }
     })
 }
 
