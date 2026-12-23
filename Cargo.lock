@@ -594,9 +594,9 @@ dependencies = [
 
 [[package]]
 name = "affinidi-messaging-sdk"
-version = "0.59.3"
+version = "0.59.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "30ce6d2f14e3cbceeef91c5152305638d704f251f20068c74e021d3b7f8b2a04"
+checksum = "34c4a895e3591ce89f74b554723630dc87847c29767d0593df194488bf570447"
 dependencies = [
  "affinidi-crypto",
  "affinidi-did-authentication",
@@ -846,7 +846,7 @@ dependencies = [
  "affinidi-did-common",
  "affinidi-did-resolver-cache-sdk",
  "affinidi-messaging-didcomm",
- "affinidi-messaging-sdk 0.59.3",
+ "affinidi-messaging-sdk 0.59.4",
  "affinidi-secrets-resolver",
  "affinidi-tdk-common",
  "affinidi-tsp",
@@ -4203,7 +4203,7 @@ dependencies = [
  "ml-kem",
  "p256 0.14.0",
  "p384 0.14.0",
- "p521 0.14.1",
+ "p521",
  "rand_core 0.10.1",
  "sha2 0.11.3",
  "sha3",
@@ -6437,7 +6437,7 @@ dependencies = [
  "affinidi-did-web",
  "affinidi-messaging-core",
  "affinidi-messaging-delivery",
- "affinidi-messaging-sdk 0.59.3",
+ "affinidi-messaging-sdk 0.59.4",
  "affinidi-messaging-test-mediator",
  "affinidi-net-guard",
  "affinidi-status-list",
@@ -10247,7 +10247,7 @@ dependencies = [
  "affinidi-messaging-core",
  "affinidi-messaging-delivery",
  "affinidi-messaging-didcomm",
- "affinidi-messaging-sdk 0.59.3",
+ "affinidi-messaging-sdk 0.59.4",
  "affinidi-openid4vci",
  "affinidi-openid4vp",
  "affinidi-secrets-resolver",
@@ -10308,7 +10308,7 @@ dependencies = [
  "affinidi-messaging-core",
  "affinidi-messaging-delivery",
  "affinidi-messaging-didcomm",
- "affinidi-messaging-sdk 0.59.3",
+ "affinidi-messaging-sdk 0.59.4",
  "affinidi-messaging-test-mediator",
  "affinidi-openid4vci",
  "affinidi-openid4vp",
@@ -10463,7 +10463,7 @@ checksum = "8c1de0afb5155fda76404eb657b09924c9dd23a4afad7f5931c4b998b3373a88"
 dependencies = [
  "affinidi-did-resolver-cache-sdk",
  "affinidi-messaging-core",
- "affinidi-messaging-sdk 0.59.3",
+ "affinidi-messaging-sdk 0.59.4",
  "affinidi-messaging-test-mediator",
  "affinidi-tdk 0.61.0",
  "axum",
@@ -10536,7 +10536,7 @@ dependencies = [
  "affinidi-did-resolver-cache-sdk",
  "affinidi-messaging-core",
  "affinidi-messaging-delivery",
- "affinidi-messaging-sdk 0.59.3",
+ "affinidi-messaging-sdk 0.59.4",
  "affinidi-rate-limit",
  "affinidi-secrets-resolver",
  "affinidi-tdk 0.61.0",
