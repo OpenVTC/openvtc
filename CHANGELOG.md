@@ -31,6 +31,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A DIDComm message addressed to the profile's own mediator is sent to it directly; it was
+  wrapped in a forward the mediator refuses (`affinidi-messaging-sdk` 0.59.3).
+
 - A post-quantum peer whose `did:peer` carries both a DIDComm and a TSP key now resolves;
   it was refused as too long (`affinidi-did-resolver-cache-sdk` 0.11.5). (#685)
 
