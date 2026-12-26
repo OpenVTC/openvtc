@@ -45,7 +45,7 @@ jobs:
       # action runs with the workflow's token on every pull request. (v0.4.9 is
       # the release from which the composite action passes every input to its
       # run step through the environment instead of interpolating it into bash.)
-      - uses: OpenVTC/verifiable-git-infrastructure/.github/actions/verify-trust@b31b47d10dbed0881cb488b99af11e969e3929b3 # v0.44.0
+      - uses: OpenVTC/verifiable-git-infrastructure/.github/actions/verify-trust@61be40485c877a4cfb938b06426e691b0af55a9a # v0.46.0
         with:
           range: origin/${{ github.base_ref }}..HEAD
           registry-url: ${{ vars.TRUST_REGISTRY_URL }}
