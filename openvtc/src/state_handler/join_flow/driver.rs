@@ -575,7 +575,7 @@ impl JoinIo for LiveIo {
                             "Loaded invitation is for a different community — \
                              looking for one that matches…",
                         );
-                    } else if openvtc_core::join::invitation_is_expired(&vic, Utc::now()) {
+                    } else if openvtc_core::join::invitation_is_expired(&vic, SystemTime::now()) {
                         progress.say("Loaded invitation has expired — looking for a valid one…");
                     } else {
                         presentable = Some(vic);
@@ -609,9 +609,12 @@ impl JoinIo for LiveIo {
             // unusable — the VTC can't extract it and silently refers the join to
             // a moderator — so drop it and fall to an open request with a reason.
             if let Some(vic) = &presentable
-                && let Err(why) =
-                    openvtc_core::join::verify_invitation_credential(vic, &resolver, Utc::now())
-                        .await
+                && let Err(why) = openvtc_core::join::verify_invitation_credential(
+                    vic,
+                    &resolver,
+                    SystemTime::now(),
+                )
+                .await
             {
                 progress.say(format!(
                     "Resolved invitation is not usable ({why}) — submitting as an open request instead."
@@ -2510,8 +2513,11 @@ impl JoinDriver {
         };
         // Seeded into the persisted cache so the communities list shows it
         // without waiting for the background sweep.
-        ctx.config
-            .set_cached_agent_name(&launch.vtc_did, reached.display_name.clone(), Utc::now());
+        ctx.config.set_cached_agent_name(
+            &launch.vtc_did,
+            reached.display_name.clone(),
+            SystemTime::now(),
+        );
         ctx.state.join.display_name = reached.display_name.clone();
         launch.display_name = reached.display_name;
         launch.transports = reached.transports;
@@ -2951,7 +2957,7 @@ impl JoinDriver {
         let protocol = ctx.config.private.vetting.protocol_for(&vtc_did);
         let presentation = match ctx.config.private.vetting.application(&vtc_did, persona_id) {
             Some(application) if application.join_did == applicant_did => {
-                let statements = application.presentable_statements(Utc::now());
+                let statements = application.presentable_statements(SystemTime::now());
                 if !statements.is_empty() {
                     ctx.state.join.info(format!(
                         "Presenting {} vetting statement(s) to the community…",
@@ -3080,7 +3086,7 @@ impl JoinDriver {
             launch.context_id.clone(),
             persona_id,
             request_id,
-            Utc::now(),
+            SystemTime::now(),
             submit_transport,
         );
         let record = CommunityRecord {

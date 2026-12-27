@@ -3678,6 +3678,7 @@ async fn restore_kept(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::SystemTime;
 
     /// A config whose persona holds a Pending join to `vtc`.
     fn member_of(vtc: &str) -> openvtc_core::config::Config {
@@ -3695,7 +3696,7 @@ mod tests {
                 key_refs: vec![],
                 mediator_did: None,
                 origin_context_id: "openvtc".into(),
-                created_at: chrono::Utc::now(),
+                created_at: SystemTime::now(),
                 label: None,
             },
         );
@@ -3705,7 +3706,7 @@ mod tests {
             "openvtc/x".into(),
             pid,
             uuid::Uuid::new_v4(),
-            chrono::Utc::now(),
+            SystemTime::now(),
         ));
         config
     }
@@ -4066,7 +4067,7 @@ mod tests {
         config.set_cached_agent_name(
             DID,
             Some("webvh.storm.ws/@magic-depart".into()),
-            chrono::Utc::now(),
+            SystemTime::now(),
         );
 
         let line = format_lifecycle_log(
@@ -4119,7 +4120,7 @@ mod tests {
         const OTHER: &str = "did:webvh:QmScidZZZZZZZZZZZZZZZZZZZZZZZZ:example.com:alice-two";
 
         let mut config = crate::state_handler::dispatch_util::test_config();
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         config.set_cached_agent_name(PERSONA, Some("example.com/@alice".into()), now);
         config.set_cached_agent_name(OTHER, Some("example.com/@alice".into()), now);
 
@@ -4319,7 +4320,7 @@ mod tests {
         assert!(shown.chars().count() <= 30, "{shown}");
 
         // A verified agent name is now shown.
-        config.set_cached_agent_name(did, Some("example.com/@alice".into()), chrono::Utc::now());
+        config.set_cached_agent_name(did, Some("example.com/@alice".into()), SystemTime::now());
         assert_eq!(resolve_did_to_display(&config, did), "example.com/@alice");
 
         // A user alias on the same DID overrides the agent name.

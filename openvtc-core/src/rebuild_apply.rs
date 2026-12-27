@@ -30,8 +30,8 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::time::SystemTime;
 use tracing::warn;
 
 use crate::{
@@ -59,7 +59,8 @@ pub struct KeyCandidate {
     /// What the key is for, used to type the resulting `key_info` entry.
     pub key_type: KeyPurposeHint,
     /// When the VTA minted it.
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub created_at: SystemTime,
 }
 
 /// Which OpenVTC key slot a VTA key fills.
@@ -172,7 +173,7 @@ fn keys_for_did<'a>(did: &str, keys: &'a [KeyCandidate]) -> Vec<(String, &'a Key
 /// (D5: a rebuild into a profile that already has state must be diffed and
 /// confirmed, never applied silently).
 #[must_use]
-pub fn apply(plan: &RebuildPlan, keys: &[KeyCandidate], now: DateTime<Utc>) -> RebuiltAccount {
+pub fn apply(plan: &RebuildPlan, keys: &[KeyCandidate], now: SystemTime) -> RebuiltAccount {
     let mut account = Account {
         top_context_id: plan.top_context_id.clone(),
         ..Account::default()
@@ -346,7 +347,7 @@ mod tests {
             key_id: id.to_string(),
             label: label.map(str::to_string),
             key_type: purpose,
-            created_at: Utc::now(),
+            created_at: SystemTime::now(),
         }
     }
 
@@ -384,7 +385,7 @@ mod tests {
         let out = apply(
             &plan_with(vec![persona(ALICE)], vec![]),
             &keys_for(ALICE),
-            Utc::now(),
+            SystemTime::now(),
         );
 
         assert_eq!(out.account.personas.len(), 1);
@@ -411,7 +412,11 @@ mod tests {
             Some(&format!("{ALICE}#key-0")),
             KeyPurposeHint::Signing,
         )];
-        let out = apply(&plan_with(vec![persona(ALICE)], vec![]), &keys, Utc::now());
+        let out = apply(
+            &plan_with(vec![persona(ALICE)], vec![]),
+            &keys,
+            SystemTime::now(),
+        );
 
         let entry = out
             .key_info
@@ -432,7 +437,11 @@ mod tests {
             Some("some free text"),
             KeyPurposeHint::Signing,
         )];
-        let out = apply(&plan_with(vec![persona(ALICE)], vec![]), &keys, Utc::now());
+        let out = apply(
+            &plan_with(vec![persona(ALICE)], vec![]),
+            &keys,
+            SystemTime::now(),
+        );
 
         assert!(out.account.personas.is_empty());
         assert_eq!(out.skipped.len(), 1);
@@ -447,7 +456,11 @@ mod tests {
             None,
             KeyPurposeHint::Encryption,
         )];
-        let out = apply(&plan_with(vec![persona(ALICE)], vec![]), &keys, Utc::now());
+        let out = apply(
+            &plan_with(vec![persona(ALICE)], vec![]),
+            &keys,
+            SystemTime::now(),
+        );
         assert_eq!(out.skipped[0].reason, PersonaSkipReason::NoSigningKey);
     }
 
@@ -459,7 +472,7 @@ mod tests {
         let out = apply(
             &plan_with(vec![persona(ALICE), persona(BOB)], vec![]),
             &keys,
-            Utc::now(),
+            SystemTime::now(),
         );
 
         assert_eq!(out.account.personas.len(), 2);
@@ -490,7 +503,7 @@ mod tests {
                 }],
             ),
             &keys_for(ALICE),
-            Utc::now(),
+            SystemTime::now(),
         );
 
         let membership = out.account.memberships().next().expect("one membership");
@@ -525,7 +538,7 @@ mod tests {
             ),
             // No mappable keys, so Alice is skipped.
             &[key("opaque", None, KeyPurposeHint::Signing)],
-            Utc::now(),
+            SystemTime::now(),
         );
         assert!(out.account.personas.is_empty());
         assert_eq!(out.account.memberships().count(), 0);
@@ -555,7 +568,7 @@ mod tests {
                 ],
             ),
             &keys,
-            Utc::now(),
+            SystemTime::now(),
         );
         assert_eq!(out.account.memberships().count(), 2);
         assert_eq!(
@@ -579,14 +592,14 @@ mod tests {
                 }],
             ),
             &keys,
-            Utc::now(),
+            SystemTime::now(),
         );
         assert_eq!(out.summary(), "1 persona, 1 membership (1 persona skipped)");
     }
 
     #[test]
     fn an_empty_plan_produces_an_empty_account() {
-        let out = apply(&plan_with(vec![], vec![]), &[], Utc::now());
+        let out = apply(&plan_with(vec![], vec![]), &[], SystemTime::now());
         assert!(out.account.personas.is_empty());
         assert!(out.key_info.is_empty());
         assert!(out.skipped.is_empty());

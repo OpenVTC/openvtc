@@ -260,6 +260,8 @@ pub(crate) async fn persona_signer(
     Ok(PersonaSigner {
         did_key_id,
         vta_key_id: key_id.clone(),
+        // Asked of the VTA when the identity is set up (`with_key_owner`).
+        key_owner: None,
         verifying_key,
         context: persona_context(record, &config.account.top_context_id).to_string(),
         label: record
@@ -705,6 +707,15 @@ pub(crate) async fn set_up_identity(
     own_did: &str,
     repair: bool,
 ) -> Result<IdentitySetUp, String> {
+    // The key's owner, from the VTA, so did-git-sign names the key the way the
+    // VTA finds it (VTI-B084). Without a session it stays unknown: a stored
+    // identity is used as it is, and a new grant needs the session anyway.
+    let signer = &match client {
+        Some(client) => git_signing::with_key_owner(client, signer)
+            .await
+            .map_err(|e| e.to_string())?,
+        None => signer.clone(),
+    };
     let did = signer.did_key_id.clone();
     let status: IdentityStatus = blocking({
         let did = did.clone();
@@ -723,6 +734,18 @@ pub(crate) async fn set_up_identity(
                 Ok(()) => proven = true,
                 Err(e) => tracing::info!("did-git-sign's credential no longer works: {e}"),
             }
+        }
+    }
+    if status.ready() {
+        // An identity set up before owner namespaces names the key bare.
+        let recorded = blocking({
+            let signer = signer.clone();
+            move || git_signing::record_key_owner(&signer)
+        })
+        .await?
+        .map_err(|e| e.to_string())?;
+        if recorded {
+            tracing::info!(did = %did, "recorded the signing key's owner for did-git-sign");
         }
     }
     if proven {
@@ -1782,6 +1805,7 @@ mod tests {
             signer: Some(Ok(PersonaSigner {
                 did_key_id: "did:webvh:me#key-0".into(),
                 vta_key_id: "k".into(),
+                key_owner: None,
                 verifying_key: [0; 32],
                 context: "openvtc/me".into(),
                 label: "Me".into(),

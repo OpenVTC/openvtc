@@ -14,7 +14,6 @@
 
 use std::collections::HashMap;
 
-use chrono::Utc;
 use openvtc_core::config::KeyTypes;
 use openvtc_core::config::account::{
     Account, CommunityRecord, DecisionEvidence, KeyRef, PersonaId, PersonaRecord,
@@ -22,6 +21,7 @@ use openvtc_core::config::account::{
 use openvtc_core::config::protected_config::ProtectedConfig;
 use openvtc_core::config::secured_config::KeyInfoConfig;
 use openvtc_core::vta_sync::{SyncParts, SyncReport, SyncState, sync_at_load};
+use std::time::SystemTime;
 use uuid::Uuid;
 use vta_sdk::client::{ClientIdentity, CreateContextRequest, VtaClient};
 use vta_sdk::provision_client::EphemeralSetupKey;
@@ -95,11 +95,11 @@ async fn an_archive_on_one_device_is_there_when_another_opens() {
         key_refs: vec![KeyRef {
             key_id: "key-alice".to_string(),
             purpose: KeyTypes::PersonaSigning,
-            created_at: Utc::now(),
+            created_at: SystemTime::now(),
         }],
         mediator_did: None,
         origin_context_id: CTX.to_string(),
-        created_at: Utc::now(),
+        created_at: SystemTime::now(),
         label: Some("alice".to_string()),
     };
     let mut membership = CommunityRecord::new_pending(
@@ -108,7 +108,7 @@ async fn an_archive_on_one_device_is_there_when_another_opens() {
         format!("{CTX}/example"),
         persona.persona_id,
         Uuid::new_v4(),
-        Utc::now(),
+        SystemTime::now(),
     );
     membership.reject(DecisionEvidence::default());
     let persona_id = persona.persona_id;

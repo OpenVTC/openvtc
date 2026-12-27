@@ -21,6 +21,7 @@ use ratatui::{
     style::{Style, Stylize},
     text::{Line, Span},
 };
+use std::time::SystemTime;
 
 /// Width for identifier rows in the expanded detail block. Generous, because a
 /// DID shown here is what you copy when diagnosing — truncating it would defeat
@@ -496,7 +497,7 @@ fn push_device_grants(lines: &mut Vec<Line<'static>>, listing: Option<&GrantList
             Span::styled(v, style),
         ])
     };
-    let now = chrono::Utc::now();
+    let now = SystemTime::now();
     match listing {
         None => lines.push(row(
             "Devices:",
@@ -632,7 +633,7 @@ fn render_device_access(
     lines.push(Line::from("   communities. Every grant expires.").style(dim));
     lines.push(Line::from(""));
 
-    let now = chrono::Utc::now();
+    let now = SystemTime::now();
     let grants = listing.map_or(&[][..], GrantListing::grants);
     match listing {
         None | Some(GrantListing::Loading) => {
@@ -859,7 +860,7 @@ fn push_personhood_challenge(lines: &mut Vec<Line<'static>>, state: &Communities
         return;
     };
 
-    if challenge.is_live(chrono::Utc::now()) {
+    if challenge.is_live(SystemTime::now()) {
         lines.push(
             Line::from(format!(
                 " Personhood challenge from {}",
@@ -967,7 +968,7 @@ pub(crate) fn bindings(state: &CommunitiesState) -> Vec<keymap::Binding> {
     if state
         .personhood_challenge
         .as_ref()
-        .is_some_and(|c| c.is_live(chrono::Utc::now()))
+        .is_some_and(|c| c.is_live(SystemTime::now()))
     {
         hints.push(k("P", "assert personhood"));
     }
@@ -1027,6 +1028,7 @@ mod key_hint_tests {
     use super::*;
     use crate::state_handler::main_page::content::{CommunitySummary, DecisionSummary};
     use std::sync::Arc;
+    use std::time::SystemTime;
 
     fn row(is_active: bool, is_inactive: bool, is_pending: bool) -> CommunitySummary {
         CommunitySummary {
@@ -1166,7 +1168,10 @@ mod key_hint_tests {
             persona: PersonaId(uuid::Uuid::nil()),
             challenge_id: uuid::Uuid::nil(),
             match_code: "5CY1-GZEE".to_string(),
-            expires_at: chrono::Utc::now() + chrono::Duration::minutes(expires_in_minutes),
+            expires_at: affinidi_time::from_unix_seconds(
+                affinidi_time::unix_seconds(SystemTime::now()) + expires_in_minutes * 60,
+            )
+            .unwrap(),
         }
     }
 

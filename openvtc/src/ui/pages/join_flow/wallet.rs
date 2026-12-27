@@ -158,7 +158,7 @@ fn content(wallet: &WalletStep, width: usize, height: usize) -> (Vec<Line<'stati
             });
             lines.push(dim(format!(
                 "The session lapses at {}.",
-                expires_at.format("%H:%M UTC")
+                openvtc_core::time_fmt::time_utc(expires_at)
             )));
             (lines, "Esc stop waiting")
         }
@@ -168,6 +168,7 @@ fn content(wallet: &WalletStep, width: usize, height: usize) -> (Vec<Line<'stati
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::SystemTime;
 
     fn step(phase: WalletPhase) -> WalletStep {
         WalletStep {
@@ -214,7 +215,7 @@ mod tests {
         let uri = "swiyu-verify://?client_id=decentralized_identifier%3Adid%3Aexample&request_uri=https%3A%2F%2Fvtc.example%2Fv1%2Foid4vp%2Frequest%2Fabc";
         let phase = |retrieved| WalletPhase::Scan {
             wallet_uri: uri.into(),
-            expires_at: chrono::Utc::now(),
+            expires_at: SystemTime::now(),
             retrieved,
         };
         let text = joined(&content(&step(phase(false)), 120, 60).0);

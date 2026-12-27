@@ -443,6 +443,7 @@ mod context_choice_tests {
     use super::*;
     use crate::state_handler::dispatch_util::test_config;
     use openvtc_core::config::account::PersonaRecord;
+    use std::time::SystemTime;
 
     fn config_with_work_context() -> Config {
         let mut config = test_config();
@@ -459,7 +460,7 @@ mod context_choice_tests {
                 key_refs: vec![],
                 mediator_did: None,
                 origin_context_id: "openvtc/work".into(),
-                created_at: chrono::Utc::now(),
+                created_at: SystemTime::now(),
                 label: Some("Work".into()),
             },
         );

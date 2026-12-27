@@ -12,6 +12,7 @@
 //! account saved, since the mediator does not deliver it twice.
 
 use std::time::Duration;
+use std::time::SystemTime;
 
 use anyhow::{Result, anyhow, bail};
 use clap::{Arg, ArgMatches, Command};
@@ -501,7 +502,7 @@ async fn take_reply(
         &message.typ,
         tdk.did_resolver(),
         &openvtc_core::operational::SeenDocuments::default(),
-        chrono::Utc::now(),
+        SystemTime::now(),
     )
     .await
     {

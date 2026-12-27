@@ -318,6 +318,7 @@ mod tests {
     use openvtc_core::identity::IdentityContext;
     use secrecy::{SecretBox, SecretString};
     use std::sync::Arc;
+    use std::time::SystemTime;
 
     const LEGIT_URL: &str = "https://legit-vta.affinidi.example";
     const LEGIT_DID: &str = "did:webvh:legit-vta.example";
@@ -373,7 +374,7 @@ mod tests {
                 key_refs: vec![],
                 mediator_did: Some(PERSISTED_MEDIATOR.to_string()),
                 origin_context_id: "openvtc/alice".into(),
-                created_at: chrono::Utc::now(),
+                created_at: SystemTime::now(),
                 label: None,
             },
         );

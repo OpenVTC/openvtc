@@ -11,7 +11,6 @@ use std::time::Duration;
 use affinidi_tdk::TDK;
 use affinidi_tdk::didcomm::Message;
 use anyhow::{Context, Result, anyhow, bail};
-use chrono::Utc;
 use clap::{Arg, ArgMatches, Command};
 use openvtc_core::config::{
     Config, PeerTransports, PersonaDIDKeys,
@@ -25,6 +24,7 @@ use openvtc_core::pending_replies::PendingReplies;
 use openvtc_core::vetting::disclosure::{Describe, DirectoryStatement};
 use openvtc_core::vetting::protocol::JoinProtocol;
 use serde_json::Value;
+use std::time::SystemTime;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tracing::{debug, warn};
 use vta_sdk::client::VtaClient;
@@ -436,7 +436,7 @@ impl Job<'_> {
         let vtc_did = self.vtc_did;
         let display_name =
             openvtc_core::agent_name::resolve_verified_name(self.tdk.did_resolver(), vtc_did).await;
-        config.set_cached_agent_name(vtc_did, display_name.clone(), Utc::now());
+        config.set_cached_agent_name(vtc_did, display_name.clone(), SystemTime::now());
 
         let context_id = self
             .prepare_context(config, persona_id, display_name.as_deref())
@@ -456,7 +456,7 @@ impl Job<'_> {
             context_id,
             persona_id,
             request_id,
-            Utc::now(),
+            SystemTime::now(),
             submit_transport,
         );
         record.directory_statement_digest = directory_statement_digest;
@@ -557,7 +557,7 @@ impl Job<'_> {
             if !openvtc_core::join::invitation_matches_community(vic, vtc_did) {
                 bail!("the invitation was issued by another community, not {vtc_did}");
             }
-            if openvtc_core::join::invitation_is_expired(vic, Utc::now()) {
+            if openvtc_core::join::invitation_is_expired(vic, SystemTime::now()) {
                 bail!("the invitation has expired");
             }
             let subject = openvtc_core::join::invitation_subject(vic)
@@ -597,7 +597,7 @@ impl Job<'_> {
                 bail!("this community hides its vetters; join from the TUI to build the proof")
             }
             Some(application) => {
-                let statements = application.presentable_statements(Utc::now());
+                let statements = application.presentable_statements(SystemTime::now());
                 if !statements.is_empty() {
                     progress(format!(
                         "presenting {} vetting statement(s)",
@@ -705,7 +705,7 @@ impl Job<'_> {
                 _ = poll.tick() => {
                     let due: Vec<_> = config
                         .account
-                        .pollable_pending(Utc::now())
+                        .pollable_pending(SystemTime::now())
                         .into_iter()
                         .filter(|p| p.vtc_did == vtc_did && p.persona_ref == persona_id)
                         .collect();

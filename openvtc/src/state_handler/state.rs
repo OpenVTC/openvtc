@@ -225,7 +225,7 @@ impl LoadingProgress {
     /// should advance to (the caller bumps `tip_index`).
     pub fn begin(&mut self, loading: &mut Vec<LoadingTask>, major: &str, sub: &str) {
         let now = std::time::Instant::now();
-        let clock = chrono::Local::now().format("%H:%M:%S").to_string();
+        let clock = openvtc_core::time_fmt::local_clock();
 
         // Finalise the previous running sub-step.
         if let Some(start) = self.step_start
@@ -419,15 +419,15 @@ pub enum MediatorStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Utc;
     use openvtc_core::config::account::{Account, CommunityRecord, PersonaId};
+    use std::time::SystemTime;
     use uuid::Uuid;
 
     #[test]
     fn reconcile_defaults_to_active_then_clears_when_it_leaves() {
         let mut account = Account::default();
         let pid = PersonaId::new();
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut active = CommunityRecord::new_pending(
             "did:web:vtc-a".into(),
             None,

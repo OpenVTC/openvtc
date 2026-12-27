@@ -16,7 +16,7 @@
 use std::time::Duration;
 
 use affinidi_tdk::TDK;
-use chrono::Utc;
+use std::time::SystemTime;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
@@ -136,7 +136,7 @@ pub fn learn_fetched(config: &mut Config, vtc_did: &str, fetched: OverHttp) {
             },
         document,
     } = fetched;
-    let now = Utc::now();
+    let now = SystemTime::now();
     let before = config.private.vetting.vetter_mode(vtc_did).mode();
     config
         .private
@@ -249,7 +249,7 @@ pub fn pending_record(
     sub_context_id: String,
     persona_id: PersonaId,
     request_id: uuid::Uuid,
-    now: chrono::DateTime<Utc>,
+    now: SystemTime,
     submit_transport: crate::didcomm::MessagingTransport,
 ) -> CommunityRecord {
     let mut record = CommunityRecord::new_pending(

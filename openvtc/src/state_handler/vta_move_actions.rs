@@ -108,7 +108,7 @@ pub(crate) fn note_move_in_progress(state: &mut State, profile: &str, config: &C
         fill_identity(&mut state.vta_move, config);
         state.vta_move.log.push(Ok(format!(
             "A move of your VTA is in progress (backup taken {}).",
-            record.exported_at.format("%Y-%m-%d %H:%M UTC")
+            openvtc_core::time_fmt::date_time_utc(record.exported_at)
         )));
         state.vta_move.record = Some(record);
     }

@@ -2,6 +2,7 @@
 
 use openvtc_core::relationships::{Relationship, RelationshipState, Relationships};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 fn make_relationship(
     task_id: &str,
@@ -15,7 +16,7 @@ fn make_relationship(
         our_did: Arc::new(our_did.to_string()),
         remote_did: Arc::new(remote_did.to_string()),
         remote_p_did: Arc::new(remote_p_did.to_string()),
-        created: chrono::Utc::now(),
+        created: SystemTime::now(),
         state,
         our_persona: None,
         needs_reestablishment: false,

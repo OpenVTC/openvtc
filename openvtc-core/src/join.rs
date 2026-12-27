@@ -19,8 +19,8 @@ use std::sync::Arc;
 
 use affinidi_tdk::messaging::{ATM, profiles::ATMProfile};
 use affinidi_tdk::secrets_resolver::secrets::Secret;
-use chrono::{DateTime, Utc};
 use serde_json::Value;
+use std::time::SystemTime;
 use uuid::Uuid;
 use vta_sdk::protocols::join_requests::{
     JOIN_REQUEST_STATUS_TYPE, JoinRequestStatusBody, JoinRequestSubmitBody,
@@ -628,11 +628,11 @@ pub fn invitation_matches_community(vic: &Value, vtc_did: &str) -> bool {
 /// no `validUntil` is treated as non-expiring here (the VTC re-checks validity at
 /// submit). A malformed `validUntil` is treated as expired (fail closed) so a
 /// broken credential is never presented.
-pub fn invitation_is_expired(vic: &Value, now: DateTime<Utc>) -> bool {
+pub fn invitation_is_expired(vic: &Value, now: SystemTime) -> bool {
     match vic.get("validUntil").and_then(Value::as_str) {
         None => false,
-        Some(s) => match DateTime::parse_from_rfc3339(s) {
-            Ok(t) => t.with_timezone(&Utc) <= now,
+        Some(s) => match affinidi_time::parse_rfc3339(s) {
+            Ok(t) => t <= now,
             Err(_) => true,
         },
     }
@@ -795,7 +795,7 @@ pub fn validate_invitation_credential(vic: &Value) -> Result<(), String> {
 pub async fn verify_invitation_credential(
     vic: &Value,
     resolver: &affinidi_did_resolver_cache_sdk::DIDCacheClient,
-    now: chrono::DateTime<chrono::Utc>,
+    now: SystemTime,
 ) -> Result<(), String> {
     validate_invitation_credential(vic)?;
     let issuer = invitation_issuer(vic)
@@ -1332,7 +1332,7 @@ mod tests {
             "statusListIndex": "3",
             "statusListCredential": "https://127.0.0.1:1/status",
         });
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
 
         // The fixture's placeholder proof is not a proof.
         let err = verify_invitation_credential(&vic, &resolver, now)
@@ -1522,7 +1522,7 @@ mod tests {
 
     #[test]
     fn expiry_uses_valid_until_and_fails_closed() {
-        let now = "2026-06-21T00:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        let now = affinidi_time::parse_rfc3339("2026-06-21T00:00:00Z").unwrap();
         // No validUntil → never expired.
         assert!(!invitation_is_expired(&sample_vic(), now));
         // Future window → not expired.

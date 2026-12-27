@@ -18,6 +18,7 @@ use pgp::{
     types::{DecryptionKey, EncryptionKey, EskType, Password, PkeskBytes},
 };
 use rand::{Rng, rngs::OsRng};
+use rand_pgp::{rand_core::UnwrapErr, rngs::SysRng};
 use secrecy::SecretString;
 use std::io::BufReader;
 use tracing::{info, warn};
@@ -70,7 +71,7 @@ pub fn token_encrypt(
     // Get the public_key from the hardware token
     let pk = cs.public_key();
     let esk = pk
-        .encrypt(OsRng, &seed_augmented, EskType::V6)
+        .encrypt(&mut UnwrapErr(SysRng), &seed_augmented, EskType::V6)
         .map_err(|e| OpenVTCError::Encrypt(format!("Couldn't encrypt config data: {e}")))?;
 
     // Encrypt the data payload using AES-GCM with the seed

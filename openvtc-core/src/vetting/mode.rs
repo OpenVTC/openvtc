@@ -18,9 +18,9 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::time::{Duration, SystemTime};
 
 use super::book::VettingBook;
 use super::hidden::{HiddenParams, Mode};
@@ -28,16 +28,16 @@ use super::queries::QueryKind;
 
 /// How long a reading of a community's mode is taken as current. Past this the desk says how
 /// old it is, and opening the desk or waiting on it reads it again.
-pub const MODE_TTL: Duration = Duration::minutes(10);
+pub const MODE_TTL: Duration = Duration::from_mins(10);
 
 /// The soonest a mode the client is only *showing* is asked for again after the last ask,
 /// answered or not — so a community that does not answer is not asked every few seconds while
 /// the desk is open (R1.4). A ticket always asks; it does not wait on this.
-pub const MODE_REASK_AFTER: Duration = Duration::minutes(2);
+pub const MODE_REASK_AFTER: Duration = Duration::from_mins(2);
 
 /// The least time between two re-reads of one community's manifest that are not a ticket's own
 /// ([`VettingBook::manifest_recently_asked`]).
-pub const MANIFEST_MIN_GAP: Duration = Duration::seconds(30);
+pub const MANIFEST_MIN_GAP: Duration = Duration::from_secs(30);
 
 /// How a community's vetters vet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,7 +67,8 @@ pub struct ModeRead {
     /// What it said.
     pub mode: VetterMode,
     /// When its manifest was read.
-    pub read_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub read_at: SystemTime,
 }
 
 /// Why the last attempt to read a community's mode failed. Each is a different next step
@@ -95,7 +96,7 @@ impl ModeFailure {
             ),
             ModeFailure::Unanswered => format!(
                 "no answer within {} seconds — its service may be offline or slow",
-                super::queries::QUERY_TIMEOUT.num_seconds()
+                super::queries::QUERY_TIMEOUT.as_secs()
             ),
             ModeFailure::Refused(code) => format!("it refused to say ({code})"),
             ModeFailure::Unreadable(detail) => format!(
@@ -110,9 +111,9 @@ impl ModeFailure {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModeCheck {
     /// When we last asked.
-    pub asked_at: Option<DateTime<Utc>>,
+    pub asked_at: Option<SystemTime>,
     /// The last failure, and when, until an answer arrives.
-    pub failed: Option<(ModeFailure, DateTime<Utc>)>,
+    pub failed: Option<(ModeFailure, SystemTime)>,
 }
 
 /// What this client knows of a community's mode: the last reading, and the last failure.
@@ -121,7 +122,7 @@ pub struct ModeReading {
     /// The last mode read, and when. `None` when it has never been read.
     pub read: Option<ModeRead>,
     /// The last attempt to read it failed, and when — kept only until an answer arrives.
-    pub failed: Option<(ModeFailure, DateTime<Utc>)>,
+    pub failed: Option<(ModeFailure, SystemTime)>,
     /// [`Self::read`] is inferred from what an older manifest left behind rather than recorded
     /// as a reading. Good enough to show; never enough to decide on ([`Self::read_since`]).
     pub inferred: bool,
@@ -136,13 +137,14 @@ impl ModeReading {
 
     /// Whether the reading is older than [`MODE_TTL`], or there is none.
     #[must_use]
-    pub fn is_stale(&self, now: DateTime<Utc>) -> bool {
-        self.read.is_none_or(|r| now - r.read_at > MODE_TTL)
+    pub fn is_stale(&self, now: SystemTime) -> bool {
+        self.read
+            .is_none_or(|r| crate::time_fmt::since(now, r.read_at) > MODE_TTL)
     }
 
     /// The mode, if it was read at or after `since` — the only answer a decision may use.
     #[must_use]
-    pub fn read_since(&self, since: DateTime<Utc>) -> Option<VetterMode> {
+    pub fn read_since(&self, since: SystemTime) -> Option<VetterMode> {
         self.read
             .filter(|r| !self.inferred && r.read_at >= since)
             .map(|r| r.mode)
@@ -150,7 +152,7 @@ impl ModeReading {
 
     /// The failure, if one happened at or after `since`.
     #[must_use]
-    pub fn failed_since(&self, since: DateTime<Utc>) -> Option<&ModeFailure> {
+    pub fn failed_since(&self, since: SystemTime) -> Option<&ModeFailure> {
         self.failed
             .as_ref()
             .filter(|(_, at)| *at >= since)
@@ -159,9 +161,13 @@ impl ModeReading {
 
     /// The last reading in words, with its age: "PCS ZKP, read 3 min ago", or "never read".
     #[must_use]
-    pub fn last_known_words(&self, now: DateTime<Utc>) -> String {
+    pub fn last_known_words(&self, now: SystemTime) -> String {
         match self.read {
-            Some(r) => format!("{}, read {}", r.mode.words(), age_words(now - r.read_at)),
+            Some(r) => format!(
+                "{}, read {}",
+                r.mode.words(),
+                age_words(crate::time_fmt::since(now, r.read_at))
+            ),
             None => "never read".to_string(),
         }
     }
@@ -170,14 +176,14 @@ impl ModeReading {
 /// An age in words: "just now", "4 min ago", "3 h ago", "2 days ago".
 #[must_use]
 pub fn age_words(age: Duration) -> String {
-    if age < Duration::minutes(1) {
+    if age < Duration::from_mins(1) {
         "just now".to_string()
-    } else if age < Duration::hours(1) {
-        format!("{} min ago", age.num_minutes())
-    } else if age < Duration::days(2) {
-        format!("{} h ago", age.num_hours())
+    } else if age < Duration::from_hours(1) {
+        format!("{} min ago", crate::time_fmt::whole_minutes(age))
+    } else if age < crate::time_fmt::days(2) {
+        format!("{} h ago", crate::time_fmt::whole_hours(age))
     } else {
-        format!("{} days ago", age.num_days())
+        format!("{} days ago", crate::time_fmt::whole_days(age))
     }
 }
 
@@ -191,7 +197,7 @@ pub struct ModeSwitch {
     /// What it says now.
     pub to: VetterMode,
     /// When the new reading arrived.
-    pub at: DateTime<Utc>,
+    pub at: SystemTime,
 }
 
 impl ModeSwitch {
@@ -215,12 +221,15 @@ const MAX_MODE_SWITCHES: usize = 16;
 /// the soonest the next *monthly* label can start, not a promise that it will. `None` for a
 /// period that is not `YYYY-MM`.
 #[must_use]
-pub fn next_monthly_label(period: &str) -> Option<(String, NaiveDate)> {
+pub fn next_monthly_label(period: &str) -> Option<(String, time::Date)> {
     let (y, m) = period.split_once('-')?;
-    let (y, m): (i32, u32) = (y.parse().ok()?, m.parse().ok()?);
-    let first = NaiveDate::from_ymd_opt(y, m, 1)?;
-    let next = first.checked_add_months(chrono::Months::new(1))?;
-    Some((format!("{:04}-{:02}", next.year(), next.month()), next))
+    let (y, m): (i32, u8) = (y.parse().ok()?, m.parse().ok()?);
+    let first = crate::time_fmt::ymd(y, m, 1)?;
+    let next = crate::time_fmt::first_of_next_month(first)?;
+    Some((
+        format!("{:04}-{:02}", next.year(), u8::from(next.month())),
+        next,
+    ))
 }
 
 /// What a manifest payload says about the mode, read from its criteria **as received**
@@ -307,7 +316,7 @@ impl VettingBook {
         community: &str,
         raw: &Value,
         before: Option<VetterMode>,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> bool {
         let (mode, params) = match read_payload(raw) {
             Ok(read) => read,
@@ -376,7 +385,7 @@ impl VettingBook {
     }
 
     /// We asked `community` for its manifest at `now`.
-    pub fn mode_asked(&mut self, community: &str, now: DateTime<Utc>) {
+    pub fn mode_asked(&mut self, community: &str, now: SystemTime) {
         self.mode_checks
             .entry(community.to_string())
             .or_default()
@@ -390,7 +399,7 @@ impl VettingBook {
     /// the next one back. At start-up the persona's listener comes up a second or two after the
     /// first question is tried, and counting that attempt as asked kept the desk on "could not
     /// read how it vets now" for minutes after the connection was fine.
-    pub fn mode_failed(&mut self, community: &str, failure: ModeFailure, now: DateTime<Utc>) {
+    pub fn mode_failed(&mut self, community: &str, failure: ModeFailure, now: SystemTime) {
         let check = self.mode_checks.entry(community.to_string()).or_default();
         if matches!(failure, ModeFailure::Unsent(_)) {
             check.asked_at = None;
@@ -420,14 +429,14 @@ impl VettingBook {
     /// [`MODE_TTL`], nothing is asking already, and the last ask is at least
     /// [`MODE_REASK_AFTER`] old.
     #[must_use]
-    pub fn mode_refresh_due(&self, community: &str, now: DateTime<Utc>) -> bool {
+    pub fn mode_refresh_due(&self, community: &str, now: SystemTime) -> bool {
         self.vetter_mode(community).is_stale(now)
             && self.waiting_on(community, QueryKind::Manifest).is_none()
             && self
                 .mode_checks
                 .get(community)
                 .and_then(|c| c.asked_at)
-                .is_none_or(|at| now - at >= MODE_REASK_AFTER)
+                .is_none_or(|at| crate::time_fmt::since(now, at) >= MODE_REASK_AFTER)
     }
 
     /// Whether `community`'s manifest was asked for, or arrived, within [`MANIFEST_MIN_GAP`],
@@ -436,8 +445,8 @@ impl VettingBook {
     /// chain of passes each due another, otherwise asked several times in seconds. A ticket's
     /// own read does not — it must be answered after it was asked.
     #[must_use]
-    pub fn manifest_recently_asked(&self, community: &str, now: DateTime<Utc>) -> bool {
-        let recent = |at: DateTime<Utc>| now - at < MANIFEST_MIN_GAP;
+    pub fn manifest_recently_asked(&self, community: &str, now: SystemTime) -> bool {
+        let recent = |at: SystemTime| crate::time_fmt::since(now, at) < MANIFEST_MIN_GAP;
         self.waiting_on(community, QueryKind::Manifest).is_some()
             || self
                 .mode_checks
@@ -499,7 +508,7 @@ mod tests {
         json!({ "criteria": [ { "id": "c1", "vetting": vetting } ] })
     }
 
-    fn book_knowing(community: &str, now: DateTime<Utc>) -> VettingBook {
+    fn book_knowing(community: &str, now: SystemTime) -> VettingBook {
         let mut book = VettingBook::default();
         book.communities.push(super::super::book::KnownCommunity {
             community: community.into(),
@@ -519,8 +528,8 @@ mod tests {
 
     #[test]
     fn a_fresh_reading_replaces_a_stale_one() {
-        let then = Utc::now() - Duration::hours(5);
-        let now = Utc::now();
+        let then = SystemTime::now() - Duration::from_hours(5);
+        let now = SystemTime::now();
         let mut book = book_knowing(VTC, then);
         book.learn_mode(VTC, &manifest(true), None, then);
         assert_eq!(book.vetter_mode(VTC).mode(), Some(VetterMode::PcsZkp));
@@ -548,7 +557,7 @@ mod tests {
 
     #[test]
     fn an_engine_alone_is_not_pcs_mode() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut book = book_knowing(VTC, now);
         book.learn_mode(VTC, &manifest(false), None, now);
         // Nothing about engines enters the reading: it is what the community publishes now.
@@ -557,8 +566,8 @@ mod tests {
 
     #[test]
     fn a_failure_is_kept_beside_the_last_reading_not_instead_of_it() {
-        let then = Utc::now() - Duration::hours(1);
-        let now = Utc::now();
+        let then = SystemTime::now() - Duration::from_hours(1);
+        let now = SystemTime::now();
         let mut book = book_knowing(VTC, then);
         book.learn_mode(VTC, &manifest(true), None, then);
         book.mode_failed(VTC, ModeFailure::Unanswered, now);
@@ -584,8 +593,8 @@ mod tests {
     /// back, and the listener connecting clears it and asks again at once.
     #[test]
     fn an_unsent_question_is_not_an_ask_and_a_connect_asks_again() {
-        let now = Utc::now();
-        let mut book = book_knowing(VTC, now - chrono::Duration::hours(1));
+        let now = SystemTime::now();
+        let mut book = book_knowing(VTC, now - Duration::from_hours(1));
         book.mode_asked(VTC, now);
         book.mode_failed(
             VTC,
@@ -615,7 +624,7 @@ mod tests {
 
     #[test]
     fn an_unreadable_manifest_is_a_failure_not_a_mode() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut book = book_knowing(VTC, now);
         let raw = json!({ "criteria": [ { "id": "c1", "vetting": {
             "extCritical": ["https://example.org/unknown"], "ext": {}
@@ -650,10 +659,7 @@ mod tests {
     fn the_next_monthly_label_rolls_over_the_year() {
         assert_eq!(
             next_monthly_label("2026-10"),
-            Some((
-                "2026-11".into(),
-                NaiveDate::from_ymd_opt(2026, 11, 1).unwrap()
-            ))
+            Some(("2026-11".into(), crate::time_fmt::ymd(2026, 11, 1).unwrap()))
         );
         assert_eq!(
             next_monthly_label("2026-12").map(|(l, _)| l),
@@ -664,11 +670,11 @@ mod tests {
 
     #[test]
     fn a_shown_mode_is_not_asked_for_again_too_soon() {
-        let now = Utc::now();
-        let mut book = book_knowing(VTC, now - Duration::hours(2));
+        let now = SystemTime::now();
+        let mut book = book_knowing(VTC, now - Duration::from_hours(2));
         assert!(book.mode_refresh_due(VTC, now));
         book.mode_asked(VTC, now);
-        assert!(!book.mode_refresh_due(VTC, now + Duration::seconds(30)));
+        assert!(!book.mode_refresh_due(VTC, now + Duration::from_secs(30)));
         assert!(book.mode_refresh_due(VTC, now + MODE_REASK_AFTER));
     }
 }

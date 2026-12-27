@@ -17,8 +17,8 @@ use std::sync::Arc;
 use affinidi_tdk::didcomm::Message;
 use affinidi_tdk::messaging::ATM;
 use affinidi_tdk::messaging::profiles::ATMProfile;
-use chrono::Utc;
 use serde_json::Value;
+use std::time::SystemTime;
 
 use crate::errors::OpenVTCError;
 
@@ -65,7 +65,7 @@ pub fn didcomm_request(
     member_did: &str,
     vtc_did: &str,
 ) -> Message {
-    let now = Utc::now().timestamp().max(0) as u64;
+    let now = affinidi_time::unix_seconds(SystemTime::now()).max(0) as u64;
     Message::build(
         document_id,
         crate::capabilities::TRUST_TASK_ENVELOPE_TYPE.to_string(),

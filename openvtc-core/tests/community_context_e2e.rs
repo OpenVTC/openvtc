@@ -10,7 +10,6 @@
 //! `#[ignore]`'d like the other MockVta suites: spinning up the VTA is slow.
 //! CI's coverage job runs them via `--include-ignored`.
 
-use chrono::{Duration, Utc};
 use openvtc_core::community_access::{
     Revoked, grant_device, list_device_grants, revoke_device_grant,
 };
@@ -19,6 +18,7 @@ use openvtc_core::config::community_context::{
     ContextDeletion, PersonaTakenAlong, delete_community_context, delete_context, ensure_context,
     preview_context_deletion,
 };
+use std::time::SystemTime;
 use vta_sdk::client::{ClientIdentity, CreateContextRequest, CreateDidWebvhRequest, VtaClient};
 use vta_sdk::error::VtaError;
 use vta_sdk::protocols::did_management::create::WebvhPathMode;
@@ -68,7 +68,7 @@ async fn a_community_context_grants_devices_and_is_deleted_with_its_subtree() {
 
     // A device is granted `application` in the community's context, with an expiry.
     let device = EphemeralSetupKey::generate().expect("generate device key");
-    let expires = Utc::now() + Duration::days(7);
+    let expires = SystemTime::now() + openvtc_core::time_fmt::days(7);
     let grant = grant_device(
         &client,
         TOP,
@@ -83,8 +83,8 @@ async fn a_community_context_grants_devices_and_is_deleted_with_its_subtree() {
     assert_eq!(grant.contexts, [ACME]);
     assert!(grant.elsewhere.is_empty());
     assert_eq!(
-        grant.expires_at.map(|at| at.timestamp()),
-        Some(expires.timestamp()),
+        grant.expires_at.map(affinidi_time::unix_seconds),
+        Some(affinidi_time::unix_seconds(expires)),
         "the expiry the VTA recorded is the one asked for"
     );
 

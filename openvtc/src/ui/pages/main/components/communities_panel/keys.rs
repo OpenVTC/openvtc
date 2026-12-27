@@ -14,6 +14,7 @@ use crate::ui::pages::main::components::{
 };
 use crate::ui::pages::main::grant_form_text;
 use crossterm::event::{KeyCode, KeyEvent};
+use std::time::SystemTime;
 
 impl MainPage {
     /// Communities overview keys (R-A-5 Stage 4): `n` starts the join flow
@@ -294,7 +295,7 @@ impl MainPage {
                 if comms
                     .personhood_challenge
                     .as_ref()
-                    .is_some_and(|c| c.is_live(chrono::Utc::now())) =>
+                    .is_some_and(|c| c.is_live(SystemTime::now())) =>
             {
                 // Asks first: the witness credentials to present are chosen in a picker
                 // that opens with none chosen.

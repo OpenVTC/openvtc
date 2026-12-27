@@ -758,6 +758,7 @@ mod tests {
         errors::{OpenVTCError, SecureStoreFault},
     };
     use ratatui::{Terminal, backend::TestBackend};
+    use std::time::SystemTime;
     use tokio::sync::mpsc::unbounded_channel;
 
     /// The failure the user reported: config file present, credential gone.
@@ -955,7 +956,7 @@ mod tests {
                     persona_id,
                     did: "did:webvh:QmAlice:example.com:alice".to_string(),
                     label: Some("Work identity".to_string()),
-                    created_at: chrono::Utc::now(),
+                    created_at: SystemTime::now(),
                     reason: DegradedReason::MissingKeyInfo {
                         key_id: "did:webvh:QmAlice:example.com:alice#key-1".to_string(),
                     },
@@ -1020,7 +1021,7 @@ mod tests {
                     persona_id: PersonaId(uuid::Uuid::nil()),
                     did: "did:webvh:QmAlice:example.com:alice".to_string(),
                     label: None,
-                    created_at: chrono::Utc::now(),
+                    created_at: SystemTime::now(),
                     reason: DegradedReason::KeyUnavailable {
                         detail: "connection refused".to_string(),
                     },
@@ -1058,7 +1059,7 @@ mod tests {
                     persona_id: PersonaId(uuid::Uuid::nil()),
                     did: "did:webvh:QmAlice:example.com:alice".to_string(),
                     label: None,
-                    created_at: chrono::Utc::now(),
+                    created_at: SystemTime::now(),
                     reason: DegradedReason::KeyNotAccessible {
                         detail: "forbidden: key is not within the caller's scope".to_string(),
                     },

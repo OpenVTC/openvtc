@@ -11,6 +11,7 @@
 //! end-to-end harness can drive it (#530).
 
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use crate::didcomm::Messaging;
 use crate::join::COMMUNITY_PROFILE_SHOW_RESPONSE_TYPE;
@@ -333,7 +334,7 @@ pub struct Deferred {
 impl VerifyJob {
     /// Run the check. Network-bound; runs off the loop. Records nothing.
     pub async fn run(self, tdk: TDK) -> PreVerified {
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         match self {
             VerifyJob::Credential { document, sender } => PreVerified::Credential(
                 crate::issued_credential::verify_issued_delivery(
@@ -388,7 +389,7 @@ impl VerifyJob {
                 .await,
             ),
             VerifyJob::Vrc(vrc) => {
-                PreVerified::Vrc(verify_inbound_vrc(&tdk, &vrc, chrono::Utc::now()).await)
+                PreVerified::Vrc(verify_inbound_vrc(&tdk, &vrc, SystemTime::now()).await)
             }
             VerifyJob::Renewal {
                 document,
@@ -767,7 +768,7 @@ fn community_reply_proven(
         return answer;
     }
     let refusal = is_trust_task_error_type(&message.typ);
-    let now = chrono::Utc::now();
+    let now = SystemTime::now();
     let answer = match pre_operational(pre) {
         // Addressed to the persona it arrived for.
         Ok(v) if v.recipient() != recipient_did => {
@@ -823,7 +824,7 @@ fn community_document(
         return Err(crate::operational::OperationalError::NoStanding);
     }
     let verified = pre_operational(pre)?;
-    verified.check(&config.private.seen_documents, chrono::Utc::now())?;
+    verified.check(&config.private.seen_documents, SystemTime::now())?;
     Ok(verified)
 }
 
@@ -832,7 +833,7 @@ fn commit_community_document(
     config: &mut Config,
     verified: crate::operational::VerifiedOperational,
 ) {
-    if let Err(e) = verified.commit(&mut config.private.seen_documents, chrono::Utc::now()) {
+    if let Err(e) = verified.commit(&mut config.private.seen_documents, SystemTime::now()) {
         warn!(reason = %e, "community reply acted on but not recorded");
     }
 }
@@ -1403,7 +1404,7 @@ async fn vetting(
                 _ => &NOT_CHECKED,
             }),
             recipient: recipient_persona.map(|p| (p, recipient_did.as_str())),
-            now: chrono::Utc::now(),
+            now: SystemTime::now(),
         };
         if let Some(handled) = crate::vetting::inbound::handle(
             &mut config.private.vetting,
@@ -1516,7 +1517,7 @@ async fn credential_issue(
                 _ => &NOT_CHECKED,
             }),
             recipient: recipient_persona.map(|p| (p, recipient_did.as_str())),
-            now: chrono::Utc::now(),
+            now: SystemTime::now(),
         };
         if let Some(handled) = crate::vetting::inbound::handle(
             &mut config.private.vetting,
@@ -1762,7 +1763,7 @@ async fn problem_report(
                 _ => &NOT_CHECKED,
             }),
             recipient: recipient_persona.map(|p| (p, recipient_did.as_str())),
-            now: chrono::Utc::now(),
+            now: SystemTime::now(),
         };
         if let Some(handled) = crate::vetting::inbound::handle(
             &mut config.private.vetting,
@@ -1875,7 +1876,7 @@ async fn renewal_response(
                 return Ok(false);
             }
         };
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         if let Err(e) = verified
             .document()
             .check(&config.private.seen_documents, now)
@@ -2142,7 +2143,7 @@ async fn trust_task_error(
                 _ => &NOT_CHECKED,
             }),
             recipient: recipient_persona.map(|p| (p, recipient_did.as_str())),
-            now: chrono::Utc::now(),
+            now: SystemTime::now(),
         };
         if let Some(handled) = crate::vetting::inbound::handle(
             &mut config.private.vetting,
@@ -2541,7 +2542,7 @@ async fn member_request_vmc(config: &mut Config, cx: &mut Cx<'_>) -> Result<bool
                 return Ok(false);
             }
         };
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         if let Err(e) = verified.check(&config.private.seen_documents, now) {
             warn!(vtc = %from_did, error = %e, "members/request-vmc already acted on — ignoring");
             return Ok(false);
@@ -2610,7 +2611,7 @@ fn member_removal_notice(
             &config.account,
             &mut config.private.seen_documents,
             pre_operational(&pre),
-            chrono::Utc::now(),
+            SystemTime::now(),
         ) {
             Ok(notice) => notice,
             Err(e) => {

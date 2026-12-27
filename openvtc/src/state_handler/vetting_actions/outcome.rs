@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
 use openvtc_core::config::Config;
 use openvtc_core::vetting::applicant::{ChosenFace, SentCard};
 use openvtc_core::vetting::mode::ModeFailure;
 use openvtc_core::vetting::queries::QueryKind;
+use std::time::SystemTime;
 use vta_sdk::protocols::vetting::session;
 
 use super::dispatch::card_mode;
@@ -339,7 +339,7 @@ impl VettingOutcome {
                     .private
                     .vetting
                     .application_by_id_mut(&application_id)
-                    .map(|app| app.record_sent_card(&session_id, card, &claims, Utc::now()));
+                    .map(|app| app.record_sent_card(&session_id, card, &claims, SystemTime::now()));
                 match recorded {
                     Some(Ok(())) => (
                         "Card sent — the vetter checks it against you and your documents."
@@ -386,7 +386,7 @@ impl VettingOutcome {
         // Every outcome is a moment the desk may have changed — a statement
         // sent, a decline delivered — so a card that has served its purpose
         // is forgotten now rather than at the next hourly sweep.
-        let pruned = config.private.vetting.prune(Utc::now());
+        let pruned = config.private.vetting.prune(SystemTime::now());
         let persist = persist || pruned;
         dispatch_util::save_and_sync(
             &mut state.main_page,
@@ -575,7 +575,11 @@ fn sent_result(sent: Sent, error: Option<String>, config: &mut Config) -> (Strin
             // rather than "try again" to someone who never asked.
             (Sent::Manifest { community }, Some(e)) => (
                 {
-                    book.mode_failed(&community, ModeFailure::Unsent(e.clone()), Utc::now());
+                    book.mode_failed(
+                        &community,
+                        ModeFailure::Unsent(e.clone()),
+                        SystemTime::now(),
+                    );
                     format!(
                         "Could not yet ask {} what it requires ({e}) — asking again shortly.",
                         shorten_did(&community, 48)
@@ -595,9 +599,9 @@ mod tests {
     use crate::state_handler::main_page::content::{CardPreview, FaceChoice, VettingMode};
     use crate::state_handler::save_coalesce::SaveScheduler;
     use crate::state_handler::state::State;
-    use chrono::Utc;
     use openvtc_core::config::account::PersonaId;
     use openvtc_core::vetting::applicant::{Application, RequestDraft};
+    use std::time::SystemTime;
     use vta_sdk::protocols::vetting::request;
 
     fn outcome(sent: Sent, error: Option<&str>) -> VettingOutcome {
@@ -789,7 +793,7 @@ mod tests {
             "did:web:vtc.example",
             PersonaId::new(),
             "did:key:zApplicant",
-            Utc::now(),
+            SystemTime::now(),
         )
         .unwrap();
         app.prepare_request(
@@ -802,7 +806,7 @@ mod tests {
                 .unwrap(),
             ),
             RequestDraft::default(),
-            Utc::now(),
+            SystemTime::now(),
         )
         .unwrap();
         let application_id = app.id.clone();

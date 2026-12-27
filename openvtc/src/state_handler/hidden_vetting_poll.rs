@@ -22,34 +22,34 @@
 //! In memory, never persisted: the first pass of a launch runs at once, which is
 //! what a client that was off owes — the ticks it missed are caught up then.
 
-use chrono::{DateTime, Duration, Utc};
 use openvtc_core::vetting::VettingBook;
 use openvtc_core::vetting::hidden;
 use rand::Rng;
+use std::time::{Duration, SystemTime};
 
 /// The longest the vetter side goes without a pass, whatever the windows say.
-pub(crate) const MAX_GAP: Duration = Duration::hours(1);
+pub(crate) const MAX_GAP: Duration = Duration::from_hours(1);
 
 /// The soonest a pass follows another. Keeps a window that opened a moment ago
 /// from being raced, and a schedule that somehow never settles from spinning.
-pub(crate) const MIN_GAP: Duration = Duration::seconds(30);
+pub(crate) const MIN_GAP: Duration = Duration::from_secs(30);
 
 /// How far into a window of `length` the first pass may fall: an eighth of the
 /// window, at most twenty minutes. Short enough that a new tick's tokens arrive
 /// soon after it opens; long enough that the moment says nothing.
 pub(crate) fn jitter_cap(length: Duration) -> Duration {
-    (length / 8).min(Duration::minutes(20)).max(MIN_GAP)
+    (length / 8).min(Duration::from_mins(20)).max(MIN_GAP)
 }
 
 /// When the vetter side next runs.
 #[derive(Default)]
 pub(crate) struct HiddenVettingPacer {
-    next: Option<DateTime<Utc>>,
+    next: Option<SystemTime>,
 }
 
 impl HiddenVettingPacer {
     /// Whether a pass is due. The first is due at once.
-    pub(crate) fn due(&self, now: DateTime<Utc>) -> bool {
+    pub(crate) fn due(&self, now: SystemTime) -> bool {
         self.next.is_none_or(|next| now >= next)
     }
 
@@ -61,7 +61,7 @@ impl HiddenVettingPacer {
     /// passed — and was acted on — never makes every check due again.
     ///
     /// [`HiddenVetterState::retry_at`]: openvtc_core::vetting::book::HiddenVetterState::retry_at
-    pub(crate) fn pull_forward(&mut self, book: &VettingBook, now: DateTime<Utc>) {
+    pub(crate) fn pull_forward(&mut self, book: &VettingBook, now: SystemTime) {
         let Some(next) = self.next else {
             return;
         };
@@ -80,12 +80,12 @@ impl HiddenVettingPacer {
     pub(crate) fn schedule<R: Rng>(
         &mut self,
         book: &VettingBook,
-        now: DateTime<Utc>,
+        now: SystemTime,
         rng: &mut R,
-    ) -> DateTime<Utc> {
+    ) -> SystemTime {
         let next = next_pass(book, now, |cap| {
-            let secs = cap.num_seconds().max(1);
-            Duration::seconds(rng.gen_range(0..=secs))
+            let secs = cap.as_secs().max(1);
+            Duration::from_secs(rng.gen_range(0..=secs))
         });
         self.next = Some(next);
         next
@@ -101,9 +101,9 @@ impl HiddenVettingPacer {
 /// at midnight on the 1st.
 pub(crate) fn next_pass(
     book: &VettingBook,
-    now: DateTime<Utc>,
+    now: SystemTime,
     mut jitter: impl FnMut(Duration) -> Duration,
-) -> DateTime<Utc> {
+) -> SystemTime {
     let mut next = now + MAX_GAP;
     for held in book.hidden_vetter.iter().filter(|h| h.rekeyed_at.is_none()) {
         let params = book
@@ -111,7 +111,7 @@ pub(crate) fn next_pass(
             .get(&held.community)
             .filter(|live| live.same_keys(&held.params))
             .unwrap_or(&held.params);
-        let events = held.event_draws(now.date_naive());
+        let events = held.event_draws(openvtc_core::time_fmt::utc_date(now));
         if let Some(opens) = hidden::next_window(params, &events, now) {
             next = next.min(opens + jitter(jitter_cap(params.tick_length())));
         }
@@ -125,13 +125,13 @@ pub(crate) fn next_pass(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+
     use openvtc_core::config::account::PersonaId;
     use openvtc_core::vetting::book::HiddenVetterState;
     use openvtc_core::vetting::hidden::HiddenParams;
 
-    fn at(d: u32, h: u32, m: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 9, d, h, m, 0).unwrap()
+    fn at(d: u8, h: u8, m: u8) -> SystemTime {
+        openvtc_core::time_fmt::utc_ymd_hms(2026, 9, d, h, m, 0).unwrap()
     }
 
     fn params(tick_length: Option<&str>) -> HiddenParams {
@@ -164,7 +164,7 @@ mod tests {
     fn with_nothing_to_draw_the_vetter_side_still_runs_hourly() {
         let now = at(20, 9, 0);
         assert_eq!(
-            next_pass(&VettingBook::default(), now, |_| Duration::zero()),
+            next_pass(&VettingBook::default(), now, |_| Duration::ZERO),
             now + MAX_GAP
         );
     }
@@ -183,16 +183,15 @@ mod tests {
         });
         assert_eq!(
             asked,
-            Some(Duration::minutes(20)),
+            Some(Duration::from_mins(20)),
             "an eighth of 12h, capped at 20 min"
         );
         assert_eq!(next, at(20, 12, 20));
-        assert_eq!(next_pass(&book, now, |_| Duration::zero()), at(20, 12, 0));
+        assert_eq!(next_pass(&book, now, |_| Duration::ZERO), at(20, 12, 0));
 
         // P3D: the next window is the 22nd, so the hour wins.
         assert_eq!(
-            next_pass(&super::tests::book(None), at(20, 9, 0), |_| Duration::zero(
-            )),
+            next_pass(&super::tests::book(None), at(20, 9, 0), |_| Duration::ZERO),
             at(20, 10, 0)
         );
     }
@@ -203,10 +202,10 @@ mod tests {
     fn a_tick_not_yet_is_retried_at_its_time() {
         let mut book = book(None);
         let now = at(20, 9, 0);
-        book.hidden_vetter[0].retry_at = Some(now + Duration::minutes(5));
+        book.hidden_vetter[0].retry_at = Some(now + Duration::from_mins(5));
         assert_eq!(
-            next_pass(&book, now, |_| Duration::zero()),
-            now + Duration::minutes(5)
+            next_pass(&book, now, |_| Duration::ZERO),
+            now + Duration::from_mins(5)
         );
     }
 
@@ -217,7 +216,7 @@ mod tests {
         let mut book = book(Some("PT1H"));
         let now = at(20, 9, 30);
         book.hidden_vetter[0].rekeyed_at = Some(now);
-        assert_eq!(next_pass(&book, now, |_| Duration::zero()), now + MAX_GAP);
+        assert_eq!(next_pass(&book, now, |_| Duration::ZERO), now + MAX_GAP);
     }
 
     /// A silence noticed between passes brings the next pass forward to its retry, and a
@@ -229,13 +228,13 @@ mod tests {
         let mut pacer = HiddenVettingPacer::default();
         let next = pacer.schedule(&book, now, &mut rand::thread_rng());
         assert!(
-            next > now + Duration::minutes(2),
+            next > now + Duration::from_mins(2),
             "an hour away, or the next window"
         );
 
-        let later = now + Duration::seconds(30);
+        let later = now + Duration::from_secs(30);
         let retry = book.hidden_vetter[0].unanswered_at(later);
-        assert_eq!(retry, later + Duration::minutes(1), "the first backoff");
+        assert_eq!(retry, later + Duration::from_mins(1), "the first backoff");
         pacer.pull_forward(&book, later);
         assert!(!pacer.due(later));
         assert!(
@@ -244,7 +243,7 @@ mod tests {
         );
 
         // The pass ran and rescheduled; the past retry pulls nothing.
-        let after = retry + Duration::seconds(1);
+        let after = retry + Duration::from_secs(1);
         pacer.schedule(&book, after, &mut rand::thread_rng());
         pacer.pull_forward(&book, after);
         assert!(!pacer.due(after));

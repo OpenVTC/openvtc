@@ -27,15 +27,16 @@
 //! that tells an unreachable or misconfigured community apart from a bad list.
 
 use affinidi_did_resolver_cache_sdk::DIDCacheClient;
-use chrono::{DateTime, Utc};
 use serde_json::Value;
+use std::time::Duration;
+use std::time::SystemTime;
 use tracing::debug;
 
 use crate::proof_check::{self, ProofError, Purpose};
 
 /// How far in the future a `validFrom` may sit, for clock skew between us and
 /// the community.
-pub const VALID_FROM_SKEW: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
+pub const VALID_FROM_SKEW: Duration = Duration::from_mins(5);
 
 /// Why an issued credential was refused. Each message says what failed and
 /// nothing about the credential's contents.
@@ -140,7 +141,7 @@ pub async fn verify_issued_delivery(
     document: &Value,
     sender: &str,
     resolver: &DIDCacheClient,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> Result<VerifiedIssuedCredential, IssuedCredentialError> {
     if document.get("issuer").and_then(Value::as_str) != Some(sender) {
         return Err(IssuedCredentialError::DeliveryIssuerNotSender);
@@ -167,7 +168,7 @@ pub async fn verify_issued_credential(
     credential: Value,
     sender: &str,
     resolver: &DIDCacheClient,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> Result<VerifiedIssuedCredential, IssuedCredentialError> {
     let issuer = issuer_of(&credential).ok_or(IssuedCredentialError::NoIssuer)?;
     if issuer != sender {
@@ -190,7 +191,7 @@ pub(crate) async fn check_status(
     status: &Value,
     issuer: &str,
     resolver: &DIDCacheClient,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> Result<(), IssuedCredentialError> {
     use crate::status_list::{StatusCheck, check_credential_status};
     use crate::vetting::status::{fetch_owned, shared_status_client};
@@ -224,13 +225,13 @@ pub(crate) async fn check_status(
 /// refusal.
 pub(crate) fn check_validity_window(
     credential: &Value,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> Result<(), IssuedCredentialError> {
-    let read = |key: &'static str| -> Result<Option<DateTime<Utc>>, IssuedCredentialError> {
+    let read = |key: &'static str| -> Result<Option<SystemTime>, IssuedCredentialError> {
         match credential.get(key) {
             None | Some(Value::Null) => Ok(None),
-            Some(Value::String(s)) => DateTime::parse_from_rfc3339(s)
-                .map(|t| Some(t.with_timezone(&Utc)))
+            Some(Value::String(s)) => affinidi_time::parse_rfc3339(s)
+                .map(Some)
                 .map_err(|_| IssuedCredentialError::BadTimestamp(key)),
             Some(_) => Err(IssuedCredentialError::BadTimestamp(key)),
         }
@@ -273,7 +274,7 @@ mod tests {
 
     #[test]
     fn the_validity_window_is_enforced() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut vc = credential();
         assert_eq!(check_validity_window(&vc, now), Ok(()));
         vc["validUntil"] = json!("2020-01-01T00:00:00Z");
@@ -303,7 +304,7 @@ mod tests {
         )
         .await
         .expect("resolver");
-        let now = Utc::now();
+        let now = SystemTime::now();
         assert_eq!(
             verify_issued_credential(
                 credential(),
@@ -346,7 +347,7 @@ mod tests {
             "statusListCredential": "https://127.0.0.1:1/status/revocation",
         });
         let vc = crate::proof_check::test_support::sign(vc, &[&key]).await;
-        let err = verify_issued_credential(vc, &issuer, &resolver, Utc::now())
+        let err = verify_issued_credential(vc, &issuer, &resolver, SystemTime::now())
             .await
             .unwrap_err();
         assert!(

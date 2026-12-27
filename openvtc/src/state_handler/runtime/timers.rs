@@ -4,6 +4,7 @@ use super::*;
 #[allow(unused_imports)]
 use crate::state_handler::state::PublishState;
 use crate::state_handler::*;
+use std::time::SystemTime;
 
 impl Runtime {
     /// Coalesced-save debounce (R11). Fires when the debounce window
@@ -69,14 +70,14 @@ impl Runtime {
         })
         .await;
         // Questions to communities have a reply window too (R1.2).
-        vetting_actions::expire_queries(state, config, chrono::Utc::now());
+        vetting_actions::expire_queries(state, config, SystemTime::now());
         // A ticket whose question about its community's mode went unanswered, or
         // could not be sent, ends here, saying which.
-        vetting_actions::settle_pending_tickets(state, config, save, chrono::Utc::now());
+        vetting_actions::settle_pending_tickets(state, config, save, SystemTime::now());
         // Hidden-vetting work for the VTA — answers a community or a vetter sent,
         // an application that needs its engine — goes as soon as it arises,
         // backed off while the VTA cannot be reached (R1.4).
-        if vetting_actions::pcs_work_due(config, chrono::Utc::now()) {
+        if vetting_actions::pcs_work_due(config, SystemTime::now()) {
             let mut ctx = runtime_actions::ActionCtx {
                 state,
                 config,
@@ -182,8 +183,7 @@ impl Runtime {
         // the Inbox does not keep a ping nobody will answer.
         if ping_sent_at.is_some_and(|t| t.elapsed() > PING_REPLY_WINDOW) {
             *ping_sent_at = None;
-            let cutoff = chrono::Utc::now()
-                - chrono::Duration::from_std(PING_REPLY_WINDOW).unwrap_or_default();
+            let cutoff = SystemTime::now() - PING_REPLY_WINDOW;
             let before = config.private.tasks.tasks.len();
             config.private.tasks.tasks.retain(|_, t| {
                 !(matches!(t.type_, openvtc_core::tasks::TaskType::TrustPing { .. })
@@ -246,7 +246,7 @@ impl Runtime {
         // who we vetted, close sessions nobody answered. Fires at
         // start-up too, so a card from a previous run does not wait
         // an hour to go.
-        let mut vetting_changed = config.private.vetting.prune(chrono::Utc::now());
+        let mut vetting_changed = config.private.vetting.prune(SystemTime::now());
         // Applications whose persona this account no longer holds:
         // left by a deletion before deletions took them along, and
         // unusable — their DID is gone. Judged by the persona
@@ -276,7 +276,7 @@ impl Runtime {
                 .collect();
         let retired = config.private.vetting.retire_joined(
             |a| members.contains(&(a.community.clone(), a.persona)),
-            chrono::Utc::now(),
+            SystemTime::now(),
         );
         if retired > 0 {
             vetting_changed = true;
@@ -301,7 +301,7 @@ impl Runtime {
         // (R-S-3). Records are retained read-only (R-S-1).
         let vetting = &config.private.vetting;
         let default_timeout =
-            chrono::TimeDelta::days(openvtc_core::config::account::PENDING_TIMEOUT_DAYS);
+            openvtc_core::time_fmt::days(openvtc_core::config::account::PENDING_TIMEOUT_DAYS);
         let timeouts: std::collections::HashMap<_, _> = config
             .account
             .memberships()
@@ -313,7 +313,7 @@ impl Runtime {
             .collect();
         let expired = config
             .account
-            .expire_stale_pending_with(chrono::Utc::now(), |c| {
+            .expire_stale_pending_with(SystemTime::now(), |c| {
                 timeouts
                     .get(&(c.vtc_did.clone(), c.persona_ref))
                     .copied()
@@ -349,7 +349,7 @@ impl Runtime {
         let warnings = config
             .private
             .vetting
-            .take_grant_warnings(chrono::Utc::now());
+            .take_grant_warnings(SystemTime::now());
         if !warnings.is_empty() {
             for warning in &warnings {
                 let community =
@@ -359,13 +359,13 @@ impl Runtime {
                         "Your vetter credential from {community} expired on {}. \
                          Requests to you there are refused until it is reissued — \
                          ask for it again from your vetting desk (g).",
-                        warning.valid_until.format("%Y-%m-%d"),
+                        openvtc_core::time_fmt::date(warning.valid_until),
                     )
                 } else {
                     format!(
                         "Your vetter credential from {community} expires on {}. \
                          Ask for it again from your vetting desk (g).",
-                        warning.valid_until.format("%Y-%m-%d"),
+                        openvtc_core::time_fmt::date(warning.valid_until),
                     )
                 });
                 let id = warning.id();
@@ -376,9 +376,9 @@ impl Runtime {
                         type_: openvtc_core::tasks::TaskType::VetterGrantExpiring {
                             community: std::sync::Arc::new(community),
                             expired: warning.expired,
-                            valid_until: warning.valid_until.format("%Y-%m-%d").to_string(),
+                            valid_until: openvtc_core::time_fmt::date(warning.valid_until),
                         },
-                        created: chrono::Utc::now(),
+                        created: SystemTime::now(),
                         our_persona: Some(warning.persona),
                     },
                 );
@@ -431,7 +431,7 @@ impl Runtime {
         // arrives on the persona's listener and goes through inbound
         // dispatch like any other), and the pacer already prevents
         // pile-up by marking a record polled before the send.
-        let candidates = config.account.pollable_pending(chrono::Utc::now());
+        let candidates = config.account.pollable_pending(SystemTime::now());
         if !candidates.is_empty()
             && let Some(atm) = tdk.atm.clone()
         {
@@ -468,7 +468,7 @@ impl Runtime {
             handler,
             ..
         } = self;
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         // A question left unanswered since the last pass is retried on its
         // backoff, not at the next scheduled pass (R1.4).
         hidden_vetting_pacer.pull_forward(&config.private.vetting, now);
@@ -492,10 +492,10 @@ impl Runtime {
             vetting_actions::dispatch(&mut ctx, actions::VettingAction::RefreshVetterSide).await;
             let next = hidden_vetting_pacer.schedule(
                 &config.private.vetting,
-                chrono::Utc::now(),
+                SystemTime::now(),
                 &mut rand::thread_rng(),
             );
-            debug!(%next, "next hidden-vetting pass");
+            debug!(next = %openvtc_core::time_fmt::rfc3339(next), "next hidden-vetting pass");
         }
     }
 
@@ -546,7 +546,7 @@ impl Runtime {
         // Results are folded into the persisted cache on the loop
         // thread by `apply_outcome`. The busy-guard drops the tick if
         // a prior sweep is still running, so ticks never pile up.
-        let targets = config.agent_name_refresh_targets(chrono::Utc::now());
+        let targets = config.agent_name_refresh_targets(SystemTime::now());
         if !targets.is_empty() {
             let job = agent_name_refresh::AgentNameRefreshJob {
                 resolver: tdk.did_resolver().clone(),

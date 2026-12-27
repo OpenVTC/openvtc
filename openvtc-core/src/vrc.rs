@@ -328,8 +328,8 @@ pub fn new_identified_vrc(
     issuer: &str,
     issuer_scope: dtg_credentials::IssuerScope,
     subject: &str,
-    valid_from: chrono::DateTime<chrono::Utc>,
-    valid_until: Option<chrono::DateTime<chrono::Utc>>,
+    valid_from: SystemTime,
+    valid_until: Option<SystemTime>,
 ) -> DTGCredential {
     DTGCredential::new_vrc(
         issuer.to_string(),
@@ -353,7 +353,7 @@ mod tests {
             "did:key:zIssuerR",
             dtg_credentials::IssuerScope::Pairwise,
             "did:key:zSubjectR",
-            chrono::Utc::now(),
+            SystemTime::now(),
             None,
         );
         let value = serde_json::to_value(&vrc).expect("serialise");
@@ -370,7 +370,7 @@ mod tests {
     /// every re-issue as a repeat of the first.
     #[test]
     fn each_issued_vrc_gets_a_fresh_identifier() {
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         let scope = dtg_credentials::IssuerScope::Pairwise;
         let a = new_identified_vrc("did:key:zI", scope, "did:key:zS", now, None);
         let b = new_identified_vrc("did:key:zI", scope, "did:key:zS", now, None);
@@ -386,7 +386,7 @@ mod tests {
             "did:key:zI",
             dtg_credentials::IssuerScope::Pairwise,
             "did:key:zS",
-            chrono::Utc::now(),
+            SystemTime::now(),
             None,
         ))
         .unwrap();

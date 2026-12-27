@@ -3,6 +3,7 @@
 //! changes more than its `Panels` set covers is caught (#612).
 
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use super::*;
 use crate::state_handler::actions::{InboxAction, SettingsAction, VettingAction};
@@ -45,7 +46,7 @@ fn task(rt: &mut Runtime, id: &str, type_: TaskType) {
 
 #[tokio::test]
 async fn accepting_a_vrc_syncs_as_a_full_sync_would() {
-    let _clock = test_clock::freeze(chrono::Utc::now());
+    let _clock = test_clock::freeze(SystemTime::now());
     let (mut rt, _h) = busy_runtime().await;
     rt.config
         .private
@@ -71,7 +72,7 @@ async fn accepting_a_vrc_syncs_as_a_full_sync_would() {
 
 #[tokio::test]
 async fn dismissing_a_task_syncs_as_a_full_sync_would() {
-    let _clock = test_clock::freeze(chrono::Utc::now());
+    let _clock = test_clock::freeze(SystemTime::now());
     let (mut rt, _h) = busy_runtime().await;
 
     rt.on_action(Action::Inbox(InboxAction::DismissTask {
@@ -87,7 +88,7 @@ async fn dismissing_a_task_syncs_as_a_full_sync_would() {
 /// saves (`outcome::sent_result`, then `Persist`).
 #[tokio::test]
 async fn a_vetting_send_outcome_syncs_as_a_full_sync_would() {
-    let _clock = test_clock::freeze(chrono::Utc::now());
+    let _clock = test_clock::freeze(SystemTime::now());
     let (mut rt, _h) = busy_runtime().await;
     task(
         &mut rt,
@@ -119,7 +120,7 @@ async fn a_vetting_send_outcome_syncs_as_a_full_sync_would() {
 /// Abandoning an application: the plan's own sync, then its save.
 #[tokio::test]
 async fn abandoning_an_application_syncs_as_a_full_sync_would() {
-    let _clock = test_clock::freeze(chrono::Utc::now());
+    let _clock = test_clock::freeze(SystemTime::now());
     let (mut rt, _h) = busy_runtime().await;
     let application_id = rt
         .config
@@ -141,7 +142,7 @@ async fn abandoning_an_application_syncs_as_a_full_sync_would() {
 
 #[tokio::test]
 async fn a_favourite_syncs_as_a_full_sync_would() {
-    let _clock = test_clock::freeze(chrono::Utc::now());
+    let _clock = test_clock::freeze(SystemTime::now());
     let (mut rt, _h) = busy_runtime().await;
     let header = rt.state.main_page.config.community.clone();
     let i = display_index(&rt, SECOND_VTC);
@@ -157,7 +158,7 @@ async fn a_favourite_syncs_as_a_full_sync_would() {
 
 #[tokio::test]
 async fn archiving_an_inactive_membership_syncs_as_a_full_sync_would() {
-    let _clock = test_clock::freeze(chrono::Utc::now());
+    let _clock = test_clock::freeze(SystemTime::now());
     let (mut rt, _h) = busy_runtime().await;
     let i = display_index(&rt, REJECTED_VTC);
 
@@ -169,7 +170,7 @@ async fn archiving_an_inactive_membership_syncs_as_a_full_sync_would() {
 
 #[tokio::test]
 async fn acknowledging_an_outcome_syncs_as_a_full_sync_would() {
-    let _clock = test_clock::freeze(chrono::Utc::now());
+    let _clock = test_clock::freeze(SystemTime::now());
     let (mut rt, _h) = busy_runtime().await;
     let before = rt
         .state
@@ -194,7 +195,7 @@ async fn acknowledging_an_outcome_syncs_as_a_full_sync_would() {
 
 #[tokio::test]
 async fn showing_archived_syncs_as_a_full_sync_would() {
-    let _clock = test_clock::freeze(chrono::Utc::now());
+    let _clock = test_clock::freeze(SystemTime::now());
     let (mut rt, _h) = busy_runtime().await;
     let rows = rt.state.main_page.content_panel.communities.items.len();
 
@@ -210,7 +211,7 @@ async fn showing_archived_syncs_as_a_full_sync_would() {
 
 #[tokio::test]
 async fn a_friendly_name_syncs_as_a_full_sync_would() {
-    let _clock = test_clock::freeze(chrono::Utc::now());
+    let _clock = test_clock::freeze(SystemTime::now());
     let (mut rt, _h) = busy_runtime().await;
     let settings = &mut rt.state.main_page.content_panel.settings;
     settings.selected_index = crate::ui::pages::main::components::settings_panel::FRIENDLY_NAME_ROW;
@@ -231,13 +232,13 @@ async fn a_friendly_name_syncs_as_a_full_sync_would() {
 /// long gap, the page is what a full sync gives.
 #[tokio::test]
 async fn the_minute_tick_catches_up_with_the_clock() {
-    let now = chrono::Utc::now();
+    let now = SystemTime::now();
     let (mut rt, _h) = {
         let _clock = test_clock::freeze(now);
         busy_runtime().await
     };
 
-    let _clock = test_clock::freeze(now + chrono::Duration::days(400));
+    let _clock = test_clock::freeze(now + openvtc_core::time_fmt::days(400));
     rt.on_join_status_tick().await;
 
     assert_fully_synced(&rt.state.main_page, &rt.config);

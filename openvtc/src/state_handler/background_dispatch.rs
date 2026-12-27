@@ -33,6 +33,7 @@
 
 use crate::state_handler::main_page::status::Status;
 use openvtc_core::config::Config;
+use std::time::SystemTime;
 
 use crate::state_handler::didcomm::ReconnectOutcome;
 use crate::state_handler::inbox_actions::InboxOutcome;
@@ -734,7 +735,7 @@ pub(crate) fn apply_outcome(
             // only when a *displayed* name changed. A DID going from uncached to
             // "no name" is worth persisting (so we don't re-resolve it every
             // launch) but changes nothing on screen.
-            let now = chrono::Utc::now();
+            let now = SystemTime::now();
             let mut cache_changed = false;
             let mut display_changed = false;
             for (did, name) in results {

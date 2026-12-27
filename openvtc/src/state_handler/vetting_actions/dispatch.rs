@@ -12,9 +12,9 @@
 //! refusal — is a step the runner runs regardless ([`Step::Always`]).
 
 use crate::state_handler::main_page::status::Status;
-use chrono::Utc;
 use openvtc_core::config::Config;
 use openvtc_core::vetting::vetter::DeskState;
+use std::time::SystemTime;
 use vta_sdk::protocols::vetting::VettingMethod;
 
 use super::answers::focus_application;
@@ -468,8 +468,8 @@ pub(super) fn plan(
         VettingAction::SwitchVettingPath => plan_switch_vetting_path(state, config),
         VettingAction::SwitchTab => plan_switch_tab(state, config),
         VettingAction::Submit => plan_submit(state, config, busy, has_vta),
-        VettingAction::CheckHiddenKey => plan_check_hidden_key(state, config, Utc::now()),
-        VettingAction::DrawNow => plan_draw_now(config, Utc::now()),
+        VettingAction::CheckHiddenKey => plan_check_hidden_key(state, config, SystemTime::now()),
+        VettingAction::DrawNow => plan_draw_now(config, SystemTime::now()),
         VettingAction::ChooseFace => plan_choose_face(state, config, busy, has_vta),
         VettingAction::RefreshVetterSide => VettingEffect(vec![Step::RefreshVetterSide]),
         VettingAction::RefreshRequirements => plan_refresh(state, config, busy),
@@ -991,7 +991,7 @@ mod tests {
                 "did:web:vtc.example",
                 PersonaId::new(),
                 "did:key:zApplicant",
-                Utc::now(),
+                SystemTime::now(),
             )
             .unwrap()
             .id

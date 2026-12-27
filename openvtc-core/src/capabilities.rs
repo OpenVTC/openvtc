@@ -152,7 +152,12 @@ mod tests {
 
         sign_document(&mut doc, &signer).await.expect("signs");
 
-        let proof = doc.proof.as_ref().expect("a proof is attached");
+        let proof = doc
+            .proof
+            .as_ref()
+            .expect("a proof is attached")
+            .as_single()
+            .expect("one proof, not a proof set");
         assert_eq!(proof.proof_purpose, "authentication");
     }
 }

@@ -78,6 +78,7 @@ async fn a_signer_is_granted_one_persona_proven_and_revoked() {
     let alice = PersonaSigner {
         did_key_id: "did:webvh:alice#key-0".into(),
         vta_key_id: alice_key,
+        key_owner: None,
         verifying_key: alice_pub,
         context: ALICE.into(),
         label: "Alice".into(),
@@ -98,6 +99,7 @@ async fn a_signer_is_granted_one_persona_proven_and_revoked() {
     let as_bob = PersonaSigner {
         did_key_id: "did:webvh:bob#key-0".into(),
         vta_key_id: bob_key,
+        key_owner: None,
         verifying_key: bob_pub,
         context: BOB.into(),
         label: "Bob".into(),

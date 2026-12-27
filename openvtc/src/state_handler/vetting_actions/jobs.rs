@@ -3,7 +3,6 @@
 
 use affinidi_tdk::didcomm::Message;
 use affinidi_tdk::secrets_resolver::secrets::Secret;
-use chrono::Utc;
 use openvtc_core::config::account::PersonaId;
 use openvtc_core::config::community_context;
 use openvtc_core::config::context_path::parse_sub_context_id;
@@ -17,6 +16,7 @@ use openvtc_core::vetting::queries::QueryKind;
 use openvtc_core::vetting::registry::VetterProfileRecord;
 use openvtc_core::vetting::vetter::DeskState;
 use openvtc_core::vetting::wire;
+use std::time::SystemTime;
 use vta_sdk::client::VtaClient;
 use vta_sdk::protocols::vetting::VETTING_SESSION_RESPONSE_TYPE;
 use vta_sdk::trust_task_proof::TrustTaskVmResolver;
@@ -513,7 +513,7 @@ impl CardJob {
                                 PresentError::StepUpRequired => CardFailure::StepUp,
                                 PresentError::Failed(message) => CardFailure::Failed(message),
                             })?;
-                    let now = Utc::now();
+                    let now = SystemTime::now();
                     let claims = application
                         .card_claims(&session_id, &presented.claims)
                         .map_err(failed)?;

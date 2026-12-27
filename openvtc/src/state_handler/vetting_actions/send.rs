@@ -12,6 +12,7 @@ use openvtc_core::config::Config;
 use openvtc_core::config::account::PersonaId;
 use openvtc_core::vetting::queries::{CommunityQuery, QueryKind};
 use openvtc_core::vetting::wire::{self, Document};
+use std::time::SystemTime;
 use vta_sdk::trust_task_proof::TrustTaskVmResolver;
 
 use super::dispatch::show;
@@ -152,7 +153,7 @@ pub(super) fn send_signed(
             community: community.clone(),
             persona,
             kind: QueryKind::Manifest,
-            sent_at: chrono::Utc::now(),
+            sent_at: SystemTime::now(),
         });
     }
     spawn_send(ctx, message, &from, &to, sent, claim);

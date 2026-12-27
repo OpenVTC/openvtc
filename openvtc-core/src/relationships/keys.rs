@@ -14,8 +14,8 @@ use affinidi_tdk::{
     secrets_resolver::{SecretsResolver, secrets::Secret},
 };
 use base64::Engine;
-use chrono::Utc;
 use ed25519_dalek_bip32::DerivationPath;
+use std::time::SystemTime;
 use tracing::info;
 
 use crate::config::{
@@ -226,7 +226,7 @@ impl RDidPlan {
                 v_secret.id.clone(),
                 KeyInfoConfig {
                     path: v_source,
-                    create_time: Utc::now(),
+                    create_time: SystemTime::now(),
                     purpose: KeyTypes::RelationshipVerification,
                 },
             ),
@@ -234,7 +234,7 @@ impl RDidPlan {
                 e_secret.id.clone(),
                 KeyInfoConfig {
                     path: e_source,
-                    create_time: Utc::now(),
+                    create_time: SystemTime::now(),
                     purpose: KeyTypes::RelationshipEncryption,
                 },
             ),

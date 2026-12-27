@@ -31,6 +31,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A signed DIDComm message is accepted only when it is signed with one of the
+  sender's authentication keys** (security, `affinidi-messaging-sdk` 0.59.4). Any other
+  key in the sender's DID document, such as one meant only for `assertionMethod`, was
+  accepted too.
+- A DIDComm message addressed to the profile's own mediator is sent to it directly; it was
+  wrapped in a forward the mediator refuses (`affinidi-messaging-sdk` 0.59.3).
+
+- A post-quantum peer whose `did:peer` carries both a DIDComm and a TSP key now resolves;
+  it was refused as too long (`affinidi-did-resolver-cache-sdk` 0.11.5). (#685)
+
+- **Commit signing against a VTA with owner namespaces.** A VTA past vta-service 0.99
+  keeps a key in its creator's namespace (VTI-B084), so did-git-sign, which signs as a
+  credential of its own, no longer found the persona key the account created. openvtc now
+  asks the VTA who owns the key, names it with that owner when proving a signer, writes it
+  into did-git-sign's credentials (did-git-sign 0.45), and records it for identities set up
+  before.
+
 - **`openvtc community join` hears the community's answer over TSP.** The command sent the
   join request with one TSP relationship store and listened with another, so the verdict and
   the membership credential were discarded and the join stayed Pending after an administrator
@@ -45,6 +62,49 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   exports them as `context_probe::PERSONA_DID_METHODS`.
 
 ### Changed
+
+- **dtg-credentials 0.18 → 0.19.** Its API takes and returns `std::time::SystemTime`
+  instead of chrono's `DateTime<Utc>`, so the conversions at that boundary are gone.
+  Credentials, signatures and stored data are unchanged.
+
+- **vta-sdk 0.111 → 0.114, with the line it is built on:** affinidi-tdk 0.59,
+  affinidi-messaging-sdk 0.57, trust-tasks-rs / trust-tasks-capability-client 0.47
+  (a Trust Task's `proof` may now be a proof set), dtg-credentials 0.19 and
+  did-git-sign / vgi-core 0.46. The tests move to vta-service 0.107, vta-backup 0.67,
+  vta-test-support 0.26, vti-vetting-pcs 0.48 and vti-voting 0.44. A device-access
+  narrow leaves the entry's attestation grants as they are.
+
+- **openvtc no longer depends on chrono.** Both crates use
+  `std::time::SystemTime` / `Duration`, `affinidi-time` and `time` (for
+  calendar days and formatting); `openvtc_core::time_compat` is gone, and its
+  remaining helpers plus the TUI's date formatting live in
+  `openvtc_core::time_fmt`. Stored data stays readable: every persisted time
+  (config, account, persona and community records, caches, the vetting book)
+  is still written as RFC 3339 with `Z` and 0/3/6/9 fractional digits, and
+  dates as `YYYY-MM-DD`, exactly as before, with fixture tests for each record
+  in the form earlier releases wrote. The TUI shows the same text. A span that
+  would have been negative (a peer clock ahead of ours) now saturates at zero.
+  chrono is still in the graph through the VTI / SDK crates, so the
+  RUSTSEC-2026-0543 ignore stays.
+
+- **pgp 0.21 → 0.22 and openpgp-card-rpgp 0.9 → 0.10**, the OpenPGP card path. No
+  source changes. rand 0.10 and x25519-dalek 3 wait: pgp 0.22 still takes rand 0.8 and
+  curve25519-dalek 4 types from openvtc, and so do vti-vetting-pcs and vti-voting for
+  rand.
+
+- **Dependencies move to the chrono-free stack generation, on didwebvh-rs 0.11.**
+  vta-sdk 0.106 → 0.111 (with vta-service 0.104, vta-backup 0.64,
+  vti-vetting-pcs 0.45, vti-voting 0.41 and vta-test-support 0.23), affinidi-tdk
+  0.53 → 0.55, affinidi-messaging-sdk 0.54 → 0.55, affinidi-data-integrity
+  0.10 → 0.11, affinidi-did-resolver-cache-sdk 0.10 → 0.11, didwebvh-rs 0.8.6
+  (yanked) → 0.11, trust-tasks-rs 0.44 → 0.46, trust-tasks-build 0.3 → 0.4,
+  dtg-credentials 0.17 → 0.18, and did-git-sign / vgi-core 0.43 → 0.45. These
+  APIs take `SystemTime`, `std::time::Duration` and `affinidi_time`'s
+  `Rfc3339Timestamp` / `Rfc3339Date` instead of chrono types, which openvtc
+  now uses directly (see the entry above), so nothing OpenVTC has stored
+  changes shape. A new Trust Task is stamped in
+  whole seconds. did:webvh logs now follow didwebvh-rs 0.11: an unknown
+  `parameters.method` is refused and every proof of a proof set is verified.
 
 - **Dependencies: `vta-sdk` 0.106, `vta-service` 0.99.** `did-git-sign` / `vgi-core` 0.43
   (the same VGI on `vta-sdk` 0.106); in tests `vta-test-support` 0.18, `vta-backup` 0.59,
@@ -81,6 +141,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   0.28 and `vti-voting` 0.24. No source changes. This is the line the embedded VTA builds on.
 
 ### Security
+
+- **The OpenPGP card support is on `rsa` 0.10**, which fixes the Marvin timing attack
+  (RUSTSEC-2023-0071, GHSA-c38w-74pg-36hr). Through `pgp` 0.23, `openpgp-card-rpgp` 0.11 and
+  `openpgp-card` 0.8. Keys already on a card and saved configs are unaffected. (#687)
 
 - **The claim-type table no longer falls back to the compiled copy (OVT-B010).** An agent
   answering `persona/claim-types/list` with "unsupported task" used to make OpenVTC mask

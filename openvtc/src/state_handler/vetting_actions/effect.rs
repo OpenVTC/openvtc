@@ -32,7 +32,7 @@ use crate::state_handler::state::State;
 use super::desk::{
     Asked, BookChange, DeskSnapshot, NamedStatement, deliver_statement, keep_session,
 };
-use chrono::{DateTime, Utc};
+use std::time::SystemTime;
 // Hidden vetting
 use super::desk::refresh_vetter_side;
 use super::pcs::{self, PcsAnswer, PcsStart};
@@ -247,7 +247,7 @@ pub(super) enum Followup {
     AskBinding {
         community: String,
         persona: PersonaId,
-        now: DateTime<Utc>,
+        now: SystemTime,
     },
     // Hidden vetting
     /// Ask the community of hidden-vetting application `application_id` for a
@@ -609,7 +609,7 @@ mod tests {
             community: "did:web:vtc".into(),
             persona: PersonaId::new(),
             kind: QueryKind::VetterList,
-            sent_at: chrono::Utc::now(),
+            sent_at: SystemTime::now(),
         });
         panel(&mut state).mode = VettingMode::Directory(Box::new(DirectoryView {
             pending: Some("q1".into()),

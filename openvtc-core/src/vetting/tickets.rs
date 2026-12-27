@@ -18,9 +18,9 @@
 //! (`vetting/tickets/*`) is V1.
 
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
-use chrono::{DateTime, Duration, Utc};
 use rand::{RngCore, rngs::OsRng};
 use serde::{Deserialize, Serialize};
+use std::time::{Duration, SystemTime};
 use uuid::Uuid;
 use vta_sdk::protocols::vetting::request::v0_1 as request;
 use vta_sdk::protocols::vetting::{VETTING_REQUEST_ERR_INVALID_TICKET, VettingMethod};
@@ -32,10 +32,10 @@ use crate::config::account::PersonaId;
 pub const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /// How long a ticket lives unless the vetter says otherwise.
-pub const DEFAULT_VALIDITY: Duration = Duration::days(14);
+pub const DEFAULT_VALIDITY: Duration = crate::time_fmt::days(14);
 
 /// The window wrong codes are counted over.
-pub const GUESS_WINDOW: Duration = Duration::hours(1);
+pub const GUESS_WINDOW: Duration = Duration::from_hours(1);
 
 /// Wrong codes one sender may send in [`GUESS_WINDOW`] before every further
 /// code from them is ignored, right or wrong.
@@ -68,9 +68,11 @@ pub struct Ticket {
     /// Requests it can still admit. A conference-desk ticket has more than one.
     pub uses_left: u32,
     /// When it was made.
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub created_at: SystemTime,
     /// After this it admits nothing.
-    pub expires_at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    pub expires_at: SystemTime,
     /// The vetter's own note ("LPC desk", "for Alice").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
@@ -109,7 +111,7 @@ impl Ticket {
         methods: Vec<VettingMethod>,
         uses: u32,
         validity: Duration,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Ticket {
         let mut code = [0u8; 5];
         OsRng.fill_bytes(&mut code);
@@ -132,7 +134,7 @@ impl Ticket {
 
     /// It can still admit a request.
     #[must_use]
-    pub fn is_live(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_live(&self, now: SystemTime) -> bool {
         self.uses_left > 0 && now < self.expires_at
     }
 
@@ -249,7 +251,8 @@ pub struct GuessThrottle {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct WrongCode {
     sender: String,
-    at: DateTime<Utc>,
+    #[serde(with = "affinidi_time::serde_rfc3339")]
+    at: SystemTime,
 }
 
 impl GuessThrottle {
@@ -259,8 +262,9 @@ impl GuessThrottle {
         self.wrong.is_empty()
     }
 
-    fn prune(&mut self, now: DateTime<Utc>) {
-        self.wrong.retain(|w| now - w.at < GUESS_WINDOW);
+    fn prune(&mut self, now: SystemTime) {
+        self.wrong
+            .retain(|w| crate::time_fmt::since(now, w.at) < GUESS_WINDOW);
     }
 
     fn allows(&self, sender: &str) -> bool {
@@ -268,7 +272,7 @@ impl GuessThrottle {
             && self.wrong.iter().filter(|w| w.sender == sender).count() < MAX_WRONG_CODES_PER_SENDER
     }
 
-    fn record(&mut self, sender: &str, now: DateTime<Utc>) {
+    fn record(&mut self, sender: &str, now: SystemTime) {
         self.wrong.push(WrongCode {
             sender: sender.to_string(),
             at: now,
@@ -300,7 +304,7 @@ pub fn check(
     sender: &str,
     community: &str,
     persona: PersonaId,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> Redemption {
     match presented {
         request::Ticket::ShortCodeTicket(spoken) => {
@@ -372,7 +376,7 @@ mod tests {
 
     const COMMUNITY: &str = "did:web:vtc.example";
 
-    fn ticket(persona: PersonaId, now: DateTime<Utc>) -> Ticket {
+    fn ticket(persona: PersonaId, now: SystemTime) -> Ticket {
         Ticket::issue(COMMUNITY, persona, vec![], 1, DEFAULT_VALIDITY, now)
     }
 
@@ -386,7 +390,7 @@ mod tests {
 
     #[test]
     fn both_forms_satisfy_the_request_schema() {
-        let t = ticket(PersonaId::new(), Utc::now());
+        let t = ticket(PersonaId::new(), SystemTime::now());
         for presented in [
             t.code_presentation().unwrap(),
             t.scanned_presentation().unwrap(),
@@ -407,7 +411,7 @@ mod tests {
     /// otherwise, where the hand-written ticket carried whatever it was given.
     #[test]
     fn a_spoken_ticket_carries_the_code_in_the_published_form() {
-        let t = ticket(PersonaId::new(), Utc::now());
+        let t = ticket(PersonaId::new(), SystemTime::now());
         assert!(code_ticket(&t.code).is_ok());
         assert!(code_ticket(&t.code.to_lowercase()).is_err());
         assert!(code_ticket("K7QF2M9X").is_err(), "the dash is part of it");
@@ -415,7 +419,7 @@ mod tests {
 
     #[test]
     fn a_ticket_link_carries_the_scanned_form() {
-        let t = ticket(PersonaId::new(), Utc::now());
+        let t = ticket(PersonaId::new(), SystemTime::now());
         let decoded = ticket_uri::decode(&t.uri("did:key:zVetter").unwrap()).unwrap();
         assert_eq!(decoded.community, COMMUNITY);
         assert_eq!(decoded.vetter, "did:key:zVetter");
@@ -439,7 +443,7 @@ mod tests {
     #[test]
     fn the_right_code_matches_and_is_spent_only_when_consumed() {
         let persona = PersonaId::new();
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut tickets = vec![ticket(persona, now)];
         let mut throttle = GuessThrottle::default();
         let presented = code_ticket(&tickets[0].code).unwrap();
@@ -475,7 +479,7 @@ mod tests {
     #[test]
     fn wrong_codes_get_silence_and_then_nothing_at_all() {
         let persona = PersonaId::new();
-        let now = Utc::now();
+        let now = SystemTime::now();
         let tickets = vec![ticket(persona, now)];
         let mut throttle = GuessThrottle::default();
         let wrong = code_ticket("0000-0000").unwrap();
@@ -537,7 +541,7 @@ mod tests {
     #[test]
     fn a_wrong_secret_is_refused_rather_than_ignored() {
         let persona = PersonaId::new();
-        let now = Utc::now();
+        let now = SystemTime::now();
         let tickets = vec![ticket(persona, now)];
         let mut throttle = GuessThrottle::default();
         let presented = request::Ticket::QrTicket(
@@ -566,7 +570,7 @@ mod tests {
     #[test]
     fn a_ticket_admits_only_its_own_community_persona_and_window() {
         let persona = PersonaId::new();
-        let now = Utc::now();
+        let now = SystemTime::now();
         let tickets = vec![ticket(persona, now)];
         let right = tickets[0].scanned_presentation().unwrap();
         let mut throttle = GuessThrottle::default();
@@ -599,7 +603,7 @@ mod tests {
 
     #[test]
     fn a_ticket_can_restrict_the_method() {
-        let mut t = ticket(PersonaId::new(), Utc::now());
+        let mut t = ticket(PersonaId::new(), SystemTime::now());
         assert!(t.offers(Some(VettingMethod::Video)));
         t.methods = vec![VettingMethod::InPerson];
         assert!(t.offers(None));

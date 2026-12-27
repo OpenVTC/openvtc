@@ -39,9 +39,9 @@ mod common;
 use std::time::Duration;
 
 use affinidi_tdk::didcomm::Message;
-use chrono::Utc;
 use openvtc_core::config::account::{Account, CommunityRecord, CommunityStatus, PersonaId};
 use openvtc_core::messaging::handle_join_status_response;
+use std::time::SystemTime;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 use vta_sdk::protocols::join_requests::{
@@ -112,7 +112,7 @@ fn pending_account(vtc_did: &str, request_id: Uuid) -> Account {
         "openvtc/integration-test".to_string(),
         PersonaId::new(),
         request_id,
-        Utc::now(),
+        SystemTime::now(),
     ));
     account
 }
@@ -333,7 +333,7 @@ async fn member_self_remove_round_trip() {
         .memberships_mut()
         .next()
         .expect("community")
-        .activate(Utc::now());
+        .activate(SystemTime::now());
 
     // Persona -> VTC: a real self-remove body, deserialised by the VTC.
     let body = SelfRemoveBody {

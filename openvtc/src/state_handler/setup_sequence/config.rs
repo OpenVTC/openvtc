@@ -5,7 +5,6 @@ use crate::state_handler::state::PublishState;
 use affinidi_tdk::{TDK, messaging::profiles::ATMProfile, secrets_resolver::SecretsResolver};
 use anyhow::{Result, bail};
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
-use chrono::Utc;
 use ed25519_dalek_bip32::ExtendedSigningKey;
 use openvtc_core::{
     config::{
@@ -20,6 +19,7 @@ use openvtc_core::{
     logs::LogFamily,
 };
 use secrecy::{ExposeSecret, SecretString};
+use std::time::SystemTime;
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
@@ -421,7 +421,7 @@ impl ConfigExtension for Config {
                 .collect(),
             mediator_did: Some(mediator_did.clone()),
             origin_context_id: String::new(),
-            created_at: Utc::now(),
+            created_at: SystemTime::now(),
             label: operator_chosen_name(&state.username).map(str::to_owned),
         };
 
@@ -678,16 +678,16 @@ mod tests {
                 key_id: format!("{ALICE}#key-0"),
                 label: None,
                 key_type: KeyPurposeHint::Signing,
-                created_at: chrono::Utc::now(),
+                created_at: SystemTime::now(),
             },
             KeyCandidate {
                 key_id: format!("{ALICE}#key-1"),
                 label: None,
                 key_type: KeyPurposeHint::Encryption,
-                created_at: chrono::Utc::now(),
+                created_at: SystemTime::now(),
             },
         ];
-        let rebuilt = rebuild_apply::apply(&plan, &keys, chrono::Utc::now());
+        let rebuilt = rebuild_apply::apply(&plan, &keys, SystemTime::now());
 
         let mut state = bootstrap_state();
         state.vta.rebuild = Some(Ok(crate::state_handler::setup_sequence::RebuildOutcome {

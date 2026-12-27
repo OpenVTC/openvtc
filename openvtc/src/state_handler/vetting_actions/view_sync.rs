@@ -1,12 +1,12 @@
 //! Rebuilds the Vetting page's view model from the vetting book in `Config`.
 
-use chrono::{DateTime, Utc};
 use openvtc_core::config::Config;
 use openvtc_core::config::account::PersonaId;
 use openvtc_core::vetting::applicant::RequestState;
 use openvtc_core::vetting::book::RequestVetting;
 use openvtc_core::vetting::queries::request_refusal_words;
 use openvtc_core::vetting::vetter::DeskState;
+use std::time::SystemTime;
 use vta_sdk::protocols::vetting::documentation;
 use vta_sdk::vetting::requirements::Evaluation;
 
@@ -27,7 +27,7 @@ use crate::state_handler::main_page::content::{
 use crate::state_handler::main_page::{sanitize_display, shorten_did};
 
 /// Rebuild the page's rows from the book.
-pub(crate) fn sync(vetting: &mut VettingState, config: &Config, now: DateTime<Utc>) {
+pub(crate) fn sync(vetting: &mut VettingState, config: &Config, now: SystemTime) {
     let book = &config.private.vetting;
     let name = |did: &str| config.agent_name_for(did).map(|n| sanitize_display(n, 256));
     // The membership's own name first; the name the community gives itself in
@@ -421,7 +421,7 @@ pub(crate) fn sync(vetting: &mut VettingState, config: &Config, now: DateTime<Ut
             community: community_name(&t.community)
                 .unwrap_or_else(|| shorten_did(&t.community, 48)),
             uses_left: t.uses_left,
-            expires: t.expires_at.format("%Y-%m-%d").to_string(),
+            expires: openvtc_core::time_fmt::date(t.expires_at),
             live: t.is_live(now),
             // A ticket whose link the published URI cannot carry simply has no
             // link; its code still reads aloud.
@@ -448,10 +448,10 @@ pub(crate) fn sync(vetting: &mut VettingState, config: &Config, now: DateTime<Ut
             community: community_name(&s.community)
                 .unwrap_or_else(|| shorten_did(&s.community, 48)),
             method: method_label(s.method).to_string(),
-            issued: s.issued_at.format("%Y-%m-%d").to_string(),
-            valid_until: s.valid_until.format("%Y-%m-%d").to_string(),
+            issued: openvtc_core::time_fmt::date(s.issued_at),
+            valid_until: openvtc_core::time_fmt::date(s.valid_until),
             withdrawal: s.withdrawal.as_ref().map(|w| match w.recorded_at {
-                Some(at) => format!("withdrawn — recorded {}", at.format("%Y-%m-%d")),
+                Some(at) => format!("withdrawn — recorded {}", openvtc_core::time_fmt::date(at)),
                 None => "withdrawal sent — not yet recorded".to_string(),
             }),
             withdrawal_recorded: s
@@ -463,7 +463,7 @@ pub(crate) fn sync(vetting: &mut VettingState, config: &Config, now: DateTime<Ut
 
     // Declines, newest first: the ones still on the desk in their grace, then
     // the archived. Community and date only — a decline keeps no identifier.
-    let mut declined: Vec<(chrono::DateTime<Utc>, String)> = book
+    let mut declined: Vec<(SystemTime, String)> = book
         .desk
         .iter()
         .filter_map(|e| match &e.state {
@@ -485,7 +485,7 @@ pub(crate) fn sync(vetting: &mut VettingState, config: &Config, now: DateTime<Ut
         .map(|(at, community)| {
             (
                 community_name(&community).unwrap_or_else(|| shorten_did(&community, 48)),
-                at.format("%Y-%m-%d").to_string(),
+                openvtc_core::time_fmt::date(at),
             )
         })
         .collect();
@@ -493,7 +493,7 @@ pub(crate) fn sync(vetting: &mut VettingState, config: &Config, now: DateTime<Ut
     // Hidden-vetting attestations, newest first, the same way: recorded as signed, but with no
     // statement in `issued` to list them by.
     use openvtc_core::vetting::book::is_hidden_attestation;
-    let mut attested_hidden: Vec<(chrono::DateTime<Utc>, String)> = book
+    let mut attested_hidden: Vec<(SystemTime, String)> = book
         .desk
         .iter()
         .filter_map(|e| match &e.state {
@@ -519,7 +519,7 @@ pub(crate) fn sync(vetting: &mut VettingState, config: &Config, now: DateTime<Ut
         .map(|(at, community)| {
             (
                 community_name(&community).unwrap_or_else(|| shorten_did(&community, 48)),
-                at.format("%Y-%m-%d").to_string(),
+                openvtc_core::time_fmt::date(at),
             )
         })
         .collect();
@@ -535,7 +535,7 @@ pub(crate) fn sync(vetting: &mut VettingState, config: &Config, now: DateTime<Ut
 /// journey offers is one the list already had, and those act on the
 /// highlighted row. A journey whose application or request has gone closes,
 /// rather than drawing steps for something that no longer exists.
-pub(crate) fn sync_journey(vetting: &mut VettingState, config: &Config, now: DateTime<Utc>) {
+pub(crate) fn sync_journey(vetting: &mut VettingState, config: &Config, now: SystemTime) {
     use openvtc_core::vetting::journey::{applicant_journey, vetter_journey};
     let book = &config.private.vetting;
     let view = match &vetting.journey_target {
@@ -592,11 +592,11 @@ mod tests {
     use crate::state_handler::dispatch_util::test_config;
     use crate::state_handler::main_page::content::VettingState;
     use crate::state_handler::vetting_actions::test_support::read_as;
-    use chrono::Utc;
     use openvtc_core::config::account::PersonaId;
     use openvtc_core::vetting::applicant::{Application, NextStep};
     use openvtc_core::vetting::mode::VetterMode;
     use openvtc_core::vetting::tickets::{DEFAULT_VALIDITY, Ticket};
+    use std::time::SystemTime;
 
     /// A hidden-vetting attestation is in History once archived, and is not taken for a
     /// signed statement or a decline.
@@ -604,7 +604,7 @@ mod tests {
     fn an_archived_hidden_attestation_is_in_history() {
         use openvtc_core::vetting::book::{HIDDEN_ATTESTATION_PREFIX, VettedOutcome, VettedRecord};
         let community = "did:web:first-vtc.example";
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut config = test_config();
         config.private.vetting.vetted.push(VettedRecord {
             community: community.to_string(),
@@ -614,9 +614,9 @@ mod tests {
             },
         });
         let mut v = VettingState::default();
-        sync(&mut v, &config, Utc::now());
+        sync(&mut v, &config, SystemTime::now());
         assert_eq!(v.attested_hidden.len(), 1);
-        assert_eq!(v.attested_hidden[0].1, now.format("%Y-%m-%d").to_string());
+        assert_eq!(v.attested_hidden[0].1, openvtc_core::time_fmt::date(now));
         assert!(v.issued.is_empty());
         assert!(v.declined.is_empty());
     }
@@ -625,7 +625,7 @@ mod tests {
     #[test]
     fn a_ticket_from_another_mode_is_marked() {
         let community = "did:web:first-vtc.example";
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut config = test_config();
         let mut ticket = Ticket::issue(
             community,
@@ -644,7 +644,7 @@ mod tests {
             now,
         );
         let mut v = VettingState::default();
-        sync(&mut v, &config, Utc::now());
+        sync(&mut v, &config, SystemTime::now());
         assert_eq!(
             v.tickets[0].mode_note.as_deref(),
             Some("issued under PCS ZKP")
@@ -655,7 +655,7 @@ mod tests {
             VetterMode::PcsZkp,
             now,
         );
-        sync(&mut v, &config, Utc::now());
+        sync(&mut v, &config, SystemTime::now());
         assert_eq!(v.tickets[0].mode_note, None);
     }
 
@@ -666,12 +666,12 @@ mod tests {
             "did:web:vtc.example",
             PersonaId::new(),
             "did:key:zGone",
-            Utc::now(),
+            SystemTime::now(),
         )
         .unwrap();
         config.private.vetting.applications.push(app);
         let mut v = VettingState::default();
-        sync(&mut v, &config, Utc::now());
+        sync(&mut v, &config, SystemTime::now());
         assert!(
             v.directory_communities.is_empty(),
             "a deleted persona's application is not a searcher: {:?}",
@@ -706,7 +706,12 @@ mod tests {
         config
             .private
             .vetting
-            .start_application("did:web:vtc.example", persona, "did:key:zA", Utc::now())
+            .start_application(
+                "did:web:vtc.example",
+                persona,
+                "did:key:zA",
+                SystemTime::now(),
+            )
             .unwrap();
         config.private.vetting.tickets.push(Ticket::issue(
             "did:web:vtc.example",
@@ -714,10 +719,10 @@ mod tests {
             vec![],
             1,
             DEFAULT_VALIDITY,
-            Utc::now(),
+            SystemTime::now(),
         ));
         let mut v = VettingState::default();
-        sync(&mut v, &config, Utc::now());
+        sync(&mut v, &config, SystemTime::now());
         assert_eq!(v.applications.len(), 1);
         assert_eq!(
             v.applications[0].next_step.as_deref(),

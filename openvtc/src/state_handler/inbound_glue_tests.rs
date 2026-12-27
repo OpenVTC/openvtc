@@ -4,6 +4,7 @@
 //! `openvtc_core::inbound`.
 
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use affinidi_tdk::secrets_resolver::secrets::Secret;
 use affinidi_tdk::{TDK, didcomm::Message};
@@ -40,7 +41,7 @@ fn member_config(vtc: &str) -> Config {
             key_refs: vec![],
             mediator_did: None,
             origin_context_id: "openvtc".into(),
-            created_at: chrono::Utc::now(),
+            created_at: SystemTime::now(),
             label: None,
         },
     );
@@ -50,9 +51,9 @@ fn member_config(vtc: &str) -> Config {
         "openvtc/x".into(),
         pid,
         uuid::Uuid::new_v4(),
-        chrono::Utc::now(),
+        SystemTime::now(),
     );
-    record.activate(chrono::Utc::now());
+    record.activate(SystemTime::now());
     config.account.add_membership(record);
     config.identities.insert(
         pid,
@@ -130,7 +131,7 @@ async fn a_tsp_git_ns_view_answer_loads_the_repos_view() {
         "type": "https://trusttasks.org/spec/git-ns/view/0.6#response",
         "issuer": vtc,
         "recipient": PERSONA,
-        "issuedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        "issuedAt": openvtc_core::time_fmt::rfc3339_secs(SystemTime::now()),
         "threadId": thid,
         "payload": {
             "accounts": [],

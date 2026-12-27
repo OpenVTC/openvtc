@@ -11,7 +11,6 @@
 //! caller uses, and plans then runs.
 
 use crate::state_handler::main_page::status::Status;
-use chrono::{DateTime, Utc};
 use openvtc_core::config::Config;
 use openvtc_core::config::account::PersonaId;
 use openvtc_core::config::community_context;
@@ -19,6 +18,7 @@ use openvtc_core::vetting::book::{Adopted, DrawHold};
 use openvtc_core::vetting::queries::{CommunityQuery, QueryKind};
 use openvtc_core::vetting::vetter::Attestation;
 use openvtc_core::vetting::wire;
+use std::time::SystemTime;
 
 use super::desk::session_id_of;
 use super::dispatch::{panel, show};
@@ -77,7 +77,7 @@ pub(super) fn plan_ask_for_challenge(
         community: app.community.clone(),
         persona: app.persona,
         kind: QueryKind::PcsChallenge,
-        sent_at: Utc::now(),
+        sent_at: SystemTime::now(),
     });
     if announce {
         show(
@@ -129,7 +129,8 @@ pub(crate) fn hidden_vetting_tick(
     community: &str,
     work: &mut Vec<PcsWork>,
 ) {
-    let effect = plan_hidden_vetting_tick(ctx.state, ctx.config, community, Utc::now(), work);
+    let effect =
+        plan_hidden_vetting_tick(ctx.state, ctx.config, community, SystemTime::now(), work);
     run_local(ctx, effect);
 }
 
@@ -140,7 +141,7 @@ pub(super) fn plan_hidden_vetting_tick(
     state: &mut State,
     config: &mut Config,
     community: &str,
-    now: DateTime<Utc>,
+    now: SystemTime,
     work: &mut Vec<PcsWork>,
 ) -> VettingEffect {
     let mut steps = ensure_hidden_vetter(config, community, now);
@@ -309,7 +310,7 @@ pub(super) fn plan_hidden_vetting_tick(
 pub(super) fn ensure_hidden_vetter(
     config: &mut Config,
     community: &str,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> Vec<Step> {
     let book = &config.private.vetting;
     if book.hidden_vetter.iter().any(|h| h.community == community) {
@@ -353,7 +354,7 @@ pub(super) fn ensure_hidden_vetter(
 pub(super) fn plan_check_hidden_key(
     state: &mut State,
     config: &mut Config,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> VettingEffect {
     let index = match panel(state).mode {
         crate::state_handler::main_page::content::VettingMode::HiddenVetting { index } => index,
@@ -391,7 +392,7 @@ pub(super) fn plan_check_hidden_key(
 /// what blocks it and until when. Said from the book as it was before the pass, which is what
 /// the pass acts on, once the pass has run — unless the pass said a warning or an error, which
 /// stays on the status line ([`Step::Summary`]).
-pub(super) fn plan_draw_now(config: &mut Config, now: DateTime<Utc>) -> VettingEffect {
+pub(super) fn plan_draw_now(config: &mut Config, now: SystemTime) -> VettingEffect {
     // Asked by hand: a lost enrolment is worth one more ask — the community may now re-issue it
     // to the same identifier, and it bounds how many times it will.
     for held in &mut config.private.vetting.hidden_vetter {
@@ -452,7 +453,7 @@ pub(super) fn plan_attest_hidden(
     entry: &openvtc_core::vetting::vetter::DeskEntry,
     vetter_did: &str,
     attestation: Attestation,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> VettingEffect {
     if !connected {
         show(state, Status::error(ATTEST_UNCONNECTED));
@@ -521,7 +522,7 @@ pub(super) fn cannot_attest_hidden(
     entry: &openvtc_core::vetting::vetter::DeskEntry,
     why: &str,
     waiting: bool,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) {
     let outlook = config
         .private
@@ -584,7 +585,7 @@ mod tests {
         let id = config
             .private
             .vetting
-            .start_application(FIRST, persona, "did:key:zJoin", Utc::now())
+            .start_application(FIRST, persona, "did:key:zJoin", SystemTime::now())
             .unwrap()
             .id
             .clone();
@@ -663,7 +664,7 @@ mod tests {
         let mut work = Vec::new();
 
         let effect =
-            plan_hidden_vetting_tick(&mut state, &mut config, FIRST, Utc::now(), &mut work);
+            plan_hidden_vetting_tick(&mut state, &mut config, FIRST, SystemTime::now(), &mut work);
 
         assert!(effect.0.is_empty());
         assert!(work.is_empty());
@@ -688,7 +689,7 @@ mod tests {
         let mut work = Vec::new();
 
         let effect =
-            plan_hidden_vetting_tick(&mut state, &mut config, FIRST, Utc::now(), &mut work);
+            plan_hidden_vetting_tick(&mut state, &mut config, FIRST, SystemTime::now(), &mut work);
         let [Step::Persist(message)] = effect.0.as_slice() else {
             panic!("saved and said");
         };
@@ -699,7 +700,7 @@ mod tests {
         assert!(work.is_empty());
 
         let effect =
-            plan_hidden_vetting_tick(&mut state, &mut config, FIRST, Utc::now(), &mut work);
+            plan_hidden_vetting_tick(&mut state, &mut config, FIRST, SystemTime::now(), &mut work);
         assert!(effect.0.is_empty(), "said once");
         assert!(work.is_empty());
     }
@@ -711,16 +712,16 @@ mod tests {
         config.private.vetting = hidden_vetter_book(0, true).0;
         panel(&mut state).mode = VettingMode::HiddenVetting { index: 0 };
 
-        let effect = plan_check_hidden_key(&mut state, &mut config, Utc::now());
+        let effect = plan_check_hidden_key(&mut state, &mut config, SystemTime::now());
         assert!(effect.0.is_empty());
         assert_eq!(said(&mut state).severity, Severity::Warning);
 
         config.private.vetting.hidden_vetter[0].last_refusal = Some(HiddenRefusal {
             what: "enrol".into(),
             code: "vtc/pcs:identifierRebound".into(),
-            at: Utc::now(),
+            at: SystemTime::now(),
         });
-        let effect = plan_check_hidden_key(&mut state, &mut config, Utc::now());
+        let effect = plan_check_hidden_key(&mut state, &mut config, SystemTime::now());
         assert!(config.private.vetting.hidden_vetter[0].key.is_some());
         let [Step::MarkDirty, Step::Status(word), Step::RefreshVetterSide] = effect.0.as_slice()
         else {
@@ -731,7 +732,7 @@ mod tests {
         // An index past the engines: nothing.
         panel(&mut state).mode = VettingMode::HiddenVetting { index: 5 };
         assert!(
-            plan_check_hidden_key(&mut state, &mut config, Utc::now())
+            plan_check_hidden_key(&mut state, &mut config, SystemTime::now())
                 .0
                 .is_empty()
         );
@@ -743,7 +744,7 @@ mod tests {
         config.private.vetting = hidden_vetter_book(0, true).0;
         config.private.vetting.hidden_vetter[0].lost_reasked = true;
 
-        let effect = plan_draw_now(&mut config, Utc::now());
+        let effect = plan_draw_now(&mut config, SystemTime::now());
 
         assert!(!config.private.vetting.hidden_vetter[0].lost_reasked);
         let [Step::RefreshVetterSide, Step::Summary(word)] = effect.0.as_slice() else {
@@ -771,7 +772,7 @@ mod tests {
         use vta_sdk::protocols::vetting::request;
         let mut config = test_config();
         let mut state = State::default();
-        let now = Utc::now();
+        let now = SystemTime::now();
         let ticket = request::v0_1::Ticket::ShortCodeTicket(
             request::v0_1::ShortCodeTicket::try_from(
                 request::v0_1::ShortCodeTicket::builder().code("0000-0000"),

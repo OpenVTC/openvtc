@@ -17,6 +17,7 @@
 use crate::state_handler::main_page::status::Status;
 #[allow(unused_imports)]
 use crate::state_handler::state::PublishState;
+use std::time::SystemTime;
 use tokio::sync::{mpsc::UnboundedSender, watch};
 
 use crate::state_handler::actions::Action;
@@ -1389,7 +1390,7 @@ async fn assert_personhood(ctx: &mut ActionCtx<'_>, witnessed: Option<Vec<String
         ));
         return Handled::Continue;
     };
-    if !challenge.is_live(chrono::Utc::now()) {
+    if !challenge.is_live(SystemTime::now()) {
         // Drop it rather than send: the community would refuse it, and
         // leaving a dead challenge on screen invites a second attempt
         // that fails the same way.
@@ -1529,6 +1530,7 @@ mod tests {
     use super::*;
     use crate::state_handler::dispatch_util::{test_config, test_tdk};
     use crate::state_handler::main_page::content::ManagedDid;
+    use std::time::{Duration, SystemTime};
     use tokio::sync::mpsc;
 
     /// Everything the handler needs, owned by the test so it can be borrowed
@@ -1803,7 +1805,7 @@ mod tests {
             context.into(),
             persona,
             uuid::Uuid::new_v4(),
-            chrono::Utc::now(),
+            SystemTime::now(),
         );
         record.status = status;
         h.config.account.add_membership(record);
@@ -1839,7 +1841,7 @@ mod tests {
                 key_refs: vec![],
                 mediator_did: None,
                 origin_context_id: "openvtc/acme".into(),
-                created_at: chrono::Utc::now(),
+                created_at: SystemTime::now(),
                 label: Some("Kernel me".into()),
             },
         );
@@ -1888,7 +1890,7 @@ mod tests {
             "openvtc/other".into(),
             persona,
             uuid::Uuid::new_v4(),
-            chrono::Utc::now(),
+            SystemTime::now(),
         );
         other.status = CommunityStatus::Removed;
         h.config.account.add_membership(other);
@@ -2127,7 +2129,7 @@ mod tests {
                 persona,
                 challenge_id: uuid::Uuid::new_v4(),
                 match_code: "ABCD-EFGH".into(),
-                expires_at: chrono::Utc::now() + chrono::TimeDelta::minutes(10),
+                expires_at: SystemTime::now() + Duration::from_mins(10),
             },
         );
         let bob = std::sync::Arc::new("did:webvh:QmScidBob:example.com:bob".to_string());
@@ -2138,7 +2140,7 @@ mod tests {
                 our_did: std::sync::Arc::new("did:peer:2.Vz6MkOurs".into()),
                 remote_p_did: bob.clone(),
                 remote_did: std::sync::Arc::new("did:peer:2.Vz6MkTheirs".into()),
-                created: chrono::Utc::now(),
+                created: SystemTime::now(),
                 state: RelationshipState::Established,
                 our_persona: Some(persona),
                 needs_reestablishment: false,
@@ -2147,7 +2149,7 @@ mod tests {
         h.config.private.witnessings.push(WitnessRecord {
             remote_p_did: bob.to_string(),
             relationship_did: "did:peer:2.Vz6MkOurs".into(),
-            witnessed_at: chrono::Utc::now(),
+            witnessed_at: SystemTime::now(),
             witnessed: Witnessed {
                 session_id: "urn:uuid:session-1".into(),
                 credential_id: "vwc-1".into(),

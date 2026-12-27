@@ -11,12 +11,12 @@
 use crate::state_handler::main_page::status::Status;
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use openvtc_core::config::Config;
 use openvtc_core::config::account::PersonaId;
 use openvtc_core::vetting::queries::{CommunityQuery, QueryKind};
 use openvtc_core::vetting::wire;
 use serde_json::Value;
+use std::time::SystemTime;
 
 use super::dispatch::show;
 use super::effect::{Step, Undo, VettingEffect, run};
@@ -37,7 +37,7 @@ use openvtc_core::vetting::pcs_vta::PcsError;
 
 /// Whether there is hidden-vetting work the VTA should be asked to do now: something queued for
 /// it, or an application without its engine — and the VTA is not in its backoff.
-pub(crate) fn pcs_work_due(config: &Config, now: DateTime<Utc>) -> bool {
+pub(crate) fn pcs_work_due(config: &Config, now: SystemTime) -> bool {
     let book = &config.private.vetting;
     let owed = book.pcs_due
         || !book.pcs_inbox.is_empty()
@@ -199,7 +199,7 @@ fn pcs_notice(config: &mut Config, notice: Notice, persona: Option<PersonaId>) {
 /// Take what a hidden-vetting job at the VTA answered: record it, and send the community or the
 /// applicant whatever the VTA built.
 pub(crate) async fn apply_pcs_outcome(ctx: &mut ActionCtx<'_>, outcome: PcsOutcome) {
-    run(ctx, plan_pcs_outcome(outcome, Utc::now())).await;
+    run(ctx, plan_pcs_outcome(outcome, SystemTime::now())).await;
 }
 
 /// One step of applying a job's answers, planned when it is reached.
@@ -209,7 +209,7 @@ pub(super) enum PcsAnswer {
     Result {
         work: Box<PcsWork>,
         result: Box<Result<PcsDone, PcsError>>,
-        now: DateTime<Utc>,
+        now: SystemTime,
     },
     /// Every answer is in: drop the inbox entries the job finished with, and set the backoff.
     Settled {
@@ -218,14 +218,14 @@ pub(super) enum PcsAnswer {
         finished: Vec<bool>,
         /// The first unreachable error, if the VTA could not be reached.
         unreachable: Option<String>,
-        now: DateTime<Utc>,
+        now: SystemTime,
     },
 }
 
 /// Plan [`apply_pcs_outcome`] at `now`: one [`Step::PcsAnswer`] per answer, in the order the
 /// job did the work, then the job's bookkeeping. Which inbox entries it finished with, and
 /// whether the VTA was reached, are read from the answers alone.
-pub(super) fn plan_pcs_outcome(outcome: PcsOutcome, now: DateTime<Utc>) -> VettingEffect {
+pub(super) fn plan_pcs_outcome(outcome: PcsOutcome, now: SystemTime) -> VettingEffect {
     let PcsOutcome {
         inbox_taken,
         results,
@@ -292,7 +292,7 @@ pub(super) fn plan_pcs_answer(
                     let retry =
                         now + openvtc_core::vetting::book::hidden_retry_after(book.pcs_failures);
                     book.pcs_retry_at = Some(retry);
-                    tracing::warn!(error = %e, %retry, "could not reach the VTA for hidden-vetting work; asking again later");
+                    tracing::warn!(error = %e, retry = %openvtc_core::time_fmt::rfc3339(retry), "could not reach the VTA for hidden-vetting work; asking again later");
                 }
                 None => {
                     book.pcs_failures = 0;
@@ -315,7 +315,7 @@ fn plan_pcs_result(
     config: &mut Config,
     work: PcsWork,
     result: Result<PcsDone, PcsError>,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> VettingEffect {
     match (work, result) {
         (PcsWork::VetterShow { .. }, Err(e)) => {
@@ -453,7 +453,7 @@ fn plan_recovery(
     community: &str,
     persona: PersonaId,
     result: Result<PcsDone, PcsError>,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> VettingEffect {
     use openvtc_core::vetting::binding::{KeyPhase, RecoverRefusal, key_lines};
     let name = community_display(config, community);
@@ -529,7 +529,7 @@ fn plan_enrolment(
     persona: PersonaId,
     did: &str,
     request: &openvtc_core::vetting::wire::pcs::RootRequest,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> VettingEffect {
     let document = match wire::pcs_root_request(did, community, request) {
         Ok(d) => d,
@@ -580,7 +580,7 @@ fn plan_draw(
     persona: PersonaId,
     did: &str,
     request: &openvtc_core::vetting::wire::pcs::TokensRequest,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> VettingEffect {
     let document = match wire::pcs_tokens_request(did, community, request) {
         Ok(d) => d,
@@ -628,7 +628,7 @@ fn plan_attestation(
     vetter_did: &str,
     session_id: &str,
     attestation: &Value,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> VettingEffect {
     let Some(previous) = config
         .private
@@ -680,7 +680,7 @@ fn apply_pcs_inbound(
     config: &mut Config,
     item: PcsInbound,
     result: Result<PcsDone, PcsError>,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) {
     use openvtc_core::vetting::pcs_vta::tasks;
     if let Err(PcsError::Unreachable(_)) = &result {
@@ -904,7 +904,7 @@ mod tests {
     #[test]
     fn an_outcome_is_one_answer_a_step_then_the_bookkeeping() {
         let persona = PersonaId::new();
-        let now = Utc::now();
+        let now = SystemTime::now();
         let effect = plan_pcs_outcome(
             PcsOutcome {
                 inbox_taken: 2,
@@ -981,7 +981,7 @@ mod tests {
                 inbox_taken: 2,
                 finished: vec![true, false],
                 unreachable: Some("down".into()),
-                now: Utc::now(),
+                now: SystemTime::now(),
             },
         );
 
@@ -1007,7 +1007,7 @@ mod tests {
         let mut state = State::default();
         let (book, persona) = hidden_vetter_book(0, false);
         config.private.vetting = book;
-        let now = Utc::now();
+        let now = SystemTime::now();
         let params = config.private.vetting.hidden_vetter[0].params.clone();
 
         let effect = plan_pcs_answer(
@@ -1099,7 +1099,7 @@ mod tests {
                     session_id: "s".into(),
                 }),
                 result: Box::new(Ok(PcsDone::Attested(serde_json::json!({})))),
-                now: Utc::now(),
+                now: SystemTime::now(),
             },
         );
         assert!(effect.0.is_empty());

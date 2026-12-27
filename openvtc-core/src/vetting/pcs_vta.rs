@@ -130,8 +130,8 @@ pub fn parameters(params: &HiddenParams) -> Value {
         "tickLength": params.tick_length.clone().unwrap_or_else(|| DEFAULT_TICK_TEXT.to_string()),
         "events": params.events.iter().map(|e| json!({
             "eventId": e.event_id,
-            "startDate": e.start_date,
-            "endDate": e.end_date,
+            "startDate": crate::time_fmt::date_string(e.start_date),
+            "endDate": crate::time_fmt::date_string(e.end_date),
             "groupFloor": e.group_floor.max(1),
             "tiers": e.tiers.iter().map(|t| json!({
                 "name": t.name,
@@ -172,9 +172,11 @@ pub struct AttestationMeta {
     /// The `digestMultibase` of the card the vetter checked.
     pub card_digest_multibase: String,
     /// First day of validity.
-    pub valid_from: chrono::NaiveDate,
+    #[serde(with = "crate::time_fmt::serde_date")]
+    pub valid_from: time::Date,
     /// Last day of validity.
-    pub valid_until: chrono::NaiveDate,
+    #[serde(with = "crate::time_fmt::serde_date")]
+    pub valid_until: time::Date,
     /// The label of the token the vetter attested with (`token/2026-09`).
     pub token_label: String,
     /// That token's serial.

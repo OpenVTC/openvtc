@@ -36,6 +36,7 @@
 
 use affinidi_did_resolver_cache_sdk::DIDCacheClient;
 use serde_json::Value;
+use std::time::SystemTime;
 use tracing::{debug, warn};
 use vta_sdk::client::VtaClient;
 
@@ -127,7 +128,7 @@ pub async fn sync_membership_credentials(
             credential,
             &vtc_did,
             resolver,
-            chrono::Utc::now(),
+            SystemTime::now(),
         )
         .await
         {

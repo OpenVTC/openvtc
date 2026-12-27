@@ -914,7 +914,7 @@ pub async fn delete_community_context(
 mod tests {
     use super::*;
     use crate::config::account::CommunityStatus;
-    use chrono::Utc;
+    use std::time::SystemTime;
     use uuid::Uuid;
 
     const TOP: &str = "openvtc";
@@ -930,7 +930,7 @@ mod tests {
             key_refs: vec![],
             mediator_did: None,
             origin_context_id: origin.to_string(),
-            created_at: Utc::now(),
+            created_at: SystemTime::now(),
             label: None,
         }
     }
@@ -950,7 +950,7 @@ mod tests {
             context.into(),
             persona.persona_id,
             Uuid::new_v4(),
-            Utc::now(),
+            SystemTime::now(),
         ));
     }
 
@@ -1060,7 +1060,7 @@ mod tests {
     fn application(persona: PersonaId, community: &str, context: &str) -> Application {
         let mut book = crate::vetting::VettingBook::default();
         let app = book
-            .start_application(community, persona, "did:webvh:join", Utc::now())
+            .start_application(community, persona, "did:webvh:join", SystemTime::now())
             .unwrap();
         app.context_id = Some(context.to_string());
         book.applications.remove(0)

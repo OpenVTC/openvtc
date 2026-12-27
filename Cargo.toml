@@ -28,7 +28,7 @@ openvtc-core = { version = "0.10.0", path = "openvtc-core", default-features = f
 # not unify. DTG Credentials v1 (0.12+) is not wire-compatible with earlier
 # lines, so VTI, trust-tasks and this client move together. Check: one
 # `dtg-credentials` node in `cargo tree -i`.
-dtg-credentials = "0.17"
+dtg-credentials = "0.19"
 
 aes-gcm = "0.11"
 # Derives the unlock-code and `ProtectedConfig` keys with `hash_password_into`
@@ -37,8 +37,8 @@ aes-gcm = "0.11"
 argon2 = "0.6"
 # Follows `vta-sdk`: the `affinidi-tdk` line the pinned `vta-sdk` declares, or
 # the graph holds two TDKs.
-affinidi-tdk = "0.53"
-affinidi-data-integrity = "0.10"
+affinidi-tdk = "0.61"
+affinidi-data-integrity = "0.11"
 # Decodes a community's Bitstring Status List (`openvtc-core::status_list`);
 # `vta-sdk`'s own reader cannot verify a list signed with a proof set.
 affinidi-status-list = "0.3"
@@ -54,7 +54,7 @@ affinidi-messaging-core = "0.1.15"
 # Carries `trust-tasks-rs` types in its own API, so it must be the line built on
 # the `trust-tasks-rs` / `vta-sdk` pinned here; any other line is a second,
 # non-unifying `trust-tasks-rs`. Check: one node each in `cargo tree -i`.
-affinidi-messaging-sdk = "0.54"
+affinidi-messaging-sdk = "0.59"
 # `StreamExt::next` on the `BoxStream` from `MessagingService::subscribe`.
 futures-util = "0.3"
 # Agent names: parse, canonicalise and match `alsoKnownAs` (see `CLAUDE.md`).
@@ -63,7 +63,7 @@ agent-names = "0.3"
 # The `agent-names` feature (not default) provides `DIDCacheClient::resolve_any`.
 # The patch is a floor: 0.8.37 refuses did:webvh fetches to non-public hosts,
 # 0.8.39 refuses a deactivated did:webvh, 0.8.43 resolves did:scid natively.
-affinidi-did-resolver-cache-sdk = { version = "0.10", features = [
+affinidi-did-resolver-cache-sdk = { version = "0.11.3", features = [
   "agent-names",
 ] }
 # `guarded_dns_resolver`, so `health`'s probe client applies the resolver's own
@@ -72,6 +72,10 @@ affinidi-did-web = "0.3"
 # `blocked_in_chain`, so `health` recognises a guard refusal by type rather than
 # by its message. The node `affinidi-did-web` and `affinidi-tdk-common` use.
 affinidi-net-guard = "0.1.2"
+# The time types the affinidi-tdk 0.59 / trust-tasks 0.47 / vta-sdk 0.114 APIs
+# take, and openvtc's own: `SystemTime` instants stored as RFC 3339
+# (`affinidi_time::serde_rfc3339`), the form earlier releases wrote.
+affinidi-time = "0.1.2"
 anyhow = "1.0"
 # `#[async_trait]` for the `RelationshipKv` backend behind the SDK's
 # `PersistentRelationshipStore`; the trait is declared with the same macro.
@@ -82,7 +86,6 @@ arboard = { version = "3.6.1", features = ["wayland-data-control"] }
 base64 = "0.23"
 bip39 = "3.0"
 byteorder = "1.5"
-chrono = "0.4"
 clap = { version = "4.6", features = ["derive"] }
 console = "0.16"
 crossterm = { version = "0.29", features = ["event-stream"] }
@@ -93,16 +96,16 @@ dirs = "7.0"
 # on one `vta-sdk` line; this must be the release on the line pinned below, or
 # the graph holds two sdks (`git_signing` hands it a `VtaClient`). `vgi-core` is
 # always the same release as `did-git-sign`.
-# 0.43 is the VGI release on vta-sdk 0.106.
-did-git-sign = "0.43.0"
-vgi-core = "0.43.0"
+# 0.46 is the VGI release on vta-sdk 0.114.
+did-git-sign = "0.47.0"
+vgi-core = "0.47.0"
 dialoguer = { version = "0.12", features = ["password"] }
 # Must be the node the resolver uses (`cargo tree -i didwebvh-rs`: one node).
 # 0.8.1+ mints a did:webvh with its did:scid presentation. All DID <-> URL
 # handling goes through this crate (see `CLAUDE.md`).
 # 0.8.6 requires the TDK 0.53 generation (`affinidi-did-common` 0.6,
 # `-data-integrity` 0.10, `-secrets-resolver` 0.7), so no older copy lingers.
-didwebvh-rs = "0.8.6"
+didwebvh-rs = "0.11"
 ed25519-dalek-bip32 = "0.3"
 hkdf = "0.13"
 hex = "0.4"
@@ -116,17 +119,19 @@ libc = "0.2"
 keyring-core = "1"
 linux-keyutils-keyring-store = "1"
 multibase = "0.9"
-# Must be the `pgp` line `openpgp-card-rpgp` requires (0.9 -> `^0.21`): the
+# Must be the `pgp` line `openpgp-card-rpgp` requires (0.11 -> `^0.23`): the
 # card's `CardSlot` implements that line's key traits, so the two move in one
-# change (both are on rand 0.8 and x25519-dalek 2). In Dependabot's
-# ignore list with `rand` and `x25519-dalek`.
-pgp = "0.21"
+# change, with `rand-pgp`, `ed25519-dalek` and `x25519-dalek`, whose types go
+# straight to `pgp`. In Dependabot's ignore list with them.
+pgp = "0.23"
 # Default features off: only the module matrix is needed (drawn with
 # half-blocks), not `image` output.
 qrcode = { version = "0.15", default-features = false }
-# Held at 0.8 by `pgp` 0.21, which takes an `R: CryptoRng + Rng` from the
-# rand_core 0.6 traits; our `OsRng` is handed to it directly. Moves with `pgp`.
+# Held at 0.8 by `vti-voting`, whose arkworks stack is on the rand_core 0.6
+# traits: our generator is handed to its ballot pacer directly.
 rand = "0.8"
+# The generator handed to `pgp`, which is on rand 0.10. Moves with `pgp`.
+rand-pgp = { package = "rand", version = "0.10" }
 ratatui = "0.30"
 secrecy = { version = "0.10", features = ["serde"] }
 serde = "1.0"
@@ -161,11 +166,21 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Runtime only: the specs this workspace speaks are generated by
 # `openvtc-core/build.rs` (`openvtc_core::specs`), so no prebuilt spec family is
 # enabled. Check: one node each, dev graph included (`-e normal,build,dev`).
-trust-tasks-rs = { version = "0.44.7", default-features = false }
-trust-tasks-capability-client = "0.44.5"
+trust-tasks-rs = { version = "0.48", default-features = false }
+trust-tasks-capability-client = "0.48"
 # Build dependency of `openvtc-core`: generates `openvtc_core::specs` from the
 # vendored bundles pinned in `openvtc-core/trust-tasks.lock`.
-trust-tasks-build = "0.3.1"
+trust-tasks-build = "0.5"
+# Calendar dates (`time::Date`, stored as `YYYY-MM-DD`) and the TUI's date
+# formatting (`openvtc_core::time_fmt`). `local-offset` for the activity-log
+# clock, read once at start-up while the process has one thread.
+time = { version = "0.3", features = [
+  "formatting",
+  "local-offset",
+  "macros",
+  "parsing",
+  "serde",
+] }
 tui-input = "0.15"
 url = "2.5"
 uuid = { version = "1.23", features = ["v4", "fast-rng", "serde"] }
@@ -180,7 +195,7 @@ uuid = { version = "1.23", features = ["v4", "fast-rng", "serde"] }
 # Floor 0.105: unsigned trust-task refusals are rejected (VTI #3070), so an
 # `UnsupportedTaskType` carries the VTA's signature and cannot be forged on the
 # wire (OVT-B010).
-vta-sdk = { version = "0.106.0", features = [
+vta-sdk = { version = "0.117.0", features = [
   "session",
   "client",
   # Registers the same per-platform credential store as the other VTI tools
@@ -200,17 +215,15 @@ vta-sdk = { version = "0.106.0", features = [
   "vp",
 ] }
 reqwest = { version = "0.13", features = ["json"] }
-# Held at 2.x by the OpenPGP stack: our `StaticSecret` goes straight to `pgp`'s
-# `ecdh::SecretKey::Curve25519Legacy`. The 3.x copy in the graph comes from the
-# TDK crypto stack (`affinidi-crypto`) and no type crosses between the two.
-# Moves with `pgp`.
-x25519-dalek = { version = "2.0", features = ["static_secrets"] }
+# Our `VerifyingKey` and `StaticSecret` go straight to `pgp`. Move with `pgp`.
+ed25519-dalek = "3"
+x25519-dalek = { version = "3", features = ["static_secrets"] }
 zeroize = "1.8"
 
 # OpenPGP card support (the default `openpgp-card` feature).
-openpgp-card = "0.7"
+openpgp-card = "0.8"
 card-backend-pcsc = "0.5"
-openpgp-card-rpgp = "0.9"
+openpgp-card-rpgp = "0.11"
 
 [profile.release]
 lto = true

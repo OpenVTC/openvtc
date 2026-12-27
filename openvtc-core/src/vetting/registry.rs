@@ -13,9 +13,10 @@
 //! SDK type. That type refuses unknown members, and a profile written by a
 //! newer build must not stop an older one from opening the config.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use crate::time_fmt::Rfc3339Date;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::time::SystemTime;
 use vta_sdk::protocols::vetting::vetters::list::v0_1 as list;
 use vta_sdk::protocols::vetting::vetters::profile::v0_1::{
     self as profile, CalendarDate, CountryCode, LanguageTag, PlaceName, VetterAcceptsDocumentation,
@@ -139,8 +140,10 @@ fn optional(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
-fn date(field: &'static str, text: &str) -> Result<NaiveDate, DraftError> {
-    NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").map_err(|_| DraftError::Date(field))
+fn date(field: &'static str, text: &str) -> Result<Rfc3339Date, DraftError> {
+    crate::time_fmt::parse_date(text.trim())
+        .and_then(|d| crate::time_fmt::to_rfc3339_date(d).ok())
+        .ok_or(DraftError::Date(field))
 }
 
 /// A value the published type refuses outright — a place name past its bound, a
@@ -244,8 +247,8 @@ impl EventDraft {
         let place = event.location.as_ref();
         Self {
             name: event.name.as_str().to_string(),
-            start_date: event.start_date.0.format("%Y-%m-%d").to_string(),
-            end_date: event.end_date.0.format("%Y-%m-%d").to_string(),
+            start_date: event.start_date.0.as_str().to_string(),
+            end_date: event.end_date.0.as_str().to_string(),
             country: place
                 .map(|l| l.country.as_str().to_string())
                 .unwrap_or_default(),
@@ -257,7 +260,7 @@ impl EventDraft {
                 .and_then(|l| l.city.as_ref())
                 .map(|c| c.as_str().to_string())
                 .unwrap_or_default(),
-            url: event.url.clone().unwrap_or_default(),
+            url: event.url.clone().map(String::from).unwrap_or_default(),
         }
     }
 
@@ -276,7 +279,12 @@ impl EventDraft {
                 .start_date(CalendarDate(date("First day", &self.start_date)?))
                 .end_date(CalendarDate(date("Last day", &self.end_date)?))
                 .location(location(&self.country, &self.region, &self.city)?)
-                .url(optional(&self.url)),
+                .url(
+                    optional(&self.url)
+                        .map(profile::VetterEventUrl::try_from)
+                        .transpose()
+                        .map_err(refused("Web page"))?,
+                ),
         )
         .map_err(refused_payload)?;
         check_event(&event)?;
@@ -573,21 +581,24 @@ pub enum ProfileState {
     /// Sent; no answer yet.
     Sent {
         /// When.
-        sent_at: DateTime<Utc>,
+        #[serde(with = "affinidi_time::serde_rfc3339")]
+        sent_at: SystemTime,
     },
     /// Stored.
     Stored {
         /// Whether it lists us.
         listed: bool,
         /// When it stored the profile.
-        updated_at: DateTime<Utc>,
+        #[serde(with = "affinidi_time::serde_rfc3339")]
+        updated_at: SystemTime,
     },
     /// Refused, e.g. `notEligible`.
     Refused {
         /// The error code.
         code: String,
         /// When the refusal arrived.
-        at: DateTime<Utc>,
+        #[serde(with = "affinidi_time::serde_rfc3339")]
+        at: SystemTime,
     },
 }
 
@@ -647,7 +658,7 @@ impl VettingBook {
         community: &str,
         persona: PersonaId,
         body: &profile::Payload,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> Option<VetterProfileRecord> {
         let record = VetterProfileRecord {
             community: community.to_string(),
@@ -687,7 +698,7 @@ impl VettingBook {
             Some(record) => {
                 record.state = ProfileState::Stored {
                     listed: response.listed,
-                    updated_at: response.updated_at,
+                    updated_at: response.updated_at.system_time(),
                 };
                 true
             }
@@ -701,7 +712,7 @@ impl VettingBook {
         community: &str,
         persona: PersonaId,
         code: &str,
-        now: DateTime<Utc>,
+        now: SystemTime,
     ) -> bool {
         match self.vetter_profile_mut(community, persona) {
             Some(record) => {
@@ -753,8 +764,8 @@ fn place_line(city: Option<&str>, region: Option<&str>, country: &str) -> String
 pub fn event_line(event: &VetterEvent) -> String {
     event_line_parts(
         event.name.as_str(),
-        event.start_date.0,
-        event.end_date.0,
+        crate::time_fmt::from_rfc3339_date(&event.start_date.0),
+        crate::time_fmt::from_rfc3339_date(&event.end_date.0),
         event.location.as_ref().map(location_line),
     )
 }
@@ -765,17 +776,26 @@ pub fn event_line(event: &VetterEvent) -> String {
 pub fn listed_event_line(event: &list::VetterEvent) -> String {
     event_line_parts(
         event.name.as_str(),
-        event.start_date.0,
-        event.end_date.0,
+        crate::time_fmt::from_rfc3339_date(&event.start_date.0),
+        crate::time_fmt::from_rfc3339_date(&event.end_date.0),
         event.location.as_ref().map(listed_location_line),
     )
 }
 
-fn event_line_parts(name: &str, start: NaiveDate, end: NaiveDate, place: Option<String>) -> String {
+fn event_line_parts(
+    name: &str,
+    start: time::Date,
+    end: time::Date,
+    place: Option<String>,
+) -> String {
     let dates = if start == end {
-        start.format("%Y-%m-%d").to_string()
+        crate::time_fmt::date_string(start)
     } else {
-        format!("{} to {}", start.format("%Y-%m-%d"), end.format("%Y-%m-%d"))
+        format!(
+            "{} to {}",
+            crate::time_fmt::date_string(start),
+            crate::time_fmt::date_string(end)
+        )
     };
     match place {
         Some(place) => format!("{name} — {dates}, {place}"),
@@ -869,7 +889,13 @@ mod tests {
 
         let mut http = event();
         http.url = "http://lpc.events".into();
-        assert!(matches!(http.to_event(), Err(DraftError::Shape(_))));
+        assert!(matches!(
+            http.to_event(),
+            Err(DraftError::Field {
+                field: "Web page",
+                ..
+            })
+        ));
     }
 
     /// Every refusal of a typed value names the row it came from, labelled the
@@ -1007,7 +1033,7 @@ mod tests {
     fn the_last_profile_sent_is_kept_and_follows_the_communitys_answer() {
         let mut book = VettingBook::default();
         let persona = PersonaId::new();
-        let now = Utc::now();
+        let now = SystemTime::now();
         let policy = VetterPolicy::default();
         let mut draft = ProfileDraft::new(&policy);
         draft.display_name = "Carol".into();
@@ -1024,9 +1050,12 @@ mod tests {
             "edited later from what was sent"
         );
 
-        let stored =
-            profile::Response::try_from(profile::Response::builder().listed(false).updated_at(now))
-                .unwrap();
+        let stored = profile::Response::try_from(
+            profile::Response::builder()
+                .listed(false)
+                .updated_at(crate::time_fmt::timestamp(now).unwrap()),
+        )
+        .unwrap();
         assert!(book.on_profile_stored("did:web:a", persona, &stored));
         assert!(matches!(
             book.vetter_profile("did:web:a", persona).unwrap().state,

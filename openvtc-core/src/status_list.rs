@@ -23,8 +23,9 @@
 
 use affinidi_did_resolver_cache_sdk::DIDCacheClient;
 use affinidi_status_list::{BitstringStatusList, StatusPurpose};
-use chrono::{DateTime, Utc};
 use serde_json::Value;
+use std::time::Duration;
+use std::time::SystemTime;
 pub use vta_sdk::vetting::status::StatusCheck;
 use vta_sdk::vetting::status::{
     BITSTRING_STATUS_LIST_CREDENTIAL_TYPE, BITSTRING_STATUS_LIST_ENTRY_TYPE,
@@ -34,7 +35,7 @@ use vta_sdk::vetting::status::{
 use crate::proof_check::{self, Purpose};
 
 /// Clock skew allowed on the list's validity window.
-const CLOCK_SKEW: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
+const CLOCK_SKEW: Duration = Duration::from_mins(5);
 
 /// base64url of the GZIP magic bytes: a multibase `u` followed by this is a
 /// prefixed list, not a list whose first character happens to be `u`.
@@ -51,7 +52,7 @@ pub async fn check_credential_status(
     issuer: &str,
     fetch: impl AsyncFn(&str) -> Result<Value, String>,
     resolver: &DIDCacheClient,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> StatusCheck {
     let entries: Vec<&Value> = match credential_status {
         Value::Array(items) => items.iter().collect(),
@@ -133,24 +134,24 @@ pub mod cache {
     use std::collections::HashMap;
     use std::sync::{LazyLock, Mutex};
 
-    use chrono::{DateTime, TimeDelta, Utc};
     use serde_json::Value;
+    use std::time::{Duration, SystemTime};
 
     /// The longest a fetched list is reused, whatever it declares.
-    pub const MAX_AGE: TimeDelta = TimeDelta::minutes(5);
+    pub const MAX_AGE: Duration = Duration::from_mins(5);
     /// Most lists held.
     pub const MAX_ENTRIES: usize = 64;
 
     struct Entry {
         list: Value,
-        until: DateTime<Utc>,
+        until: SystemTime,
     }
 
     static CACHE: LazyLock<Mutex<HashMap<String, Entry>>> =
         LazyLock::new(|| Mutex::new(HashMap::new()));
 
     /// The cached list at `url`, if still fresh.
-    pub fn get(url: &str, now: DateTime<Utc>) -> Option<Value> {
+    pub fn get(url: &str, now: SystemTime) -> Option<Value> {
         let cache = CACHE.lock().ok()?;
         cache
             .get(url)
@@ -159,7 +160,7 @@ pub mod cache {
     }
 
     /// Keep `list` fetched from `url` at `now`.
-    pub fn put(url: &str, list: &Value, now: DateTime<Utc>) {
+    pub fn put(url: &str, list: &Value, now: SystemTime) {
         let until = expiry(list, now);
         if until <= now {
             return;
@@ -187,21 +188,21 @@ pub mod cache {
     }
 
     /// When a list fetched at `now` stops being reusable.
-    pub fn expiry(list: &Value, now: DateTime<Utc>) -> DateTime<Utc> {
+    pub fn expiry(list: &Value, now: SystemTime) -> SystemTime {
         let mut until = now + MAX_AGE;
         if let Some(valid_until) = list
             .get("validUntil")
             .and_then(Value::as_str)
-            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .and_then(|s| affinidi_time::parse_rfc3339(s).ok())
         {
-            until = until.min(valid_until.with_timezone(&Utc));
+            until = until.min(valid_until);
         }
         let ttl = list
             .pointer("/credentialSubject/ttl")
             .or_else(|| list.get("ttl"))
             .and_then(Value::as_u64);
-        if let Some(ms) = ttl.and_then(|ms| i64::try_from(ms).ok()) {
-            until = until.min(now + TimeDelta::milliseconds(ms));
+        if let Some(ms) = ttl {
+            until = until.min(crate::time_fmt::add(now, Duration::from_millis(ms)));
         }
         until
     }
@@ -284,7 +285,7 @@ fn read_bit(
     entry: &Entry,
     issuer: &str,
     issuer_doc: &affinidi_tdk::did_common::Document,
-    now: DateTime<Utc>,
+    now: SystemTime,
 ) -> Result<bool, String> {
     let obj = list
         .as_object()
@@ -332,12 +333,12 @@ fn read_bit(
         .map_err(|e| format!("statusListIndex is outside the status list: {e}"))
 }
 
-fn check_window(obj: &serde_json::Map<String, Value>, now: DateTime<Utc>) -> Result<(), String> {
-    let read = |member: &str| -> Result<Option<DateTime<Utc>>, String> {
+fn check_window(obj: &serde_json::Map<String, Value>, now: SystemTime) -> Result<(), String> {
+    let read = |member: &str| -> Result<Option<SystemTime>, String> {
         match obj.get(member) {
             None => Ok(None),
-            Some(Value::String(s)) => DateTime::parse_from_rfc3339(s)
-                .map(|t| Some(t.with_timezone(&Utc)))
+            Some(Value::String(s)) => affinidi_time::parse_rfc3339(s)
+                .map(Some)
                 .map_err(|_| format!("the status list's {member} is not a timestamp")),
             Some(_) => Err(format!("the status list's {member} is not a timestamp")),
         }
@@ -397,7 +398,7 @@ mod tests {
         doc: &affinidi_tdk::did_common::Document,
     ) -> Result<bool, String> {
         let e = parse_entry(entry_value).unwrap().unwrap();
-        read_bit(list_value, &e, ISSUER, doc, Utc::now())
+        read_bit(list_value, &e, ISSUER, doc, SystemTime::now())
     }
 
     /// The case the SDK's reader could not handle: a list signed with a proof
@@ -437,12 +438,14 @@ mod tests {
 
     #[test]
     fn a_cached_list_lives_no_longer_than_it_says_or_the_bound() {
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut l = list(&[]);
         assert_eq!(cache::expiry(&l, now), now + cache::MAX_AGE);
         l["credentialSubject"]["ttl"] = json!(1000);
-        assert_eq!(cache::expiry(&l, now), now + chrono::TimeDelta::seconds(1));
-        l["validUntil"] = json!((now - chrono::TimeDelta::seconds(1)).to_rfc3339());
+        assert_eq!(cache::expiry(&l, now), now + Duration::from_secs(1));
+        l["validUntil"] = json!(crate::time_fmt::rfc3339_offset(
+            now - Duration::from_secs(1)
+        ));
         assert!(cache::expiry(&l, now) < now);
         // An expired list is not cached at all.
         cache::put("https://expired.example/list", &l, now);
@@ -472,7 +475,7 @@ mod tests {
             &did,
             async |_: &str| Err("connection refused".to_string()),
             &resolver,
-            Utc::now(),
+            SystemTime::now(),
         )
         .await;
         assert!(matches!(out, StatusCheck::Unknown(_)), "{out:?}");
@@ -482,7 +485,7 @@ mod tests {
                 &did,
                 async |_: &str| Ok(json!({})),
                 &resolver,
-                Utc::now()
+                SystemTime::now()
             )
             .await,
             StatusCheck::Unknown(_)

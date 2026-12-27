@@ -17,11 +17,11 @@ use crate::{
 };
 use affinidi_tdk::secrets_resolver::secrets::Secret;
 use argon2::{Algorithm, Argon2, Params, Version};
-use chrono::{DateTime, TimeDelta, Utc};
 use ed25519_dalek_bip32::ExtendedSigningKey;
 use secrecy::{ExposeSecret, SecretBox, SecretString};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::time::{Duration, SystemTime};
 use std::{
     collections::{BTreeMap, HashMap},
     fmt::Display,
@@ -975,12 +975,7 @@ impl Config {
     /// Only a name that went through the full round-trip
     /// ([`crate::agent_name::resolve_verified_name`] or the background sweep)
     /// may be passed here.
-    pub fn set_cached_agent_name(
-        &mut self,
-        did: &str,
-        name: Option<String>,
-        now: chrono::DateTime<chrono::Utc>,
-    ) {
+    pub fn set_cached_agent_name(&mut self, did: &str, name: Option<String>, now: SystemTime) {
         self.private.agent_names_unverified.remove(did);
         self.private.agent_names.insert(
             did.to_string(),
@@ -1016,7 +1011,7 @@ impl Config {
     ///
     /// [`AGENT_NAME_TTL`]: crate::agent_name::AGENT_NAME_TTL
     #[must_use]
-    pub fn agent_name_refresh_targets(&self, now: chrono::DateTime<chrono::Utc>) -> Vec<String> {
+    pub fn agent_name_refresh_targets(&self, now: SystemTime) -> Vec<String> {
         let mut dids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         for persona in self.account.personas.values() {
             dids.insert(persona.did.clone());
@@ -1849,9 +1844,9 @@ pub struct KeyInfo {
     pub source: KeySourceMaterial,
 
     /// Section 5.5.2 of RFC 4880 - Expiry time if set is # of days since creation
-    pub expiry: Option<TimeDelta>,
+    pub expiry: Option<Duration>,
     /// When the key was first created.
-    pub created: DateTime<Utc>,
+    pub created: SystemTime,
 }
 
 impl std::fmt::Debug for KeyInfo {
@@ -2088,6 +2083,7 @@ mod mediator_tsp_carriage_tests {
 mod membership_profile_label_tests {
     use super::membership_profile_label;
     use crate::config::account::{CommunityRecord, PersonaId};
+    use std::time::SystemTime;
 
     const VTC_DID: &str = "did:webvh:QmScidCommunityCCCCCCCCCCCC:vtc.example:acme";
     const PERSONA_DID: &str = "did:webvh:QmScidPersonaAAAAAAAAAAAAAA:vtc.example:alice";
@@ -2102,7 +2098,7 @@ mod membership_profile_label_tests {
             "openvtc-glenn/qmxi1pzd4nev".to_string(),
             PersonaId::default(),
             uuid::Uuid::nil(),
-            chrono::Utc::now(),
+            SystemTime::now(),
         )
     }
 
@@ -2378,7 +2374,7 @@ mod tests {
                 key_refs: vec![],
                 mediator_did: None,
                 origin_context_id: "openvtc/alice".into(),
-                created_at: chrono::Utc::now(),
+                created_at: SystemTime::now(),
                 label: None,
             },
         );
@@ -2395,9 +2391,9 @@ mod tests {
     #[test]
     fn agent_name_targets_and_cache_roundtrip() {
         use crate::config::account::{PersonaId, PersonaRecord};
-        use chrono::Utc;
+        use std::time::SystemTime;
 
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut config = test_config(BTreeMap::new());
         let pid = PersonaId::new();
         let did = "did:webvh:example.com:alice".to_string();
@@ -2442,9 +2438,9 @@ mod tests {
     #[test]
     fn agent_name_targets_include_the_vta_and_mediator_dids() {
         use crate::config::account::{PersonaId, PersonaRecord};
-        use chrono::Utc;
+        use std::time::SystemTime;
 
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut config = test_config(BTreeMap::new());
         let pid = PersonaId::new();
         let mediator = "did:webvh:example.com:mediator".to_string();
@@ -2531,9 +2527,9 @@ mod tests {
     #[test]
     fn agent_name_targets_skip_non_did_infrastructure_values() {
         use crate::config::account::{PersonaId, PersonaRecord};
-        use chrono::Utc;
+        use std::time::SystemTime;
 
-        let now = Utc::now();
+        let now = SystemTime::now();
         let mut config = test_config(BTreeMap::new());
         let pid = PersonaId::new();
         config.account.personas.insert(
@@ -2619,7 +2615,7 @@ mod tests {
                 key_refs: Vec::new(),
                 mediator_did: None,
                 origin_context_id: "openvtc/test".to_string(),
-                created_at: chrono::Utc::now(),
+                created_at: SystemTime::now(),
                 label: None,
                 extra: serde_json::Map::new(),
             },
@@ -2656,7 +2652,7 @@ mod tests {
                 key_refs: Vec::new(),
                 mediator_did: Some("did:example:persisted-mediator".to_string()),
                 origin_context_id: "openvtc/test".to_string(),
-                created_at: chrono::Utc::now(),
+                created_at: SystemTime::now(),
                 label: None,
                 extra: serde_json::Map::new(),
             },

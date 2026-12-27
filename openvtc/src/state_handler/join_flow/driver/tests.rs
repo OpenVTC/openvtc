@@ -277,7 +277,7 @@ fn seed_persona(config: &mut Config, did: &str, origin_context_id: &str) -> Pers
             key_refs: vec![],
             mediator_did: None,
             origin_context_id: origin_context_id.into(),
-            created_at: Utc::now(),
+            created_at: SystemTime::now(),
             label: None,
         },
     );

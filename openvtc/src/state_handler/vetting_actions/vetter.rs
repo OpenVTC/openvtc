@@ -5,13 +5,13 @@
 //! what it still owes the loop is the [`VettingEffect`] it returns.
 
 use crate::state_handler::main_page::status::Status;
-use chrono::Utc;
 use openvtc_core::vetting::VettingBook;
 use openvtc_core::vetting::queries::{CommunityQuery, QueryKind};
 use openvtc_core::vetting::registry::{
     EventDraft, ProfileDraft, ProfileState, VetterProfileRecord,
 };
 use openvtc_core::vetting::wire;
+use std::time::SystemTime;
 
 use super::dispatch::{panel, show};
 use super::effect::{Abort, Step, Undo, VettingEffect};
@@ -51,7 +51,7 @@ pub(crate) fn profile_form(
 }
 
 fn profile_state_line(record: &VetterProfileRecord) -> (LineTone, String) {
-    let day = |at: &chrono::DateTime<Utc>| at.format("%Y-%m-%d").to_string();
+    let day = |at: &SystemTime| openvtc_core::time_fmt::date(at);
     match &record.state {
         ProfileState::Sent { sent_at } => (
             LineTone::Caution,
@@ -210,7 +210,7 @@ fn plan_publish_profile(
         }
     };
     let document_id = document.id.clone();
-    let now = Utc::now();
+    let now = SystemTime::now();
     let book = &mut config.private.vetting;
     let previous = book.record_profile_sent(&membership.community, membership.persona, &body, now);
     book.ask(CommunityQuery {
@@ -306,7 +306,7 @@ pub(super) fn plan_ask_event_mode(
         community: offer.community.clone(),
         persona: offer.persona,
         kind: QueryKind::PcsEventMode,
-        sent_at: Utc::now(),
+        sent_at: SystemTime::now(),
     });
     panel(state).mode = VettingMode::List;
     show(
@@ -364,7 +364,7 @@ pub(super) fn plan_ask_resend(
         community: target.community.clone(),
         persona: target.persona,
         kind: QueryKind::VetterResend,
-        sent_at: Utc::now(),
+        sent_at: SystemTime::now(),
     });
     panel(state).mode = VettingMode::List;
     show(
@@ -393,10 +393,10 @@ pub(super) fn plan_ask_resend(
 mod tests {
     use super::*;
     use crate::state_handler::main_page::content::{LineTone, VettingMembership, VettingState};
-    use chrono::Utc;
     use openvtc_core::config::account::PersonaId;
     use openvtc_core::vetting::VettingBook;
     use openvtc_core::vetting::registry::ProfileDraft;
+    use std::time::SystemTime;
 
     /// The form opens on what was last sent to that community.
     #[test]
@@ -409,7 +409,7 @@ mod tests {
             "did:web:vtc",
             persona,
             &draft.to_body().unwrap(),
-            Utc::now(),
+            SystemTime::now(),
         );
         let v = VettingState {
             memberships: vec![VettingMembership {
@@ -459,7 +459,7 @@ mod tests {
         let mut config = test_config();
         let mut state = State::default();
         let persona = PersonaId::new();
-        let today = Utc::now().date_naive();
+        let today = openvtc_core::time_fmt::utc_date(SystemTime::now());
         let v = panel(&mut state);
         v.event_offers = vec![EventOffer {
             community: "did:web:vtc".into(),

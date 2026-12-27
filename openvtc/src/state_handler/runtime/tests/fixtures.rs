@@ -6,6 +6,7 @@
 //! pin.
 
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use affinidi_tdk::messaging::profiles::{ATMProfile, ATMProfileInner};
 use affinidi_tdk::secrets_resolver::SecretsResolver;
@@ -34,7 +35,7 @@ pub(crate) async fn persona_with_keys(rt: &mut Runtime, did: &str) -> PersonaId 
             path: KeySourceMaterial::Derived {
                 path: "m/0'/0'/0'".into(),
             },
-            create_time: chrono::Utc::now(),
+            create_time: SystemTime::now(),
             purpose: KeyTypes::PersonaAuthentication,
         },
     );
@@ -49,7 +50,7 @@ pub(crate) async fn persona_with_keys(rt: &mut Runtime, did: &str) -> PersonaId 
             key_refs: vec![],
             mediator_did: None,
             origin_context_id: "openvtc".into(),
-            created_at: chrono::Utc::now(),
+            created_at: SystemTime::now(),
             label: None,
         },
     );
@@ -87,9 +88,9 @@ pub(crate) fn active_membership(rt: &mut Runtime, vtc: &str, persona: PersonaId)
         format!("openvtc/{}", uuid::Uuid::new_v4()),
         persona,
         uuid::Uuid::new_v4(),
-        chrono::Utc::now(),
+        SystemTime::now(),
     );
-    record.activate(chrono::Utc::now());
+    record.activate(SystemTime::now());
     rt.config.account.add_membership(record);
 }
 
@@ -136,7 +137,7 @@ pub(crate) async fn persona_with_did_key(rt: &mut Runtime) -> (PersonaId, String
             path: KeySourceMaterial::Derived {
                 path: "m/0'/0'/1'".into(),
             },
-            create_time: chrono::Utc::now(),
+            create_time: SystemTime::now(),
             purpose: KeyTypes::PersonaAuthentication,
         },
     );

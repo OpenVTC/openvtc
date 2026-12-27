@@ -603,6 +603,7 @@ impl ProtectedConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::SystemTime;
 
     #[test]
     fn parse_accepts_plaintext_json_and_rejects_garbage() {
@@ -655,7 +656,7 @@ mod tests {
     #[test]
     fn test_protected_config_account_round_trips() {
         use crate::config::account::{Account, PersonaId, PersonaRecord};
-        use chrono::Utc;
+        use std::time::SystemTime;
 
         let mut config = ProtectedConfig::default();
         let pid = PersonaId::new();
@@ -676,7 +677,7 @@ mod tests {
                 key_refs: Vec::new(),
                 mediator_did: Some("did:webvh:mediator".into()),
                 origin_context_id: String::new(),
-                created_at: Utc::now(),
+                created_at: SystemTime::now(),
                 label: Some("alice".into()),
             },
         );
@@ -873,7 +874,7 @@ mod tests {
     fn pruning_drops_negatives_and_keeps_verified_names() {
         use crate::agent_name::CachedAgentName;
 
-        let now = chrono::Utc::now();
+        let now = SystemTime::now();
         let mut cfg = ProtectedConfig::default();
         cfg.agent_names.insert(
             "did:webvh:us:example.com".to_string(),

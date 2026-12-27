@@ -79,12 +79,80 @@ pub struct PersonaSigner {
     pub did_key_id: String,
     /// The VTA's id for that key.
     pub vta_key_id: String,
+    /// The DID whose key namespace holds `vta_key_id`: the account that
+    /// created it. did-git-sign authenticates as a credential of its own, and
+    /// the VTA finds another owner's free-standing key only when it is named
+    /// with that owner (`keyOwner`, VTI-B084). `None` for a key bound to a DID
+    /// document, which its DID URL names, and until [`with_key_owner`] has
+    /// asked the VTA.
+    pub key_owner: Option<String>,
     /// Its Ed25519 public key.
     pub verifying_key: [u8; 32],
     /// The VTA context holding the key — the one the signer is granted.
     pub context: String,
     /// The persona's label, for the profile name and the ACL entry.
     pub label: String,
+}
+
+impl PersonaSigner {
+    /// How the signer asks the VTA for the key: its id, with its owner.
+    #[must_use]
+    pub fn key_ref(&self) -> vta_sdk::keys::KeyRef<'_> {
+        vta_sdk::keys::KeyRef::with_owner(&self.vta_key_id, self.key_owner.as_deref())
+    }
+}
+
+/// `signer` with [`PersonaSigner::key_owner`] as the VTA records it, read by the
+/// account (`client`), which owns the key. The VTA is asked rather than the
+/// owner assumed: a key written before owner namespaces is attributed by the
+/// VTA's own migration, and a DID-bound key has none.
+///
+/// # Errors
+///
+/// When the VTA cannot be reached or does not show the account the key.
+pub async fn with_key_owner(
+    client: &VtaClient,
+    signer: &PersonaSigner,
+) -> Result<PersonaSigner, OpenVTCError> {
+    if signer.key_owner.is_some() {
+        return Ok(signer.clone());
+    }
+    let record = timed(
+        "the VTA did not show the account the persona's signing key",
+        client.get_key(signer.vta_key_id.as_str()),
+    )
+    .await?;
+    Ok(PersonaSigner {
+        key_owner: record.owner,
+        ..signer.clone()
+    })
+}
+
+/// Record `signer`'s key owner in the credentials did-git-sign already holds
+/// for it, when they lack one: an identity set up before owner namespaces
+/// (VTI-B084) names the key bare, which the VTA no longer finds for a
+/// credential that is not the key's owner. Returns whether it wrote.
+///
+/// # Errors
+///
+/// When the keyring cannot be written.
+pub fn record_key_owner(signer: &PersonaSigner) -> Result<bool, OpenVTCError> {
+    let Some(owner) = &signer.key_owner else {
+        return Ok(false);
+    };
+    let Ok(mut creds) = did_git_sign::config::load_vta_credentials(&signer.did_key_id) else {
+        return Ok(false);
+    };
+    if creds.key_owner.is_some() || creds.key_id != signer.vta_key_id {
+        return Ok(false);
+    }
+    creds.key_owner = Some(owner.clone());
+    did_git_sign::config::store_vta_credentials(&signer.did_key_id, &creds).map_err(|e| {
+        OpenVTCError::Config(format!(
+            "couldn't record the key's owner for did-git-sign: {e:#}"
+        ))
+    })?;
+    Ok(true)
 }
 
 /// How to reach the VTA, from openvtc's own backend.
@@ -296,7 +364,7 @@ pub async fn verify_signer(
     }
     let secret = timed(
         "the VTA refused the signing credential the persona's key",
-        connected.client.get_key_secret(&signer.vta_key_id),
+        connected.client.get_key_secret(signer.key_ref()),
     )
     .await;
     connected.client.shutdown().await;
@@ -339,7 +407,7 @@ async fn prove_remote_signing(
 ) -> Result<RemoteProof, OpenVTCError> {
     use did_git_sign::vta::{RemoteSignature, sign_sshsig};
     let hash = vgi_core::sshsig_message_hash(PROOF_MESSAGE);
-    let answer = tokio::time::timeout(VTA_TIMEOUT, sign_sshsig(client, &signer.vta_key_id, &hash))
+    let answer = tokio::time::timeout(VTA_TIMEOUT, sign_sshsig(client, signer.key_ref(), &hash))
         .await
         .map_err(|_| {
             OpenVTCError::remote(
@@ -395,6 +463,7 @@ pub async fn grant_signer(
     top_context_id: &str,
 ) -> Result<(), OpenVTCError> {
     check_context(&signer.context, top_context_id)?;
+    let signer = &with_key_owner(client, signer).await?;
     let capabilities = if vta_signs_sshsig(client).await {
         SIGNER_CAPABILITIES
     } else {
@@ -531,6 +600,7 @@ pub fn install_identity(
         global: false,
         did_key_id: signer.did_key_id.clone(),
         vta_key_id: signer.vta_key_id.clone(),
+        vta_key_owner: signer.key_owner.clone(),
         credential_did: cred.did.clone(),
         credential_private_key_mb: cred.private_key_mb.expose_secret().to_string(),
         vta_did: endpoint.vta_did.clone(),

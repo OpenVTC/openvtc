@@ -17,6 +17,7 @@ use ed25519_dalek_bip32::ExtendedSigningKey;
 use futures_util::StreamExt;
 use secrecy::{ExposeSecret, SecretBox, SecretString};
 use std::collections::BTreeMap;
+use std::time::SystemTime;
 use tracing::{debug, info, warn};
 use vta_sdk::credentials::CredentialBundle;
 
@@ -146,7 +147,7 @@ fn record_degraded(
         persona_id,
         did: persona_did.to_string(),
         label: record.and_then(|p| p.label.clone()),
-        created_at: record.map_or_else(chrono::Utc::now, |p| p.created_at),
+        created_at: record.map_or_else(SystemTime::now, |p| p.created_at),
         reason,
     });
 }
@@ -1211,7 +1212,7 @@ mod integrity_tests {
                 key_refs: Vec::new(),
                 mediator_did: None,
                 origin_context_id: "top".to_string(),
-                created_at: chrono::Utc::now(),
+                created_at: SystemTime::now(),
                 label: None,
             },
         )
@@ -1233,7 +1234,7 @@ mod integrity_tests {
             "top/sub".to_string(),
             persona_ref,
             Uuid::new_v4(),
-            chrono::Utc::now(),
+            SystemTime::now(),
         );
         record.status = CommunityStatus::Active;
         account.communities.insert(vtc_did, vec![record]);
@@ -1244,7 +1245,7 @@ mod integrity_tests {
             persona_id,
             did: did.to_string(),
             label: None,
-            created_at: chrono::Utc::now(),
+            created_at: SystemTime::now(),
             reason: DegradedReason::MissingKeyInfo {
                 key_id: format!("{did}#key-1"),
             },
@@ -1431,7 +1432,7 @@ mod tests {
                 our_did: did.clone(),
                 remote_did: did.clone(),
                 remote_p_did: did.clone(),
-                created: chrono::Utc::now(),
+                created: SystemTime::now(),
                 state: RelationshipState::Established,
                 our_persona: None,
                 needs_reestablishment: false,

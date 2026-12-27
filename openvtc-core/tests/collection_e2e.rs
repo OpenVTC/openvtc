@@ -15,6 +15,7 @@
 use affinidi_tdk::dids::{DID, KeyType};
 use openvtc_core::collection::{self, ASKED_CLAIM_SECS, ClaimAnswer, CollectionTarget};
 use serde_json::json;
+use std::time::{Duration, SystemTime};
 use vta_sdk::client::{ClientIdentity, CreateContextRequest, CreateDidWebvhRequest, VtaClient};
 use vta_sdk::protocols::did_management::create::WebvhPathMode;
 use vta_sdk::provision_client::EphemeralSetupKey;
@@ -88,18 +89,18 @@ async fn a_persona_is_claimed_before_it_connects_renewed_and_released() {
         identifier: minted.did.clone(),
     };
 
-    let before = chrono::Utc::now();
+    let before = SystemTime::now();
     let granted = collection::claim(&client, &persona, ASKED_CLAIM_SECS).await;
     let ClaimAnswer::Granted { ends_at, renewed } = granted else {
         panic!("the VTA grants a claim for its persona: {granted:?}");
     };
     assert!(!renewed, "a first claim is not a renewal");
     assert!(granted.may_connect());
-    let lasts = ends_at - before;
+    let lasts = openvtc_core::time_fmt::since(ends_at, before);
     assert!(
-        lasts <= chrono::Duration::seconds(ASKED_CLAIM_SECS + 5)
-            && lasts >= chrono::Duration::seconds(ASKED_CLAIM_SECS - 60),
-        "the twenty-four hours asked: {lasts}"
+        lasts <= Duration::from_secs(ASKED_CLAIM_SECS.unsigned_abs() + 5)
+            && lasts >= Duration::from_secs(ASKED_CLAIM_SECS.unsigned_abs() - 60),
+        "the twenty-four hours asked: {lasts:?}"
     );
 
     match collection::claim(&client, &persona, ASKED_CLAIM_SECS).await {

@@ -15,6 +15,7 @@
 use affinidi_tdk::dids::{DID, KeyType};
 use openvtc_core::notifications::{self, Deposited, NOTIFY_TYPE};
 use serde_json::json;
+use std::time::SystemTime;
 use vta_sdk::client::{ClientIdentity, CreateContextRequest, VtaClient};
 use vta_sdk::provision_client::EphemeralSetupKey;
 use vta_test_support::MockVta;
@@ -55,8 +56,8 @@ async fn a_received_notification_is_deposited_and_the_held_elections_listed() {
     // of: the VTA reads it and refuses it as not addressed here.
     let (community, key) = DID::generate_did_key(KeyType::Ed25519).unwrap();
     let (stranger, _) = DID::generate_did_key(KeyType::Ed25519).unwrap();
-    let now = chrono::Utc::now();
-    let t = |d: chrono::DateTime<chrono::Utc>| d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let now = SystemTime::now();
+    let t = |d: SystemTime| openvtc_core::time_fmt::rfc3339_secs(d);
     let document = openvtc_core::trust_task_doc::build_signed_value(
         NOTIFY_TYPE,
         &community,
@@ -74,8 +75,8 @@ async fn a_received_notification_is_deposited_and_the_held_elections_listed() {
             "audience": community,
             "status": "available",
             "relayable": true,
-            "validFrom": t(now + chrono::Duration::days(1)),
-            "validUntil": t(now + chrono::Duration::days(8))
+            "validFrom": t(now + openvtc_core::time_fmt::days(1)),
+            "validUntil": t(now + openvtc_core::time_fmt::days(8))
         }}),
         &key,
     )
