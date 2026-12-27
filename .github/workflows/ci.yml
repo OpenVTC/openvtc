@@ -244,7 +244,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y libpcsclite-dev libdbus-1-dev
-      - run: cargo bench --workspace --no-run --locked
+      # Checks that the benchmarks still build and link; nothing runs them here.
+      # Without `--bench` this also builds every library and binary, and the
+      # bench profile inherits release's fat LTO, which took 40-60 minutes.
+      - run: cargo bench --workspace --bench '*' --no-run --locked --profile dev
 
   msrv:
     name: Minimum Supported Rust Version
