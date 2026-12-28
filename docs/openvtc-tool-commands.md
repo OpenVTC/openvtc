@@ -100,7 +100,18 @@ There is no `setup import` subcommand.
 
 `--vta-did` runs the new-profile route without the wizard. It prints the PNM
 command for the VTA administrator to run, waits for the grant, then saves the
-account. It needs `--unlock-code-file`.
+account and prints the command to run next (`openvtc community join`). It needs
+`--unlock-code-file`.
+
+It refuses, before anything is sent to the VTA, when the profile already has a
+config file, when the credential store holds a secret under the profile's name
+with no config file here (another account owns it), or when the credential
+store cannot be read. Use another `--profile`, or run from the place that has
+that account's config file.
+
+The store cannot be read when it is locked, and also when it holds an entry for
+the profile that another program wrote and the OS prompt to allow access was
+not answered or was denied. Run again and allow the prompt to learn which.
 
 | Option | Description |
 | --- | --- |
@@ -108,12 +119,23 @@ account. It needs `--unlock-code-file`.
 | `--unlock-code-file <PATH>` | The new unlock passphrase, from the first line of `PATH` (or standard input for `-`). At least 8 characters. |
 | `--context <ID>` | The VTA Trust Context to provision into. |
 | `--wait <DURATION>` | How long to wait for the grant, e.g. `90s`, `30m`, `1h` (default `30m`). The grant itself lasts one hour. |
+| `--transport <TRANSPORT>` | Provision over this transport only: `tsp`, `didcomm` or `rest`. Default: picked automatically (TSP, then DIDComm, then REST). Provisioning spends the one-time grant; `rest` is a single request and response that does not depend on a mediator delivering the reply. Refused when the VTA does not advertise the transport. |
 
 ```bash
 openvtc setup
 openvtc -p profile-1 setup
 openvtc setup --vta-did did:webvh:... --unlock-code-file ./passphrase
 ```
+
+A failed headless setup ends its error with one line that says what happened to
+the VTA's one-time grant. `Grant not requested: nothing was sent to the VTA.`
+means just that: fix the cause and run again. `Grant not used. A new run needs a
+new grant.` means the wait ran out before the setup DID was accepted. `Grant may
+have been used. A new run needs a new grant for the existing context.` means the
+VTA accepted a provisioning attempt, or could have: the context may already
+exist, so the administrator grants the next request with the "existing context"
+command. Every run prints a new setup DID, so a grant made for an earlier run is
+never reused.
 
 ## openvtc health
 
