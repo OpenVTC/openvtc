@@ -33,6 +33,11 @@
 //!   devices, and `admin` would let the device manage the context's ACL and
 //!   grant itself more. A device acting in a community needs none of that.
 //!
+//! In a data room the VTA treats every role but `admin` as a delegate: the
+//! device presents under its own identifier (`rooms/keys/present`). The VTA
+//! lists it no sealed rooms (`rooms/keys/list`), and refuses it
+//! `rooms/keys/act`, `rooms/keys/watch` and a record body signed as the member.
+//!
 //! The scope is the community's context, which covers the sub-contexts beneath
 //! it and nothing beside it, so a device granted for one community cannot act
 //! in another.
