@@ -631,6 +631,13 @@ fn render_device_access(
         .style(dim),
     );
     lines.push(Line::from("   communities. Every grant expires.").style(dim));
+    lines.push(
+        Line::from(
+            "   In data rooms it acts under its own identifier: it isn't shown your sealed rooms,",
+        )
+        .style(dim),
+    );
+    lines.push(Line::from("   and can't write in them as you.").style(dim));
     lines.push(Line::from(""));
 
     let now = SystemTime::now();

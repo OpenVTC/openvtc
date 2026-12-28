@@ -63,6 +63,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Device access says what a device can do in data rooms.** The screen said a device
+  signs and presents as you. In data rooms it acts under its own identifier: your VTA
+  doesn't show it your sealed rooms, and it can't write in them as you.
+
 - **dtg-credentials 0.18 → 0.19.** Its API takes and returns `std::time::SystemTime`
   instead of chrono's `DateTime<Utc>`, so the conversions at that boundary are gone.
   Credentials, signatures and stored data are unchanged.
