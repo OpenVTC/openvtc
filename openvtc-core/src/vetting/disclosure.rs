@@ -83,6 +83,30 @@ pub fn read(payload: &Value) -> Option<DirectoryStatement> {
     )
 }
 
+const NEW_CARD_SHOWS_NOTHING: &str =
+    "A new card shows nothing to other members until you choose to.";
+
+/// Each audience a new card shows something to, with what it shows them.
+fn new_card_shown(d: &DirectoryDisclosure, clean: &impl Fn(&str) -> String) -> Vec<String> {
+    [
+        Audience::Public,
+        Audience::Members,
+        Audience::Connections,
+        Audience::Groups,
+    ]
+    .into_iter()
+    .filter_map(|audience| {
+        let fields: Vec<String> = d
+            .fields
+            .iter()
+            .filter(|f| f.default_visibility == audience)
+            .map(|f| clean(&f.label))
+            .collect();
+        (!fields.is_empty()).then(|| format!("{} to {}", list(&fields), audience_words(audience)))
+    })
+    .collect()
+}
+
 /// The statement in words.
 pub trait Describe {
     /// The statement in sentences, for a person deciding whether to apply.
@@ -91,9 +115,23 @@ pub trait Describe {
     /// caller's display sanitiser) before they reach a sentence.
     #[must_use]
     fn describe(&self, clean: impl Fn(&str) -> String) -> Vec<String>;
+
+    /// What a new card shows, before the member changes anything: the one
+    /// sentence of [`Describe::describe`] to put beside a short question.
+    #[must_use]
+    fn new_card(&self, clean: impl Fn(&str) -> String) -> String;
 }
 
 impl Describe for DirectoryDisclosure {
+    fn new_card(&self, clean: impl Fn(&str) -> String) -> String {
+        let shown = new_card_shown(self, &clean);
+        if shown.is_empty() {
+            NEW_CARD_SHOWS_NOTHING.to_string()
+        } else {
+            format!("A new card shows {}.", shown.join("; "))
+        }
+    }
+
     fn describe(&self, clean: impl Fn(&str) -> String) -> Vec<String> {
         let mut out = Vec::new();
         let names = |pick: &dyn Fn(&DisclosedField) -> bool| -> Vec<String> {
@@ -104,21 +142,9 @@ impl Describe for DirectoryDisclosure {
                 .collect()
         };
 
-        // What a new card shows, before the member changes anything.
-        let mut shown = Vec::new();
-        for audience in [
-            Audience::Public,
-            Audience::Members,
-            Audience::Connections,
-            Audience::Groups,
-        ] {
-            let fields = names(&|f| f.default_visibility == audience);
-            if !fields.is_empty() {
-                shown.push(format!("{} to {}", list(&fields), audience_words(audience)));
-            }
-        }
+        let shown = new_card_shown(self, &clean);
         out.push(if shown.is_empty() {
-            "A new card shows nothing to other members until you choose to.".to_string()
+            NEW_CARD_SHOWS_NOTHING.to_string()
         } else {
             format!(
                 "A new card shows {}; everything else only to administrators until you choose \
@@ -343,6 +369,10 @@ mod tests {
         assert!(
             words.contains("A new card shows Name, Role and Chapter to every member"),
             "{words}"
+        );
+        assert_eq!(
+            stated(example()).new_card(str::to_string),
+            "A new card shows Name, Role and Chapter to every member."
         );
         assert!(
             words.contains("Name and About to anyone, outside the community too"),
