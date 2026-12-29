@@ -8,12 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- **`openvtc community join` asks one line before accepting a member-directory statement.**
-  At a terminal it asks `Join <community>? A new card shows ... [Y/n/d = details]` instead of
-  refusing until a second run with `--accept-directory <DIGEST>`: Enter joins, `d` prints the
-  whole statement. The question is put to the terminal itself, so it is asked when the unlock
-  code is piped in on standard input. Without a terminal the statement is printed as before,
-  and `--accept-directory` still skips the question.
+- **`openvtc community join` asks before accepting a member-directory statement.** At a
+  terminal, a community's statement is followed by a yes/no question (default no) instead of a
+  refusal that needs a second run with `--accept-directory <DIGEST>`. The question is put to
+  the terminal itself, so it is asked when the unlock code is piped in on standard input.
+  Without a terminal nothing changes, and `--accept-directory` still skips the question.
+
+- **`openvtc community join --terse`.** At a terminal, asks one line in place of the printed
+  statement, `Join <community>? A new card shows ... [Y/n/d = details]`: Enter joins, `d`
+  prints the whole statement. Without the flag the statement is printed and then asked about.
 
 - **`openvtc community join --persona-name <NAME>`.** Labels the persona only when the join
   has to create one, so a script need not know whether the account already has a persona.
