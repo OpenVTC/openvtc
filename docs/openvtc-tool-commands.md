@@ -186,15 +186,19 @@ Pass `--invitation <FILE>` (before or after
 `join`) to present an invitation; without one this is an open request that the
 community's moderators decide.
 
-A community that publishes what its member directory shows about members is
-joined only once that statement is accepted. At a terminal you are asked one
-line, `Join <community>? A new card shows ... [Y/n/d = details]`: Enter or `y`
-joins, `n` sends nothing and exits non-zero, `d` prints the whole statement and
-asks again. The question is put to the terminal itself, so it is asked even
-when the unlock code is piped in on standard input. With no terminal (or on
-Windows, when standard input is redirected) nothing is asked: the command
-prints the statement and its digest and exits non-zero until it is run with
+A community that publishes what its member directory shows about members has
+that statement printed before anything is sent. At a terminal you are then asked
+`Accept this statement and send the join request?` (default no); the question is
+put to the terminal itself, so it is asked even when the unlock code is piped in
+on standard input. Declining sends nothing and exits non-zero. With no terminal
+(or on Windows, when standard input is redirected) nothing is asked: the command
+prints the digest and exits non-zero until it is run with
 `--accept-directory <DIGEST>`.
+
+With `--terse` the terminal is asked one line in place of the printed statement,
+`Join <community>? A new card shows ... [Y/n/d = details]`: Enter or `y` joins,
+`n` sends nothing and exits non-zero, `d` prints the whole statement and asks
+again. With no terminal `--terse` changes nothing.
 
 ## openvtc repo
 

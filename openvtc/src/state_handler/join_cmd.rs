@@ -14,6 +14,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use chrono::Utc;
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
 use console::Term;
+use dialoguer::{Confirm, theme::ColorfulTheme};
 use openvtc_core::config::{
     Config, PeerTransports, PersonaDIDKeys,
     account::{CommunityStatus, PersonaId},
@@ -68,7 +69,8 @@ pub fn command() -> Command {
              member directory shows about members has it printed first; the request \
              is only sent once that statement is accepted: by answering the question \
              asked on the terminal, or, with no terminal or to skip the question, \
-             with --accept-directory naming the statement's digest. \
+             with --accept-directory naming the statement's digest. With --terse the \
+             terminal is asked one line instead, which offers the statement. \
              Exits non-zero on rejection, timeout or any failure.",
         )
         .args([
@@ -117,6 +119,13 @@ pub fn command() -> Command {
                 .help(
                     "Accept the community's member-directory statement with this digest \
                      (printed when it is needed) without being asked",
+                ),
+            Arg::new("terse")
+                .long("terse")
+                .action(ArgAction::SetTrue)
+                .help(
+                    "At a terminal, ask one line about the member-directory statement \
+                     instead of printing it first; `d` prints it",
                 ),
             Arg::new("wait")
                 .long("wait")
@@ -168,6 +177,7 @@ pub async fn run(args: &ArgMatches, deferred: DeferredLoad, vic: Option<Value>) 
             args.get_flag("persona-path-from-name"),
             args.get_one::<String>("accept-directory")
                 .map(String::as_str),
+            args.get_flag("terse"),
             wait,
         )
         .await;
@@ -199,6 +209,7 @@ impl Job<'_> {
         path_mode: WebvhPathMode,
         path_from_name: bool,
         accepted_directory: Option<&str>,
+        terse: bool,
         wait: Duration,
     ) -> Result<()> {
         let vtc_did = self.vtc_did;
@@ -244,7 +255,9 @@ impl Job<'_> {
             bail!("the community advertises no messaging transport (neither TSP nor DIDComm)");
         };
         progress(format!("community reachable over {preferred}"));
-        let directory_digest = self.accept_directory(config, accepted_directory).await?;
+        let directory_digest = self
+            .accept_directory(config, accepted_directory, terse)
+            .await?;
 
         let mut path_note = None;
         let (persona_id, minted) = match pick {
@@ -332,16 +345,17 @@ impl Job<'_> {
         Ok(())
     }
 
-    /// The community's member-directory statement (`manifest/0.4`). The
-    /// request goes out only when `accepted` names the statement's digest or
-    /// the person at the terminal says yes to a one-line question that offers
-    /// the whole statement; with nobody to ask, the statement is printed. The
-    /// digest is returned to be kept with the join so a later change to the
-    /// terms can be told apart.
+    /// The community's member-directory statement (`manifest/0.4`), printed
+    /// before anything is sent. The request goes out only when `accepted`
+    /// names the statement's digest or the person at the terminal accepts it.
+    /// With `terse` that person is asked one line that offers the statement,
+    /// in place of the statement. The digest is returned to be kept with the
+    /// join so a later change to the terms can be told apart.
     async fn accept_directory(
         &self,
         config: &Config,
         accepted: Option<&str>,
+        terse: bool,
     ) -> Result<Option<String>> {
         let vtc_did = self.vtc_did;
         let stated = match config.private.vetting.directory(vtc_did) {
@@ -365,20 +379,23 @@ impl Job<'_> {
         );
         shown.push(format!("statement digest: {digest}"));
         let mut question = None;
-        if accepted.is_none() {
+        if let Some(term) = one_line_terminal(terse, accepted, person_terminal) {
             let name =
                 openvtc_core::agent_name::resolve_verified_name(self.tdk.did_resolver(), vtc_did)
                     .await
                     .map_or_else(|| shorten_did(vtc_did, 48), |n| sanitize_display(&n, 64));
             let new_card = stated.new_card(|label| sanitize_display(label, 64));
-            question = person_terminal().map(|term| (term, format!("Join {name}? {new_card}")));
+            question = Some((term, format!("Join {name}? {new_card}")));
         }
         if question.is_none() {
             for line in &shown {
                 println!("{line}");
             }
         }
-        let ask = || question.and_then(|(term, q)| ask_on_terminal(&term, &q, &shown));
+        let ask = || match question {
+            Some((term, q)) => ask_on_terminal(&term, &q, &shown),
+            None => ask_to_accept(&shown),
+        };
         match directory_decision(&digest, accepted, ask) {
             DirectoryDecision::Accepted => Ok(Some(digest)),
             DirectoryDecision::Mismatch => bail!(
@@ -389,8 +406,11 @@ impl Job<'_> {
                 "joining is offered only once the statement above is accepted: run again with \
                  --accept-directory {digest}. Nothing was sent"
             ),
-            DirectoryDecision::Declined => {
+            DirectoryDecision::Declined if terse => {
                 bail!("the question above was answered no. Nothing was sent")
+            }
+            DirectoryDecision::Declined => {
+                bail!("the statement above was not accepted. Nothing was sent")
             }
         }
     }
@@ -922,6 +942,38 @@ fn person_terminal() -> Option<Term> {
     (std::io::stdin().is_terminal() && term.is_term()).then_some(term)
 }
 
+/// The terminal for the one-line question: only with `--terse`, for a
+/// statement that `--accept-directory` does not name. `terminal` is called
+/// only then.
+fn one_line_terminal<T>(
+    terse: bool,
+    accepted: Option<&str>,
+    terminal: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    (terse && accepted.is_none()).then(terminal).flatten()
+}
+
+/// Ask the person at the terminal to accept the statement in `shown`. `None`
+/// when there is no terminal to ask on.
+fn ask_to_accept(shown: &[String]) -> Option<bool> {
+    use std::io::IsTerminal;
+    let term = person_terminal()?;
+    // Redirected, the statement printed above never reached the person.
+    if !std::io::stdout().is_terminal() {
+        for line in shown {
+            term.write_line(line).ok()?;
+        }
+    }
+    // The read blocks; the messaging tasks keep running meanwhile.
+    tokio::task::block_in_place(|| {
+        Confirm::with_theme(&ColorfulTheme::default())
+            .with_prompt("Accept this statement and send the join request?")
+            .default(false)
+            .interact_on(&term)
+            .ok()
+    })
+}
+
 /// Ask `question` on the person's terminal: Enter or `y` accepts, `n`
 /// declines, `d` prints `terms` and asks again. `None` when the answer cannot
 /// be read.
@@ -1173,6 +1225,26 @@ mod tests {
             let case = format!("accepted {accepted:?}, answer {answer:?}");
             assert_eq!(decision, expected, "{case}");
             assert_eq!(asked, expect_asked, "asked: {case}");
+        }
+    }
+
+    #[test]
+    fn one_line_is_asked_only_with_terse() {
+        // (--terse, --accept-directory, a terminal, one line asked)
+        let cases = [
+            (true, None, true, true),
+            (false, None, true, false),
+            (true, None, false, false),
+            (true, Some("sha256:abc"), true, false),
+        ];
+        for (terse, accepted, terminal, one_line) in cases {
+            let flag: &[&str] = if terse { &["--terse"] } else { &[] };
+            let m = command()
+                .try_get_matches_from([&["join", "did:webvh:x:y"], flag].concat())
+                .expect("valid");
+            let asked = one_line_terminal(m.get_flag("terse"), accepted, || terminal.then_some(()));
+            let case = format!("terse {terse}, accepted {accepted:?}, terminal {terminal}");
+            assert_eq!(asked.is_some(), one_line, "{case}");
         }
     }
 
