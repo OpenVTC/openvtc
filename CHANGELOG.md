@@ -31,6 +31,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A setup whose grant expired or was used up asks for a grant to a new setup DID.** It told
+  you to run `pnm acl delete` and grant the same DID again, which a current VTA refuses: a DID
+  whose entry was deleted is not taken back. The page makes a new setup DID and shows its
+  command.
+
 - **A signed DIDComm message is accepted only when it is signed with one of the
   sender's authentication keys** (security, `affinidi-messaging-sdk` 0.59.4). Any other
   key in the sender's DID document, such as one meant only for `assertionMethod`, was

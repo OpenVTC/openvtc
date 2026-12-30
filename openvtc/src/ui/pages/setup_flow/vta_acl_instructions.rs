@@ -33,9 +33,9 @@
 //! - **Existing context, or a re-grant** — `pnm acl create`. `contexts create`
 //!   refuses a context that already exists (and exits cleanly, printing that
 //!   the `--admin-did` was *not* added — the page names that output, because it
-//!   is the easiest way to believe the grant ran when it did not), and a
-//!   re-grant after an expired or spent entry needs the entry deleted first,
-//!   since the hand-off flag is fixed when an entry is created (VTI-ACL-054).
+//!   is the easiest way to believe the grant ran when it did not). After an
+//!   expired or spent grant the page shows a new setup DID: the VTA does not
+//!   take the old one again (VTI-ACL-086).
 //!
 //! # The transport
 //!
@@ -192,15 +192,14 @@ impl VtaAclInstructions {
             KeyCode::F(10) => {
                 let _ = state.action_tx.send(Action::Exit);
             }
-            KeyCode::F(n @ (2..=4)) => {
+            KeyCode::F(n @ (2..=3)) => {
                 let commands = PnmCommands::build(
                     &state.props.state,
                     state.vta_acl_instructions.context_id.value(),
                 );
                 let cmd = match n {
                     2 => commands.create_context,
-                    3 => commands.grant_existing,
-                    _ => commands.delete_existing,
+                    _ => commands.grant_existing,
                 };
                 state.vta_acl_instructions.copy_status =
                     Some(match crate::clipboard::copy_to_clipboard(&cmd) {
@@ -418,7 +417,7 @@ impl VtaAclInstructions {
                 text(" quit · "),
                 key("[ENTER]"),
                 text(" done · "),
-                key("[F2-F4]"),
+                key("[F2-F3]"),
                 text(" copy · "),
                 key("[PgUp/PgDn]"),
                 text(" scroll · "),
@@ -428,7 +427,7 @@ impl VtaAclInstructions {
             None => Line::from(vec![
                 key("[F10]"),
                 text(" quit  |  "),
-                key("[F2-F4]"),
+                key("[F2-F3]"),
                 text(" copy  |  "),
                 key("[ENTER]"),
                 text(" I've run it  |  "),
@@ -462,7 +461,7 @@ impl VtaAclInstructions {
                 Span::styled("  1. Copy ", prose),
                 Span::styled(
                     if regrant {
-                        "[F4] then [F3]"
+                        "[F3]"
                     } else {
                         "the command for your case"
                     },
@@ -470,9 +469,9 @@ impl VtaAclInstructions {
                 ),
                 Span::styled(
                     if regrant {
-                        " — delete the old entry, then re-create it."
+                        " — the grant for the new setup DID."
                     } else {
-                        " — [F2], [F3] or [F4] below."
+                        " — [F2] or [F3] below."
                     },
                     prose,
                 ),
@@ -498,8 +497,8 @@ impl VtaAclInstructions {
             ),
         ];
 
-        // Under a re-grant the delete-then-create pair is the fix, so it is the
-        // pair that is marked; a first grant leaves the choice to the operator.
+        // A re-grant is for a context that exists, so its command is marked; a
+        // first grant leaves the choice to the operator.
         let marker = |on: bool| if on { "▶ " } else { "  " };
         lines.push(Line::default());
         lines.push(Line::from(vec![
@@ -519,19 +518,6 @@ impl VtaAclInstructions {
         ]));
         lines.extend(command_lines(
             &commands.grant_existing,
-            command_style,
-            "     ",
-        ));
-        lines.push(Line::from(vec![
-            Span::styled(marker(regrant), key),
-            Span::styled("[F4] ", key),
-            Span::styled(
-                "Re-granting? Delete the old entry first, then run [F3]:",
-                heading,
-            ),
-        ]));
-        lines.extend(command_lines(
-            &commands.delete_existing,
             command_style,
             "     ",
         ));
@@ -563,7 +549,7 @@ fn banner_lines(reason: &RetryReason) -> Vec<Line<'static>> {
     let alarm = Style::new().fg(COLOR_WARNING_ACCESSIBLE_RED).bold();
     let caution = Style::new().fg(COLOR_ORANGE).bold();
     let prose = Style::new().fg(COLOR_TEXT_DEFAULT);
-    let regrant = "Re-grant it: copy [F4] and run it, then [F3] and run that, then press [ENTER].";
+    let regrant = "A new setup DID is shown below: copy [F3], run it, then press [ENTER].";
     match reason.failure {
         ProvisionFailure::NotAuthorised => vec![
             Line::styled("✗ The VTA didn't accept the setup DID.", alarm),
@@ -587,7 +573,7 @@ fn banner_lines(reason: &RetryReason) -> Vec<Line<'static>> {
                 ),
                 GrantProblem::NoHandoff => (
                     "✗ The setup DID's entry was created without the one-time hand-off.",
-                    "The hand-off is fixed when an entry is created, so it must be re-created.",
+                    "The hand-off is fixed when an entry is created.",
                 ),
                 GrantProblem::UsedByThisAttempt => (
                     "✗ The last attempt used the setup DID's one-time grant, then failed.",
@@ -649,14 +635,10 @@ fn wrapped_height(lines: &[Line<'_>], width: u16) -> u16 {
 /// The `pnm` commands that authorise the setup DID, for both paths.
 ///
 /// Flags verified against `pnm-cli`'s `ContextsCommands::Create` and
-/// `AclCommands::{Create, Delete}`: `acl delete` takes the DID positionally —
-/// there is no `--did` flag on it, unlike `acl create`.
+/// `AclCommands::Create`.
 pub(crate) struct PnmCommands {
     /// `pnm contexts create` — a new context and its setup entry in one step.
     pub(crate) create_context: String,
-    /// `pnm acl delete` — clears a previous entry for the setup DID so it can
-    /// be re-created with the hand-off.
-    delete_existing: String,
     /// `pnm acl create` — the same grant as `create_context`, onto a context
     /// that already exists.
     pub(crate) grant_existing: String,
@@ -709,7 +691,6 @@ impl PnmCommands {
                 "pnm contexts create --id {ctx} --name \"OpenVTC\" \\\n  \
                  --admin-did {setup_did} --admin-expires 1h --admin-holder --admin-handoff",
             ),
-            delete_existing: format!("pnm acl delete {setup_did}"),
             grant_existing: format!(
                 "pnm acl create --did {setup_did} --role admin --contexts {ctx} \\\n  \
                  --expires 1h --handoff --capabilities persona-holder",
@@ -804,15 +785,6 @@ mod tests {
         assert_clean(&cmd);
     }
 
-    /// `did` is positional on `pnm acl delete`; there is no `--did` flag, and a
-    /// command carrying one is rejected by clap before it reaches the VTA.
-    #[test]
-    fn the_delete_takes_the_did_positionally() {
-        let cmd = PnmCommands::build(&SetupState::default(), "openvtc").delete_existing;
-        assert!(cmd.starts_with("pnm acl delete "), "{cmd}");
-        assert!(!cmd.contains("--did"), "{cmd}");
-    }
-
     /// The setup DID the operator is authorising is the one in every command.
     #[test]
     fn the_setup_did_reaches_the_commands() {
@@ -825,7 +797,6 @@ mod tests {
         let cmds = PnmCommands::build(&state, "openvtc");
         assert!(cmds.create_context.contains(&format!("--admin-did {did}")));
         assert!(cmds.grant_existing.contains(&format!("--did {did}")));
-        assert_eq!(cmds.delete_existing, format!("pnm acl delete {did}"));
     }
 
     /// The typed context id is what ends up in the commands. The page lets the
@@ -961,9 +932,9 @@ mod tests {
         assert!(text.contains("these commands still apply"), "{text}");
     }
 
-    /// A spent grant asks for the re-grant pair, and marks it.
+    /// A spent grant asks for a grant to the new setup DID, and marks it.
     #[test]
-    fn a_spent_grant_asks_for_delete_then_create() {
+    fn a_spent_grant_asks_for_a_grant_to_the_new_setup_did() {
         for problem in [
             GrantProblem::Expired,
             GrantProblem::AlreadyUsed,
@@ -971,10 +942,13 @@ mod tests {
             GrantProblem::UsedByThisAttempt,
         ] {
             let text = flat(&back_with(ProvisionFailure::GrantSpent(problem), None));
-            assert!(text.contains("copy [F4] and run it, then [F3]"), "{text}");
-            assert!(text.contains("1. Copy [F4] then [F3]"), "{text}");
+            assert!(
+                text.contains("A new setup DID is shown below: copy [F3]"),
+                "{text}"
+            );
+            assert!(text.contains("1. Copy [F3]"), "{text}");
             assert!(text.contains("▶ [F3]"), "{text}");
-            assert!(text.contains("▶ [F4]"), "{text}");
+            assert!(!text.contains("acl delete"), "{text}");
         }
         let used = flat(&back_with(
             ProvisionFailure::GrantSpent(GrantProblem::UsedByThisAttempt),
@@ -1021,7 +995,7 @@ mod tests {
     }
 
     /// At 80x24 the commands do not fit under the intro: the body scrolls to
-    /// the last of them (F4's), and the footer keeps quit and says so (#576).
+    /// the last of them (F3's), and the footer keeps quit and says so (#576).
     #[test]
     fn at_80x24_the_body_scrolls_to_every_command() {
         let mut page = VtaAclInstructions::default();
@@ -1032,7 +1006,7 @@ mod tests {
         assert!(max > 0, "the body is taller than its space at 80x24");
         page.body_scroll = max;
         let last = rows(&page, 80, 24).join("\n");
-        assert!(last.contains("F4"), "the last command is reachable: {last}");
+        assert!(last.contains("F3"), "the last command is reachable: {last}");
     }
 
     /// The copy result takes the footer row, where it is seen whatever the

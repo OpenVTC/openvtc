@@ -311,7 +311,7 @@ fn failure_lines(failure: ProvisionFailure) -> Vec<Line<'static>> {
         ],
         // The VTA's own re-grant suggestion has, in some releases, spelled
         // `pnm acl delete --did <did>` (`acl delete` takes the DID
-        // positionally) and dropped `persona-holder`. Point at step 1, which
+        // positionally), named the DID it no longer takes, and dropped `persona-holder`. Point at step 1, which
         // carries the verified commands, rather than repeating the VTA's.
         ProvisionFailure::GrantSpent(problem) => {
             let why = match problem {
@@ -336,7 +336,7 @@ fn failure_lines(failure: ProvisionFailure) -> Vec<Line<'static>> {
             let mut lines = vec![
                 Line::styled(why, alarm),
                 Line::styled(
-                    "Re-grant it in PNM: delete the old entry, then re-create it.",
+                    "A new setup DID has been made. Grant that one in PNM.",
                     prose,
                 ),
             ];
@@ -349,9 +349,7 @@ fn failure_lines(failure: ProvisionFailure) -> Vec<Line<'static>> {
                 ));
             }
             lines.push(Line::default());
-            lines.push(enter(
-                " back to step 1, where [F4] and [F3] copy those two commands.",
-            ));
+            lines.push(enter(" back to step 1, where [F3] copies the command."));
             lines
         }
         ProvisionFailure::Unreachable => vec![
@@ -557,8 +555,8 @@ mod tests {
         );
     }
 
-    /// The re-grant case sends the operator to the delete-then-create pair,
-    /// not to the create they already ran.
+    /// The re-grant case sends the operator to the command for the new setup
+    /// DID, not to the one they already ran.
     #[test]
     fn a_spent_grant_points_at_the_regrant() {
         let state = failed_with(
@@ -566,7 +564,8 @@ mod tests {
         );
         let text = flat(&state);
         assert!(text.contains("has expired"), "{text}");
-        assert!(text.contains("[F4] and [F3]"), "{text}");
+        assert!(text.contains("new setup DID"), "{text}");
+        assert!(text.contains("[F3] copies the command"), "{text}");
     }
 
     /// Mid-flight, no key does anything but quit.

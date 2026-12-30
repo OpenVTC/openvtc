@@ -179,9 +179,9 @@ pub async fn run(args: &ArgMatches, profile: &str) -> Result<()> {
             ProvisionFailure::GrantSpent(problem) => {
                 print_messages(&state.setup.vta.messages);
                 bail!(
-                    "the grant for {setup_did} cannot be used ({problem:?}). Ask the admin to \
-                     run `pnm acl delete {setup_did}` and then the existing-context command \
-                     above, then re-run."
+                    "the grant for {setup_did} cannot be used ({problem:?}). Re-run `openvtc \
+                     setup --vta-did …` — a new setup DID is minted; ask the admin to grant that \
+                     one with the existing-context command."
                 );
             }
             ProvisionFailure::Other => {

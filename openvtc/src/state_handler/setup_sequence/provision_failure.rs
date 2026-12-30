@@ -16,7 +16,7 @@
 //! | class | fixed where | the pages |
 //! |---|---|---|
 //! | [`ProvisionFailure::NotAuthorised`] | the PNM session | back to step 1, same DID, banner |
-//! | [`ProvisionFailure::GrantSpent`] | the PNM session (re-grant) | back to step 1, delete + re-create |
+//! | [`ProvisionFailure::GrantSpent`] | the PNM session (re-grant) | back to step 1, new setup DID |
 //! | ↳ [`GrantProblem::ReplyLost`] | the PNM session, and the orphaned admin | as above, plus clear the unused admin |
 //! | [`ProvisionFailure::Unreachable`] | the network / the VTA's host | stay on step 2, retry |
 //! | [`ProvisionFailure::Other`] | it depends — the error says | verbatim, then step 1 or retry |
@@ -62,8 +62,8 @@ pub enum ProvisionFailure {
     /// or another context. The commands on step 1 are still the right ones.
     NotAuthorised,
     /// The VTA knows the setup DID, but its entry can no longer be used for the
-    /// rollover. It has to be deleted and re-created, which is the
-    /// existing-context command pair on step 1.
+    /// rollover, nor be granted again (VTI-ACL-086). A new setup DID takes its
+    /// place, with the existing-context command on step 1.
     GrantSpent(GrantProblem),
     /// The VTA (or its mediator, or the DID's publication host) could not be
     /// reached or did not answer. Nothing about the PNM step; retry.
@@ -96,7 +96,7 @@ pub enum GrantProblem {
 }
 
 /// Re-grant needles, from `vta-service`. Checked first: each is also a
-/// `forbidden`, and the fix differs — delete and re-create, not create.
+/// `forbidden`, and the fix differs — a new setup DID.
 ///
 /// - `no one-time hand-off` — `provision_integration::refuse_unmarked_expiring_rollover`
 /// - `carries no hand-off marker` — `operations::acl::exercise_handoff` (VTI-ACL-058)
@@ -283,7 +283,7 @@ mod tests {
     }
 
     /// An expired or exercised grant is a re-grant, not a first grant: the
-    /// operator has to delete the entry before `acl create` will take it.
+    /// setup DID has to be a new one.
     #[test]
     fn an_unusable_grant_is_told_apart_from_a_missing_one() {
         let cases = [

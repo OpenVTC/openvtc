@@ -158,6 +158,8 @@ impl StateHandler {
                     tokio::select! {
                         result = setup_vta_actions::handle_vta_start_provision(state, &self.state_tx, context_id, transport) => {
                             admin_client = result?;
+                            setup_vta_actions::replace_spent_setup_key(state);
+                            let _ = self.state_tx.publish(state);
                         }
                         Ok(interrupted) = interrupt_rx.recv() => {
                             break SetupWizardExit::Interrupted(interrupted);
