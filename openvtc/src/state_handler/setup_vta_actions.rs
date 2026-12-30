@@ -2,7 +2,10 @@ use crate::env_overrides::WizardUrlOverride;
 #[allow(unused_imports)]
 use crate::state_handler::state::PublishState;
 use crate::state_handler::{
-    setup_sequence::{Completion, MessageType, RebuildOutcome, SetupPage},
+    setup_sequence::{
+        Completion, MessageType, RebuildOutcome, SetupPage,
+        provision_failure::{ProvisionFailure, classify},
+    },
     state::State,
 };
 use std::sync::Arc;
@@ -242,6 +245,24 @@ pub(crate) async fn handle_vta_submit_did(
     let _ = state_tx.publish(state);
 
     Ok(())
+}
+
+/// After an attempt that used up the setup DID's grant, make a new setup DID,
+/// which step 1's commands then name. The old one cannot be granted again: a
+/// VTA refuses a DID whose entry was deleted (VTI-ACL-086).
+pub(crate) fn replace_spent_setup_key(state: &mut State) {
+    let vta = &mut state.setup.vta;
+    if !matches!(vta.completed, Completion::CompletedFail)
+        || !matches!(classify(vta), ProvisionFailure::GrantSpent(_))
+    {
+        return;
+    }
+    match EphemeralSetupKey::generate() {
+        Ok(key) => vta.setup_key = Some(Arc::new(key)),
+        Err(e) => vta.messages.push(MessageType::Error(format!(
+            "Could not generate a new setup did:key: {e}"
+        ))),
+    }
 }
 
 /// Handle the `VtaStartProvision` action: spawn `run_connection_test` against
@@ -696,9 +717,32 @@ pub(crate) async fn handle_recover_plan_context(
 #[cfg(test)]
 mod tests {
     use super::{
-        PostBootstrapAuth, Protocol, advertised_transports, kept_mediator, normalize_url_override,
-        post_bootstrap_auth,
+        Completion, EphemeralSetupKey, MessageType, PostBootstrapAuth, Protocol, State,
+        advertised_transports, kept_mediator, normalize_url_override, post_bootstrap_auth,
+        replace_spent_setup_key,
     };
+
+    /// A spent grant needs a new setup DID; any other failure keeps the one
+    /// the operator may already have granted.
+    #[test]
+    fn only_a_spent_grant_gets_a_new_setup_did() {
+        for (error, replaced) in [
+            ("forbidden: ACL entry expired: did:key:z6Mk", true),
+            ("forbidden: DID not in ACL: did:key:z6Mk", false),
+            ("network error: connection refused", false),
+        ] {
+            let mut state = State::default();
+            let key = EphemeralSetupKey::generate().unwrap();
+            let before = key.did.clone();
+            state.setup.vta.setup_key = Some(std::sync::Arc::new(key));
+            state.setup.vta.messages = vec![MessageType::Error(error.into())];
+            state.setup.vta.completed = Completion::CompletedFail;
+            replace_spent_setup_key(&mut state);
+            let after = &state.setup.vta.setup_key.as_ref().unwrap().did;
+            assert_eq!(*after != before, replaced, "{error}");
+        }
+    }
+
     use vta_sdk::provision_client::ResolvedVta;
 
     fn resolved(tsp: bool, didcomm: bool, rest: bool) -> ResolvedVta {
