@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Removed
+
+- **`--unlock-code` / `-u`.** A passphrase on the command line can be read by other local
+  users in the process list. The option now ends with an error that names the replacement:
+  `--unlock-code-file <PATH>`, or `--unlock-code-file -` to read it from standard input, or
+  neither to be asked. (#649)
+
 ### Added
 
 - **`openvtc community join --persona-path <PATH>`.** With `--new-persona`, the persona is
@@ -30,6 +37,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     each time, and stops cleanly on exit.
 
 ### Fixed
+
+- **An action that never gets an answer ends after five minutes** and says so; it kept every
+  later action of the same kind waiting. Replacing a signing credential is finished even
+  then. (#648, #662)
+
+- **Registering this device no longer warns that no binding was returned.** OpenVTC reads the
+  answer a current VTA gives, and learns its own device id. (#637)
 
 - **A setup whose grant expired or was used up asks for a grant to a new setup DID.** It told
   you to run `pnm acl delete` and grant the same DID again, which a current VTA refuses: a DID
@@ -68,6 +82,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **A new unlock code or export passphrase needs at least 12 characters** (it was 8), at least
+  five of them different, and is refused if it is a plain sequence or a common password. A
+  code you already have still unlocks; a weak one draws a warning. (#649)
+
+- **Moving to a hosted VTA switches over only when you confirm it.** The check of the hosted
+  copy no longer does it by itself: press Ctrl-O after it. An address typed for the hosted VTA
+  must be public `https`. (#650)
+
+- **A community that does not sign its answers cannot send a personhood challenge.** The
+  answer must be signed and must answer your own request. (#647)
+
 - **Device access says what a device can do in data rooms.** The screen said a device
   signs and presents as you. In data rooms it acts under its own identifier: your VTA
   doesn't show it your sealed rooms, and it can't write in them as you.
@@ -75,6 +100,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **dtg-credentials 0.18 → 0.19.** Its API takes and returns `std::time::SystemTime`
   instead of chrono's `DateTime<Utc>`, so the conversions at that boundary are gone.
   Credentials, signatures and stored data are unchanged.
+
+- **vta-sdk 0.114 → 0.117,** with affinidi-tdk 0.61, affinidi-messaging-sdk 0.59, trust-tasks
+  0.48 and did-git-sign / vgi-core 0.47. (#684)
 
 - **vta-sdk 0.111 → 0.114, with the line it is built on:** affinidi-tdk 0.59,
   affinidi-messaging-sdk 0.57, trust-tasks-rs / trust-tasks-capability-client 0.47
@@ -150,6 +178,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   0.28 and `vti-voting` 0.24. No source changes. This is the line the embedded VTA builds on.
 
 ### Security
+
+- **A profile is opened with keys of earlier releases only until it has been opened once with
+  its own.** Before, they were tried each time. (#649)
+- **A message that was already handled stays refused after a restart.** Messages are
+  remembered for each sender, and one sender cannot push out another's. (#650, #661)
+- **A personhood challenge is accepted only as the answer to your own request,** from the
+  community and for the persona it was made for. (#647)
+- **Only this installation's own entry counts as this device** in the list of devices, and a
+  key that a relationship still uses is not removed by a sync. (#650)
+- **An old signing credential that could not be revoked is named** where you can see it;
+  before, only the log said so. Text of a transport error is cleaned before it is shown. (#648)
 
 - **The OpenPGP card support is on `rsa` 0.10**, which fixes the Marvin timing attack
   (RUSTSEC-2023-0071, GHSA-c38w-74pg-36hr). Through `pgp` 0.23, `openpgp-card-rpgp` 0.11 and
