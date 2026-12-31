@@ -46,6 +46,7 @@ sequenceDiagram
 - [Request and issue a VRC](#request-and-issue-a-vrc)
 - [View your VRCs](#view-your-vrcs)
 - [Have a relationship witnessed](#have-a-relationship-witnessed)
+  - [Which identifier counts for personhood](#which-identifier-counts-for-personhood)
 
 ## Choosing your identifier
 
@@ -69,6 +70,10 @@ can resolve it to a named identity. That is why pairwise is the default.
 The reason to choose the persona DID anyway is recognition — a contact who
 already knows your published DID or agent name can verify it is really you
 without a separate introduction.
+
+There is a second reason: a relationship that is to count as evidence for your
+[personhood](#which-identifier-counts-for-personhood) in a community has to use
+the persona DID you are a member with.
 
 Once a relationship holds a relationship DID, subsequent messages always use it.
 There is no fallback to the persona DID mid-relationship.
@@ -352,3 +357,36 @@ witness's answer — in the assertion's `outcomeEvidence`
 (`vtc/members/personhood/assert/0.2`);
 a community counts a VWC only with that evidence, only from a witness it lists as
 trusted, and accepts at most 16 in one assertion.
+
+### Which identifier counts for personhood
+
+A VWC is a statement about one DID: the one **your** side of the relationship
+uses. A community counts it, for personhood and when you join, only when that is
+the DID you are a member with there, your persona DID. By default a relationship
+uses a relationship DID of its own. A VWC about that DID is valid, but the
+community cannot tell that it is about you, so it does not count.
+
+If you want a relationship to count as evidence:
+
+1. Establish it under your persona DID: **Contact you as** → `Your persona DID`
+   when you send the request, or **`p`** when you accept one. Use the persona you
+   are a member with. Which identifier your contact uses makes no difference to
+   your own VWC.
+2. Issue your VRC to the contact, and then have the relationship witnessed.
+
+The community also has to hold the relationship credential the VWC is about, and
+has to trust the witness. OpenVTC cannot publish a relationship credential to a
+community yet.
+
+The identifier of an established relationship cannot be changed. To use the
+persona DID with a contact you already have a pairwise relationship with, both of
+you remove the relationship and establish it again. OpenVTC then also drops the
+VRCs of the old one, and a VWC of it still names the old DID.
+
+This has a cost: the contact, the witness and the community then see your persona
+DID in the relationship, and can link it to whatever else you do under that DID
+([Choosing your identifier](#choosing-your-identifier)). Keep the default for
+every relationship that is not meant as evidence.
+
+See VTI's
+[Which DID the witness must name](https://github.com/OpenVTC/verifiable-trust-infrastructure/blob/main/docs/03-vtc/trusted-witnesses.md#which-did-the-witness-must-name).
