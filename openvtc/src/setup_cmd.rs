@@ -27,6 +27,7 @@ use openvtc_core::{
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
+use vta_sdk::provision_client::Protocol;
 
 /// The wizard's default context id (`vta_acl_instructions.rs`).
 /// Pause between provisioning attempts while the grant is missing: starts
@@ -70,7 +71,28 @@ pub fn args() -> Vec<Arg> {
                 "Headless setup: how long to wait for the VTA grant, e.g. 90s, \
                  30m, 1h (the grant itself lasts 1h)",
             ),
+        Arg::new("transport")
+            .long("transport")
+            .value_name("TRANSPORT")
+            .requires("vta-did")
+            .value_parser(parse_transport)
+            .help(
+                "Headless setup: provision over this transport only (tsp, didcomm \
+                 or rest) instead of picking one automatically. Provisioning spends \
+                 the one-time grant; `rest` is a single request and response that \
+                 does not depend on a mediator delivering the reply.",
+            ),
     ]
+}
+
+/// `--transport`: `tsp`, `didcomm` or `rest`.
+fn parse_transport(raw: &str) -> Result<Protocol, String> {
+    match raw {
+        "tsp" => Ok(Protocol::Tsp),
+        "didcomm" => Ok(Protocol::DidComm),
+        "rest" => Ok(Protocol::Rest),
+        _ => Err(format!("`{raw}` is not a transport (tsp, didcomm or rest)")),
+    }
 }
 
 /// True when `setup` was given the headless flags.
@@ -91,6 +113,7 @@ pub async fn run(args: &ArgMatches, profile: &str) -> Result<()> {
         .filter(|s| !s.is_empty())
         .context("--context is empty")?;
     let wait = *args.get_one::<Duration>("wait").expect("defaulted");
+    let transport = args.get_one::<Protocol>("transport").copied();
     let unlock_path = args
         .get_one::<String>("unlock-code-file")
         .expect("required with --vta-did");
@@ -123,6 +146,16 @@ pub async fn run(args: &ArgMatches, profile: &str) -> Result<()> {
         .as_ref()
         .map(|k| k.did.clone())
         .context("setup DID was not minted")?;
+    // The provisioning runner falls back to automatic when the forced transport
+    // is not advertised; refuse before the grant can be spent on another one.
+    if let Some(t) = transport
+        && !state.setup.vta.advertised.contains(&t)
+    {
+        bail!(
+            "{vta_did} does not advertise {}; drop --transport or pick another",
+            t.label()
+        );
+    }
 
     // 3. What the "ask your admin" page shows.
     println!();
@@ -150,7 +183,7 @@ pub async fn run(args: &ArgMatches, profile: &str) -> Result<()> {
             &mut state,
             &state_tx,
             context_id.clone(),
-            None,
+            transport,
         )
         .await?;
         if let Some(client) = attempt {
@@ -323,6 +356,39 @@ mod tests {
                 .try_get_matches_from(["openvtc", "setup", "--context", "c"])
                 .is_err(),
             "--context alone is not headless"
+        );
+    }
+
+    #[test]
+    fn transport_flag_parses() {
+        let headless = ["openvtc", "setup", "--vta-did", "did:x"];
+        let headless = headless.into_iter().chain(["--unlock-code-file", "-"]);
+        for (transport, expected) in [
+            (None, Ok(None)),
+            (Some("tsp"), Ok(Some(Protocol::Tsp))),
+            (Some("didcomm"), Ok(Some(Protocol::DidComm))),
+            (Some("rest"), Ok(Some(Protocol::Rest))),
+            (Some("REST"), Err(())),
+            (Some("http"), Err(())),
+        ] {
+            let argv = headless
+                .clone()
+                .chain(transport.into_iter().flat_map(|t| ["--transport", t]));
+            let parsed = crate::cli::cli()
+                .try_get_matches_from(argv)
+                .map(|m| {
+                    let (_, setup) = m.subcommand().expect("setup");
+                    setup.get_one::<Protocol>("transport").copied()
+                })
+                .map_err(|_| ());
+            assert_eq!(parsed, expected, "--transport {transport:?}");
+        }
+
+        assert!(
+            crate::cli::cli()
+                .try_get_matches_from(["openvtc", "setup", "--transport", "rest"])
+                .is_err(),
+            "--transport alone is not headless"
         );
     }
 }

@@ -108,6 +108,7 @@ account. It needs `--unlock-code-file`.
 | `--unlock-code-file <PATH>` | The new unlock passphrase, from the first line of `PATH` (or standard input for `-`). At least 8 characters. |
 | `--context <ID>` | The VTA Trust Context to provision into. |
 | `--wait <DURATION>` | How long to wait for the grant, e.g. `90s`, `30m`, `1h` (default `30m`). The grant itself lasts one hour. |
+| `--transport <TRANSPORT>` | Provision over this transport only: `tsp`, `didcomm` or `rest`. Default: picked automatically (TSP, then DIDComm, then REST). Provisioning spends the one-time grant; `rest` is a single request and response that does not depend on a mediator delivering the reply. Refused when the VTA does not advertise the transport. |
 
 ```bash
 openvtc setup
