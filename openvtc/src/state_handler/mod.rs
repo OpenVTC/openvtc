@@ -1584,7 +1584,7 @@ impl StateHandler {
 
                     // Serviced by `handle_nav_action` in the guard arm above.
                     // Unreachable here; listed for exhaustiveness only.
-                    Action::MainMenuSelected(..) | Action::MainPanelSwitch(..) |
+                    Action::MainMenuSelected(..) | Action::MainPanelSwitch(..) | Action::TextMark(..) |
                     Action::DismissLoading | Action::CapabilitiesClose | Action::CapabilitiesUp |
                     Action::CapabilitiesDown | Action::CapabilitiesDetail |
                     Action::CapabilitiesToggleArm | Action::CapabilitiesToggleCancel |
@@ -2897,6 +2897,7 @@ fn handle_nav_action(state: &mut State, action: &Action) -> bool {
             // User has changed main menu selection.
             state.main_page.menu_panel.selected_menu = menu_item.clone();
         }
+        Action::TextMark(mark) => state.main_page.text_mark = *mark,
         Action::MainPanelSwitch(panel) => match panel {
             MainPanel::ContentPanel => {
                 // When switching to ContentPanel, move focus to the content panel.

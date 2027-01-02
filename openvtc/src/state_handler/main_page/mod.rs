@@ -109,6 +109,10 @@ pub struct MainPageState {
     /// of the bottom bar, so the run cannot be mistaken for a normal one.
     pub dev_override: Option<String>,
 
+    /// The last [`Action::TextMark`](crate::state_handler::actions::Action::TextMark)
+    /// handled: the page then knows that its text edits up to it were, too.
+    pub text_mark: u64,
+
     /// Whether each VRC row is post-quantum signed, remembered across syncs so a
     /// credential is serialised for the check once rather than on every sync.
     post_quantum: PostQuantumMemo,

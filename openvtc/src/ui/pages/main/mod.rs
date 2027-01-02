@@ -87,9 +87,12 @@ pub struct MainPage {
     /// One line of feedback for a key that did nothing, shown in the footer
     /// row until the next key.
     key_feedback: Option<String>,
-    /// The focused text field's cursor: the field, the text it held after
-    /// the last edit, and the cursor (in characters). See [`text_input`].
-    field_cursor: Option<(String, String, usize)>,
+    /// The last edit of a text field, with its cursor. See [`text_input`].
+    edited: Option<text_input::Edited>,
+    /// The last [`Action::TextMark`] sent.
+    marks: u64,
+    /// Keys and pastes that wait for the edits before them.
+    waiting: std::collections::VecDeque<text_input::Waiting>,
 }
 
 /// Number of lines to scroll per PageUp / PageDown press.
@@ -128,7 +131,9 @@ impl Component for MainPage {
             panel_keys: std::cell::RefCell::new(Vec::new()),
             help_open: false,
             key_feedback: None,
-            field_cursor: None,
+            edited: None,
+            marks: state.main_page.text_mark,
+            waiting: Default::default(),
         }
         .move_with_state(state)
     }
@@ -145,6 +150,8 @@ impl Component for MainPage {
             self.last_view_id = new_id;
         }
         self.props = Props::from(state);
+        self.settle_edit();
+        self.handle_waiting();
         self
     }
 
@@ -152,6 +159,46 @@ impl Component for MainPage {
         if key.kind != KeyEventKind::Press {
             return;
         }
+        if self.key_waits(&key) {
+            self.waiting.push_back(text_input::Waiting::Key(key));
+            return;
+        }
+        self.handle_key(key);
+    }
+
+    fn handle_paste_event(&mut self, text: &str) {
+        if self.paste_waits() {
+            self.waiting
+                .push_back(text_input::Waiting::Paste(text.to_string().into()));
+            return;
+        }
+        self.handle_paste(text);
+    }
+}
+
+/// The grant form's focused text field: the DID, or the device's name.
+fn grant_form_text(form: &crate::state_handler::main_page::content::GrantForm) -> &str {
+    if form.field == 0 {
+        &form.did
+    } else {
+        &form.name
+    }
+}
+
+// ****************************************************************************
+// Key map: `?` overlay and feedback
+// ****************************************************************************
+impl MainPage {
+    /// Handle a key whose turn it is.
+    fn handle_key(&mut self, key: KeyEvent) {
+        let focus_moves = self.before_key(&key);
+        self.route_key(key);
+        if focus_moves {
+            self.send_mark();
+        }
+    }
+
+    fn route_key(&mut self, key: KeyEvent) {
         self.key_feedback = None;
 
         // The key overlay is read, then dismissed by any key.
@@ -249,7 +296,8 @@ impl Component for MainPage {
         }
     }
 
-    fn handle_paste_event(&mut self, text: &str) {
+    /// Insert a paste where the focus is.
+    fn handle_paste(&mut self, text: &str) {
         use crate::state_handler::main_page::content::SettingsMode;
 
         // The add-VIC overlay owns paste while open — the operator pastes the VIC
@@ -328,21 +376,7 @@ impl Component for MainPage {
             }
         }
     }
-}
 
-/// The grant form's focused text field: the DID, or the device's name.
-fn grant_form_text(form: &crate::state_handler::main_page::content::GrantForm) -> &str {
-    if form.field == 0 {
-        &form.did
-    } else {
-        &form.name
-    }
-}
-
-// ****************************************************************************
-// Key map: `?` overlay and feedback
-// ****************************************************************************
-impl MainPage {
     /// Whether the focused view is a text field taking typing, by its own
     /// advertised keys.
     fn typing(&self) -> bool {
@@ -1576,6 +1610,272 @@ mod key_handler_tests {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
 
+    /// The loop has handled every edit sent so far. The form still shows what
+    /// it showed.
+    fn caught_up(page: &mut MainPage) {
+        page.props.main_page.text_mark = page.marks;
+        page.settle_edit();
+        page.handle_waiting();
+    }
+
+    /// The name form of the settings, holding `text`.
+    fn naming(s: &mut State, text: &str) {
+        s.main_page.content_panel.settings.mode =
+            crate::state_handler::main_page::content::SettingsMode::EditFriendlyName {
+                input: text.to_string(),
+            };
+    }
+
+    /// Type `text`, and return the last text the page sent for the field.
+    fn typed(page: &mut MainPage, rx: &mut UnboundedReceiver<Action>, text: &str) -> String {
+        for c in text.chars() {
+            page.handle_key_event(press(KeyCode::Char(c)));
+        }
+        let mut last = None;
+        while let Ok(action) = rx.try_recv() {
+            match action {
+                Action::Settings(SettingsAction::FieldUpdate(text)) => last = Some(text),
+                Action::TextMark(_) => {}
+                _ => panic!("not an edit of the field"),
+            }
+        }
+        last.expect("an edit")
+    }
+
+    /// The page after the loop handled what was sent up to `mark`, with the
+    /// state as `fill` makes it.
+    fn after(page: MainPage, menu: MainMenu, mark: u64, fill: impl FnOnce(&mut State)) -> MainPage {
+        let mut state = State::default();
+        state.main_page.menu_panel.selected_menu = menu;
+        state.main_page.content_panel.selected = true;
+        state.main_page.text_mark = mark;
+        fill(&mut state);
+        page.move_with_state(&Arc::new(state))
+    }
+
+    /// The name form after the loop handled the edits up to `mark`, holding `text`.
+    fn shown(page: MainPage, text: &str, mark: u64) -> MainPage {
+        after(page, MainMenu::Settings, mark, |s| naming(s, text))
+    }
+
+    /// Keys come faster than the state does: each one edits what the one before left.
+    #[test]
+    fn fast_typing_loses_no_letter() {
+        let (mut page, mut rx) = page_for(MainMenu::Settings, |s| naming(s, ""));
+        assert_eq!(typed(&mut page, &mut rx, "Anna"), "Anna");
+
+        // The state follows, one letter behind, then all of them.
+        let mut page = shown(page, "Ann", 3);
+        assert_eq!(typed(&mut page, &mut rx, " A"), "Anna A");
+        let mut page = shown(page, "Anna A", 6);
+        page.handle_key_event(press(KeyCode::Home));
+        assert_eq!(typed(&mut page, &mut rx, "xy"), "xyAnna A");
+    }
+
+    /// Some terminals send a paste as single keys, all before the next state.
+    #[test]
+    fn a_paste_sent_as_single_keys_arrives_whole() {
+        let (mut page, mut rx) = page_for(MainMenu::Settings, |s| naming(s, "my "));
+        // Drawn first: that is what makes `?` a letter in the field.
+        let _ = drawn(&page);
+        let link = "https://kj.example.com/a?v=1&did=did%3Akey%3Az6Mk q".repeat(8);
+        assert_eq!(typed(&mut page, &mut rx, &link), format!("my {link}"));
+    }
+
+    /// What the form makes of the text counts: cut to its longest length, or emptied.
+    #[test]
+    fn the_forms_own_text_replaces_what_was_typed() {
+        let (mut page, mut rx) = page_for(MainMenu::Settings, |s| naming(s, "abc"));
+        assert_eq!(typed(&mut page, &mut rx, "de"), "abcde");
+        let mut page = shown(page, "abc", 2);
+        // One refused letter, then the next key.
+        assert_eq!(typed(&mut page, &mut rx, "f"), "abcf");
+        let mut page = shown(page, "abc", 3);
+        assert_eq!(typed(&mut page, &mut rx, "g"), "abcg");
+        let mut page = shown(page, "", 4);
+        assert_eq!(typed(&mut page, &mut rx, "h"), "h");
+    }
+
+    /// A state from elsewhere that shows the same text by chance settles nothing.
+    #[test]
+    fn a_letter_taken_back_stays_away() {
+        let (mut page, mut rx) = page_for(MainMenu::Settings, |s| naming(s, "a"));
+        assert_eq!(typed(&mut page, &mut rx, "x"), "ax");
+        page.handle_key_event(press(KeyCode::Backspace));
+        let page = shown(page, "a", 0);
+        let mut page = shown(page, "ax", 1);
+        assert_eq!(typed(&mut page, &mut rx, "b"), "ab");
+    }
+
+    /// The same form, left and opened again before the page saw a state between.
+    #[test]
+    fn a_form_opened_again_starts_empty() {
+        let (mut page, mut rx) = page_for(MainMenu::Settings, |s| naming(s, ""));
+        assert_eq!(typed(&mut page, &mut rx, "x"), "x");
+        page.handle_key_event(press(KeyCode::Esc));
+        let mut page = shown(page, "", 2);
+        while rx.try_recv().is_ok() {}
+        assert_eq!(typed(&mut page, &mut rx, "b"), "b");
+    }
+
+    /// Enter submits the whole text: it waits until the form has it.
+    #[test]
+    fn enter_right_after_the_last_letter_submits_all_of_it() {
+        use crate::state_handler::{
+            actions::{CredentialAction, RelationshipAction},
+            main_page::content::{CredentialsMode, RelationshipsMode},
+        };
+        type Form = (MainMenu, fn(&mut State, &str), fn(&Action) -> Option<&str>);
+        let forms: [Form; 4] = [
+            (MainMenu::Settings, naming, |action| match action {
+                Action::Settings(SettingsAction::SubmitEdit { value, .. }) => Some(value),
+                _ => None,
+            }),
+            (
+                MainMenu::Relationships,
+                |s, text| {
+                    let rels = &mut s.main_page.content_panel.relationships;
+                    rels.relationships = vec![rel_summary("did:example:peer")].into();
+                    rels.mode = RelationshipsMode::EditAlias {
+                        index: 0,
+                        alias_input: text.into(),
+                    };
+                },
+                |action| match action {
+                    Action::Relationship(RelationshipAction::EditAlias { alias, .. }) => {
+                        Some(alias)
+                    }
+                    _ => None,
+                },
+            ),
+            (
+                MainMenu::Relationships,
+                |s, text| {
+                    let rels = &mut s.main_page.content_panel.relationships;
+                    rels.relationships = vec![rel_summary("did:example:peer")].into();
+                    rels.mode = RelationshipsMode::Witness {
+                        index: 0,
+                        witness_input: text.into(),
+                        share_membership: false,
+                    };
+                },
+                |action| match action {
+                    Action::Relationship(RelationshipAction::Witness { witness, .. }) => {
+                        Some(witness)
+                    }
+                    _ => None,
+                },
+            ),
+            (
+                MainMenu::Credentials,
+                |s, text| {
+                    let content = &mut s.main_page.content_panel;
+                    content.relationships.relationships =
+                        vec![rel_summary("did:example:peer")].into();
+                    content.credentials.mode = CredentialsMode::NewRequest {
+                        relationship_index: 0,
+                        reason_input: text.into(),
+                    };
+                },
+                |action| match action {
+                    Action::Credential(CredentialAction::SubmitRequest { reason, .. }) => {
+                        reason.as_deref()
+                    }
+                    _ => None,
+                },
+            ),
+        ];
+        for (menu, fill, submitted) in forms {
+            let (mut page, mut rx) = page_for(menu.clone(), |s| fill(s, ""));
+            for c in "Anna".chars() {
+                page.handle_key_event(press(KeyCode::Char(c)));
+            }
+            page.handle_key_event(press(KeyCode::Enter));
+            let page = after(page, menu.clone(), 2, |s| fill(s, "An"));
+            while let Ok(action) = rx.try_recv() {
+                assert!(submitted(&action).is_none(), "not before the form has it");
+            }
+            let _page = after(page, menu, 4, |s| fill(s, "Anna"));
+            let mut text = None;
+            while let Ok(action) = rx.try_recv() {
+                text = submitted(&action).map(str::to_string).or(text);
+            }
+            assert_eq!(text.as_deref(), Some("Anna"));
+        }
+    }
+
+    /// Backspace held down empties the owner field and stops there, however
+    /// late the state is; only then does it take an owner away.
+    #[test]
+    fn backspace_held_down_waits_before_it_removes_an_owner() {
+        use crate::state_handler::actions::ReposAction as R;
+        use crate::state_handler::main_page::repos::{NewRepoForm, ReposScreen};
+        let form = |query: &'static str| {
+            move |s: &mut State| {
+                let mut view = repos_view();
+                view.screen = ReposScreen::NewRepo(NewRepoForm {
+                    field: 4,
+                    owner_query: query.into(),
+                    ..NewRepoForm::default()
+                });
+                s.main_page.content_panel.repos.view = Some(view);
+            }
+        };
+        let (mut page, mut rx) = page_for(MainMenu::Communities, form("x"));
+        page.handle_key_event(press(KeyCode::Backspace));
+        page.handle_key_event(press(KeyCode::Backspace));
+        let mut sent = Vec::new();
+        while let Ok(action) = rx.try_recv() {
+            if let Action::Repos(action) = action {
+                sent.push(action);
+            }
+        }
+        assert_eq!(sent, [R::NewOwnerQuery(String::new())]);
+        let _page = after(page, MainMenu::Communities, 1, form(""));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Action::Repos(R::NewOwnerRemoveLast))
+        ));
+    }
+
+    /// A letter after Tab belongs to the next field, and only that letter.
+    #[test]
+    fn a_letter_after_tab_goes_to_the_next_field() {
+        use crate::state_handler::{
+            actions::RelationshipAction as R, main_page::content::RelationshipsMode,
+        };
+        let form = |field: usize, did: &str| {
+            let did_input = did.to_string();
+            move |s: &mut State| {
+                s.main_page.content_panel.relationships.mode = RelationshipsMode::NewRequest {
+                    did_input,
+                    alias_input: String::new(),
+                    reason_input: String::new(),
+                    generate_r_did: true,
+                    active_field: field,
+                    community_default: None,
+                };
+            }
+        };
+        let (mut page, mut rx) = page_for(MainMenu::Relationships, form(0, ""));
+        for code in [KeyCode::Char('d'), KeyCode::Tab, KeyCode::Char('x')] {
+            page.handle_key_event(press(code));
+        }
+        let mut sent = Vec::new();
+        let page = after(page, MainMenu::Relationships, 1, form(0, "d"));
+        let _page = after(page, MainMenu::Relationships, 2, form(1, "d"));
+        while let Ok(action) = rx.try_recv() {
+            match action {
+                Action::Relationship(R::InputUpdate { field, value }) => {
+                    sent.push(format!("{field}={value}"));
+                }
+                Action::Relationship(R::FocusField(field)) => sent.push(format!("to {field}")),
+                _ => {}
+            }
+        }
+        assert_eq!(sent, ["0=d", "to 1", "1=x"]);
+    }
+
     /// A Ctrl-modified `Press` key event.
     pub(super) fn ctrl(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::CONTROL)
@@ -1695,9 +1995,12 @@ mod key_handler_tests {
     fn vetting_action(
         rx: &mut UnboundedReceiver<Action>,
     ) -> crate::state_handler::actions::VettingAction {
-        match rx.try_recv() {
-            Ok(Action::Vetting(action)) => action,
-            _ => panic!("expected a Vetting action"),
+        loop {
+            match rx.try_recv() {
+                Ok(Action::Vetting(action)) => return action,
+                Ok(Action::TextMark(_)) => {}
+                _ => panic!("expected a Vetting action"),
+            }
         }
     }
 
@@ -1889,9 +2192,10 @@ mod key_handler_tests {
         assert!(matches!(vetting_action(&mut rx), V::Input(text) if text == "A"));
         page.handle_key_event(press(KeyCode::Char(' ')));
         assert!(
-            matches!(vetting_action(&mut rx), V::Input(text) if text == " "),
+            matches!(vetting_action(&mut rx), V::Input(text) if text == "A "),
             "a space is part of a name, not a tick"
         );
+        caught_up(&mut page);
         page.handle_key_event(press(KeyCode::Enter));
         assert!(matches!(vetting_action(&mut rx), V::Submit));
 
@@ -1937,6 +2241,7 @@ mod key_handler_tests {
         if let VettingMode::NewFace(form) = &mut page.props.main_page.content_panel.vetting.mode {
             form.focus = NewFaceFocus::Asked(0);
         }
+        caught_up(&mut page);
         page.handle_key_event(press(KeyCode::Right));
         assert!(matches!(vetting_action(&mut rx), V::Cycle(true)));
         page.handle_key_event(press(KeyCode::Char(' ')));
@@ -2360,6 +2665,7 @@ mod key_handler_tests {
         // Whatever is typed reaches the one field, wherever the cursor "is".
         page.handle_key_event(press(KeyCode::Char('v')));
         assert!(matches!(vetting_action(&mut rx), V::Input(t) if t == "v"));
+        caught_up(&mut page);
         page.handle_key_event(press(KeyCode::Enter));
         assert!(matches!(vetting_action(&mut rx), V::Submit));
     }
@@ -3040,9 +3346,12 @@ mod key_handler_tests {
     fn context_action(
         rx: &mut UnboundedReceiver<Action>,
     ) -> Option<crate::state_handler::actions::CommunityContextAction> {
-        match rx.try_recv() {
-            Ok(Action::CommunityContext(action)) => Some(action),
-            _ => None,
+        loop {
+            match rx.try_recv() {
+                Ok(Action::CommunityContext(action)) => return Some(action),
+                Ok(Action::TextMark(_)) => {}
+                _ => return None,
+            }
         }
     }
 
@@ -3141,10 +3450,13 @@ mod key_handler_tests {
         });
         page.handle_key_event(press(KeyCode::Char('E')));
         assert!(matches!(context_action(&mut rx), Some(C::DeleteInput(t)) if t == "DELETE"));
+        caught_up(&mut page);
         page.handle_key_event(press(KeyCode::Char('j')));
         assert!(matches!(context_action(&mut rx), Some(C::DeleteInput(t)) if t == "DELETj"));
+        caught_up(&mut page);
         page.handle_key_event(press(KeyCode::Backspace));
         assert!(matches!(context_action(&mut rx), Some(C::DeleteInput(t)) if t == "DELE"));
+        caught_up(&mut page);
         page.handle_key_event(press(KeyCode::Enter));
         assert!(matches!(context_action(&mut rx), Some(C::DeleteConfirm)));
         page.handle_key_event(press(KeyCode::Esc));
@@ -3241,13 +3553,16 @@ mod key_handler_tests {
             context_action(&mut rx),
             Some(C::GrantInput { field: 0, value }) if value == "did:key:z6"
         ));
+        caught_up(&mut page);
         page.handle_paste_event("  6MkPasted \n");
         assert!(matches!(
             context_action(&mut rx),
             Some(C::GrantInput { field: 0, value }) if value == "did:key:z6MkPasted"
         ));
+        caught_up(&mut page);
         page.handle_key_event(press(KeyCode::Tab));
         assert!(matches!(context_action(&mut rx), Some(C::GrantField(1))));
+        caught_up(&mut page);
         page.handle_key_event(press(KeyCode::Enter));
         assert!(matches!(context_action(&mut rx), Some(C::GrantSubmit)));
         page.handle_key_event(press(KeyCode::Esc));
@@ -4300,9 +4615,12 @@ mod key_handler_tests {
     fn elections_action(
         rx: &mut UnboundedReceiver<Action>,
     ) -> Option<crate::state_handler::actions::ElectionsAction> {
-        match rx.try_recv() {
-            Ok(Action::Elections(action)) => Some(action),
-            _ => None,
+        loop {
+            match rx.try_recv() {
+                Ok(Action::Elections(action)) => return Some(action),
+                Ok(Action::TextMark(_)) => {}
+                _ => return None,
+            }
         }
     }
 
@@ -4461,6 +4779,7 @@ mod key_handler_tests {
             elections_action(&mut rx),
             Some(E::BallotText(t)) if t == "a"
         ));
+        caught_up(&mut page);
         page.handle_key_event(ctrl(KeyCode::Char('a')));
         assert!(matches!(elections_action(&mut rx), Some(E::BallotAbstain)));
 
