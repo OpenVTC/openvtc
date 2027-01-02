@@ -59,6 +59,17 @@ pub enum DegradedReason {
         /// The VTA's own message.
         detail: String,
     },
+    /// The VTA answered that it does not serve the version of the request this
+    /// OpenVTC sends: one of the two is too old for the other.
+    ///
+    /// Distinct from [`Self::KeyUnavailable`] because restarting does not fix
+    /// it, and from [`Self::KeyNotAccessible`] because the VTA did not look for
+    /// the key: this says nothing about whether it is there.
+    KeyRequestUnsupported {
+        /// The SDK's own message. It names the older side only where the VTA
+        /// listed the versions it serves.
+        detail: String,
+    },
     /// The persona's DID document could not be resolved and none was cached.
     DocumentUnresolvable {
         /// The resolver's own message.
@@ -85,6 +96,9 @@ impl DegradedReason {
             }
             DegradedReason::KeyNotAccessible { detail } => {
                 format!("the VTA refused its keys to this account: {detail}")
+            }
+            DegradedReason::KeyRequestUnsupported { detail } => {
+                format!("the VTA and this OpenVTC are of different versions: {detail}")
             }
             DegradedReason::DocumentUnresolvable { detail } => {
                 format!("its DID document could not be resolved: {detail}")
@@ -189,6 +203,15 @@ impl LoadIntegrity {
         self.degraded_personas
             .iter()
             .any(|p| matches!(p.reason, DegradedReason::KeyNotAccessible { .. }))
+    }
+
+    /// True when the VTA does not serve the key request this OpenVTC sends:
+    /// fixed by an update, not by a restart.
+    #[must_use]
+    pub fn has_unsupported_key_request(&self) -> bool {
+        self.degraded_personas
+            .iter()
+            .any(|p| matches!(p.reason, DegradedReason::KeyRequestUnsupported { .. }))
     }
 
     /// True when every fault could clear on its own — worth saying, because it

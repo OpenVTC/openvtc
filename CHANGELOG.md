@@ -51,6 +51,10 @@ keys of a VTA that are already in the credential store.
 
 ### Fixed
 
+- **OpenVTC says when it and your VTA are of different versions.** If the VTA did not know the
+  request for a persona's keys, the start-up screen called it temporary and advised a restart.
+  It now says that an update is needed. Keys that need a persona no longer say "join a
+  community first" when you have a persona that did not load.
 - **A vote looks up the ballot box after its random wait,** not before it. A receipt your VTA
   has not checked is no longer shown as one it did not keep, and OpenVTC shows why your VTA did
   not accept the trustees' key.

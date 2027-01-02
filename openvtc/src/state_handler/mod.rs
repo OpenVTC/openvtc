@@ -383,6 +383,23 @@ pub(crate) enum SetupWizardExit {
     Config(Box<Config>),
 }
 
+/// Said instead of "create a persona" or "join a community" where the account
+/// has a persona that did not load: neither would help.
+const PERSONA_DID_NOT_LOAD: &str =
+    "Not available: your persona did not load. The Activity Log says why.";
+
+/// What a key that needs a persona says while there is none: `none_yet`, or
+/// [`PERSONA_DID_NOT_LOAD`] where the account has one that could not be loaded.
+fn no_persona_text(
+    integrity: Option<&openvtc_core::config::integrity::LoadIntegrity>,
+    none_yet: &'static str,
+) -> &'static str {
+    match integrity {
+        Some(i) if !i.degraded_personas.is_empty() => PERSONA_DID_NOT_LOAD,
+        _ => none_yet,
+    }
+}
+
 /// Multi-line detail for the degraded-load activity-log entry, so the report
 /// survives past the startup screen the user acknowledged it on.
 fn integrity_detail(integrity: &openvtc_core::config::integrity::LoadIntegrity) -> String {
@@ -1624,11 +1641,13 @@ impl StateHandler {
                     // and no restart is needed any more: creating a persona brings
                     // messaging up on its own.
                     Action::Vetting(..) => {
-                        state.main_page.content_panel.vetting.status_message = Some(Status::warning(
+                        let text = no_persona_text(
+                            join_ctx.as_ref().map(|c| &c.config.integrity),
                             "Vetting needs a persona. Create one under My Identity — it is the \
-                             DID you apply and vet as — and vetting comes online automatically."
-                                .to_string(),
-                        ));
+                             DID you apply and vet as — and vetting comes online automatically.",
+                        );
+                        state.main_page.content_panel.vetting.status_message =
+                            Some(Status::warning(text.to_string()));
                     }
 
                     // Genuinely unavailable: these need a live community and the
@@ -1646,9 +1665,11 @@ impl StateHandler {
                     Action::ToggleShowArchived | Action::OpenCommunitySwitcher |
                     Action::CommunitySwitcherSelect | Action::CommunityContext(..) => {
                         debug!("action needs a community — not serviced in State A");
-                        state
-                            .main_page
-                            .log("Not available yet — join a community first.");
+                        let text = no_persona_text(
+                            join_ctx.as_ref().map(|c| &c.config.integrity),
+                            "Not available yet — join a community first.",
+                        );
+                        state.main_page.log(text);
                     }
                 },
                 // State A keeps the admin session too (the VTA panel, a join):
@@ -3688,6 +3709,32 @@ async fn restore_kept(
 mod tests {
     use super::*;
     use std::time::SystemTime;
+
+    /// "Join a community" and "create a persona" are wrong advice for an
+    /// account whose persona is there but did not load.
+    #[test]
+    fn a_persona_that_did_not_load_is_not_called_missing() {
+        use openvtc_core::config::integrity::{DegradedPersona, DegradedReason, LoadIntegrity};
+        let clean = LoadIntegrity::default();
+        assert_eq!(no_persona_text(None, "none yet"), "none yet");
+        assert_eq!(no_persona_text(Some(&clean), "none yet"), "none yet");
+        let degraded = LoadIntegrity {
+            degraded_personas: vec![DegradedPersona {
+                persona_id: openvtc_core::config::account::PersonaId::new(),
+                did: "did:webvh:QmP:example.com:alice".into(),
+                label: None,
+                created_at: SystemTime::now(),
+                reason: DegradedReason::KeyUnavailable {
+                    detail: "offline".into(),
+                },
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            no_persona_text(Some(&degraded), "none yet"),
+            PERSONA_DID_NOT_LOAD
+        );
+    }
 
     /// A config whose persona holds a Pending join to `vtc`.
     fn member_of(vtc: &str) -> openvtc_core::config::Config {
