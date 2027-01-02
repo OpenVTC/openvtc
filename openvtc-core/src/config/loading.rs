@@ -79,7 +79,8 @@ fn decrypt_protected_with_fallback(
                 );
                 return Err(OpenVTCError::Config(
                     "The encrypted part of this profile does not open under its own key. It may \
-                     have been replaced or damaged; restore it from a backup."
+                     have been replaced or damaged; restore it from a backup: run `openvtc setup \
+                     --replace-account` for this profile."
                         .to_string(),
                 ));
             }
@@ -90,7 +91,7 @@ fn decrypt_protected_with_fallback(
     } else if legacy_retired {
         return Err(OpenVTCError::Config(
             "This profile's secured config is inconsistent: its own encryption key is missing. \
-             Restore it from a backup."
+             Restore it from a backup: run `openvtc setup --replace-account` for this profile."
                 .to_string(),
         ));
     }

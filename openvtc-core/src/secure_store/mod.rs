@@ -152,10 +152,16 @@ pub enum EntryStatus {
 /// path that is about to read the same bytes.
 #[must_use]
 pub fn probe(profile: &str) -> EntryProbe {
+    probe_entry(service_name(), profile)
+}
+
+/// [`probe`] for any entry of the active store.
+#[must_use]
+pub fn probe_entry(service: &str, user: &str) -> EntryProbe {
     let store_durability = keyring_core::get_default_store()
         .map_or(Durability::Unknown, |s| Durability::from(s.persistence()));
 
-    let entry = match Entry::new(service_name(), profile) {
+    let entry = match Entry::new(service, user) {
         Ok(entry) => entry,
         Err(e) => {
             return EntryProbe {

@@ -994,7 +994,7 @@ mod tests {
                 .unwrap_or_default()
                 .contains("did-git-sign")
         );
-        assert!(!req.handoff);
+        assert_eq!(req.claim_by, None);
     }
 
     #[test]

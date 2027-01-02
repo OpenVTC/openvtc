@@ -212,15 +212,20 @@ impl World {
             super_token,
         )
         .await;
-        setup
-            .create_context(CreateContextRequest {
-                id: CTX.into(),
-                name: CTX.into(),
-                description: None,
-                parent: None,
-            })
-            .await
-            .expect("create the context");
+        // The mock VTA starts with a context at the first base path, and does not count it: the
+        // first context created shares that path. So the account's context is the second one,
+        // with a path of its own, or the VTA refuses to export its keys.
+        for id in ["first", CTX] {
+            setup
+                .create_context(CreateContextRequest {
+                    id: id.into(),
+                    name: id.into(),
+                    description: None,
+                    parent: None,
+                })
+                .await
+                .expect("create the context");
+        }
 
         // The account's own credential: an admin of its one context, as onboarding grants.
         let member = EphemeralSetupKey::generate().expect("member key");
@@ -266,6 +271,7 @@ impl World {
                     &state.imported_ks,
                     &state.contexts_ks,
                     &state.acl_ks,
+                    vta_service::operations::persona::PersonaStores::from_state(state),
                     &state.key_engine,
                     &state.audit_sink,
                     // As the account that created the key: a free-standing key lives in

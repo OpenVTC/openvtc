@@ -60,7 +60,7 @@ pub enum RDidPlan {
     /// cheap, shares the connection pool).
     Vta {
         /// The admin VTA session the keys are created on.
-        admin_vta: vta_sdk::client::VtaClient,
+        admin_vta: Box<vta_sdk::client::VtaClient>,
         /// The mediator DID the relationship DID routes through.
         mediator: String,
     },
@@ -122,7 +122,7 @@ pub fn plan_relationship_did(
                 )
             })?;
             Ok(RDidPlan::Vta {
-                admin_vta,
+                admin_vta: Box::new(admin_vta),
                 mediator: mediator.to_string(),
             })
         }

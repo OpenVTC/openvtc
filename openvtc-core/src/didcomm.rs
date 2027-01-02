@@ -40,6 +40,7 @@ use affinidi_messaging_delivery::{
     Delivery, InMemoryOutboxStore, MessagingService, OutboxStore, drain_loop_via,
 };
 use affinidi_messaging_sdk::DidCommTransport;
+use affinidi_messaging_sdk::errors::ATMError;
 /// A picked-up frame, tagged by protocol — the stored-mail counterpart of the
 /// live stream's `Protocol`-tagged `Inbound`.
 use affinidi_messaging_sdk::protocols::message_pickup::InboundFrame;
@@ -821,11 +822,15 @@ impl Messaging {
                     acks.push(attachment_id);
                     continue;
                 };
-                let Some((message, transport, from)) =
-                    frame_to_message(&atm, &profile, frame).await
-                else {
-                    continue;
-                };
+                let (message, transport, from) =
+                    match frame_to_message(&atm, &profile, frame, &attachment_id).await {
+                        Stored::Message(message, transport, from) => (*message, transport, from),
+                        Stored::Leave => continue,
+                        Stored::GiveUp => {
+                            acks.push(attachment_id);
+                            continue;
+                        }
+                    };
                 let events = classify_inbound(
                     message,
                     transport,
@@ -1510,6 +1515,16 @@ async fn dispatch_inbound(
     }
 }
 
+/// What a picked-up frame turned out to be ([`frame_to_message`]).
+enum Stored {
+    /// A message, the transport it came over and the sender bound to it.
+    Message(Box<Message>, MessagingTransport, Option<String>),
+    /// Nothing to hand over: it stays in the mailbox.
+    Leave,
+    /// It could not be read for so long that the SDK gives it up: to be acked.
+    GiveUp,
+}
+
 /// Unseal one picked-up frame into the shape [`classify_inbound`] takes, with
 /// the cryptographically-bound sender the live path would have carried.
 ///
@@ -1518,18 +1533,33 @@ async fn dispatch_inbound(
 /// happen here — DIDComm was already unpacked by the delivery-request handler
 /// (which is where the metadata comes from), TSP is unsealed by `atm.tsp()`,
 /// exactly as `tsp_to_inbound` does on the live path.
+///
+/// `id` is the mediator's id for the frame. A TSP frame whose sender's DID
+/// document has yet to be looked up is left, so that one slow host does not
+/// hold up the other stored messages: the live stream hands it over as soon as
+/// the document is there.
 async fn frame_to_message(
     atm: &ATM,
     profile: &Arc<ATMProfile>,
     frame: InboundFrame,
-) -> Option<(Message, MessagingTransport, Option<String>)> {
+    id: &str,
+) -> Stored {
+    // A failure that may clear: the SDK offers the frame again on the live
+    // stream, and says when to give it up.
+    let later = |packed: &str, e: &ATMError| {
+        if atm.give_up_on_frame(profile, id, packed, e) {
+            Stored::GiveUp
+        } else {
+            Stored::Leave
+        }
+    };
     match frame {
         InboundFrame::DidComm(message, meta) => {
             let from = authenticated_sender(&message, &meta);
-            Some((*message, MessagingTransport::DidComm, from))
+            Stored::Message(message, MessagingTransport::DidComm, from)
         }
         InboundFrame::Tsp(packed) => {
-            // Rev 3: use `unpack_message`, not `unpack`, so a control frame is
+            // Rev 3: use `unpack_queued_message`, not `unpack`, so a control frame is
             // reported rather than mishandled. `unpack` returns `(payload,
             // sender)` and cannot say what kind a message is — an invite would hit
             // the §7.2.2 application-message gate and error, an accept would come
@@ -1537,21 +1567,22 @@ async fn frame_to_message(
             // migration the SDK's live transport adapter made; the pickup path is
             // OpenVTC's own code and has to make it too.
             //
-            // `unpack_message` takes raw qb2; a stored frame is qb64 (base64url of
+            // `unpack_queued_message` takes raw qb2; a stored frame is qb64 (base64url of
             // qb2, `-E…` as text), so decode first — exactly what `unpack` did
             // internally before it read the bytes.
             let qb2 = match atm.tsp().decode(&packed) {
                 Ok(v) => v,
                 Err(e) => {
                     tracing::warn!(error = %e, "could not decode a stored TSP frame — leaving it in the mailbox");
-                    return None;
+                    return Stored::Leave;
                 }
             };
-            let inbound = match atm.tsp().unpack_message(profile, &qb2).await {
+            let inbound = match atm.tsp().unpack_queued_message(profile, &qb2).await {
                 Ok(v) => v,
+                Err(e) if e.is_transient_unpack_failure() => return later(&packed, &e),
                 Err(e) => {
                     tracing::warn!(error = %e, "could not unpack a stored TSP frame — leaving it in the mailbox");
-                    return None;
+                    return Stored::Leave;
                 }
             };
             match inbound {
@@ -1566,9 +1597,15 @@ async fn frame_to_message(
                         hex::encode(Sha256::digest(packed.as_bytes()))
                     };
                     let recipient = profile.inner.did.clone();
-                    let message =
-                        tsp_document_to_message(&payload, Some(&sender), &recipient, &fallback_id)?;
-                    Some((message, MessagingTransport::Tsp, Some(sender)))
+                    match tsp_document_to_message(&payload, Some(&sender), &recipient, &fallback_id)
+                    {
+                        Some(message) => Stored::Message(
+                            Box::new(message),
+                            MessagingTransport::Tsp,
+                            Some(sender),
+                        ),
+                        None => Stored::Leave,
+                    }
                 }
                 // A relationship control message. The live path is recorded by the
                 // SDK adapter; a frame picked up from storage was never through
@@ -1581,22 +1618,25 @@ async fn frame_to_message(
                 } => {
                     if let Err(e) = atm
                         .tsp()
-                        .record_incoming_control(profile, &sender, &control)
+                        .record_queued_control(profile, &sender, &control, &qb2)
                         .await
                     {
+                        if e.is_transient_unpack_failure() {
+                            return later(&packed, &e);
+                        }
                         tracing::debug!(error = %e, %sender, "stored TSP control message not recorded — a protocol rule refused it");
                     }
-                    None
+                    Stored::Leave
                 }
                 // §9.4 padding, and an upper-layer control message this transport
                 // has no layer to route to: discarded, as on the live path.
-                InboundTsp::Padding { .. } | InboundTsp::UpperLayerControl { .. } => None,
+                InboundTsp::Padding { .. } | InboundTsp::UpperLayerControl { .. } => Stored::Leave,
                 // `InboundTsp` is `#[non_exhaustive]`: a kind added later is left
                 // stored rather than mis-delivered, the same conservative handling
                 // an unsupported protocol gets below.
                 other => {
                     debug!(kind = ?std::mem::discriminant(&other), "stored TSP frame of an unhandled kind — left stored");
-                    None
+                    Stored::Leave
                 }
             }
         }
@@ -1605,7 +1645,7 @@ async fn frame_to_message(
         // live dispatcher gives an unsupported `Protocol`, minus the deletion.
         other => {
             debug!(frame = ?std::mem::discriminant(&other), "picked-up frame on an unsupported protocol — left stored");
-            None
+            Stored::Leave
         }
     }
 }

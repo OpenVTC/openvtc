@@ -31,6 +31,7 @@ use vta_service::embedded::EmbeddedVta;
 use vta_service::setup::{SetupUi, WizardInputs, apply_inputs};
 
 use crate::errors::OpenVTCError;
+use crate::secure_store::{self, EntryStatus};
 
 /// A mediator OpenVTC suggests for the quick start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,11 +192,42 @@ fn inputs(qs: &QuickStart, admin_did: &str) -> Result<WizardInputs, OpenVTCError
         .map_err(|e| OpenVTCError::Config(format!("embedded VTA setup inputs: {e}")))
 }
 
+/// The user name the VTA keeps its master seed under, in its keyring service.
+const SEED_ENTRY: &str = "master_seed";
+
+/// Refuse to set up a VTA where the credential store already holds a master
+/// seed under its name, whatever folder that seed's VTA is in: setup would
+/// replace it, and that VTA's keys with it. An entry that cannot be read counts
+/// as there.
+fn refuse_replacing_seed(service: &str) -> Result<(), OpenVTCError> {
+    match secure_store::probe_entry(service, SEED_ENTRY).status {
+        EntryStatus::Missing => Ok(()),
+        EntryStatus::Present => Err(OpenVTCError::Config(format!(
+            "the credential store already holds the master seed of a VTA under `{service}` \
+             (entry `{SEED_ENTRY}`). A new VTA would replace it, and the keys of that VTA would \
+             be lost. Use a fresh profile: run `openvtc -p NEW-NAME setup`. Only if you are sure \
+             that no VTA needs that entry, delete it yourself and try again"
+        ))),
+        EntryStatus::Unavailable(reason) => Err(OpenVTCError::Config(format!(
+            "the credential store cannot be read, so OpenVTC cannot tell whether it holds the \
+             master seed of a VTA under `{service}`. Unlock the store and try again ({reason})"
+        ))),
+    }
+}
+
 /// Set up the VTA under `qs.root`, with a fresh administrator identity for
 /// OpenVTC. Progress lines go to `ui`. Registers the VTA's DID with its host
 /// when [`Identity::Hosted`] — a refused invite fails here, before anything is
 /// written to OpenVTC's own config.
+///
+/// # Errors
+///
+/// Among others, when the credential store already holds a seed under
+/// `qs.keyring_service`; nothing is written then.
 pub async fn provision(qs: &QuickStart, ui: &dyn SetupUi) -> Result<Provisioned, OpenVTCError> {
+    if let Some(service) = &qs.keyring_service {
+        refuse_replacing_seed(service)?;
+    }
     let (admin_did, admin_private_key_mb, _) = vta_sdk::did_key::generate_did_key()
         .map_err(|e| OpenVTCError::Config(format!("mint OpenVTC's admin identity: {e}")))?;
     std::fs::create_dir_all(&qs.root)
@@ -242,6 +274,19 @@ pub fn root_for(profile: &str) -> Result<PathBuf, OpenVTCError> {
 /// Whether `profile` runs an embedded VTA: one was set up in its directory.
 pub fn is_configured(profile: &str) -> bool {
     root_for(profile).is_ok_and(|root| config_path(&root).is_file())
+}
+
+/// Whether the embedded VTA of `profile` is the one `vta_did` names. `false`
+/// when there is none, or its config cannot be read.
+pub fn is_configured_as(profile: &str, vta_did: &str) -> bool {
+    root_for(profile).is_ok_and(|root| {
+        let path = config_path(&root);
+        path.is_file()
+            && vta_service::config::AppConfig::load(Some(path))
+                .ok()
+                .and_then(|config| config.vta_did)
+                .is_some_and(|own| vta_sdk::did_scid::same_reference(&own, vta_did))
+    })
 }
 
 /// The loopback port of a VTA URL (`http://127.0.0.1:<port>`), or `None` for

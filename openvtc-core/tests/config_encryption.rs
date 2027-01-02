@@ -593,6 +593,57 @@ mod export_import {
         assert_eq!(private.logs.messages.len(), 1);
     }
 
+    /// An account whose keys the VTA holds has no BIP32 seed. Its export opens
+    /// all the same: under its own key, or under the one derived from the VTA
+    /// credential when it was made before the profile had a key of its own.
+    #[tokio::test]
+    async fn an_export_of_a_vta_account_opens() {
+        use openvtc_core::{config::KeyBackend, logs::LogFamily};
+        let private_key = "z3u2en7t5LR2WtQH5PfFqMqwVHgeXouLzo6haApm8XHqvjxq";
+        let bundle = vta_sdk::credentials::CredentialBundle::new(
+            "did:key:zAdmin".to_string(),
+            private_key.to_string(),
+            "did:web:vta.example.com".to_string(),
+        );
+        for own_key in [false, true] {
+            let mut config = populated_config(&BASE64_URL_SAFE_NO_PAD.encode([12u8; 32]));
+            config.key_backend = KeyBackend::Vta {
+                credential_bundle: SecretString::new(
+                    serde_json::to_string(&bundle).unwrap().into(),
+                ),
+                credential_did: bundle.did.clone(),
+                credential_private_key: SecretString::new(private_key.into()),
+                vta_did: "did:web:vta.example.com".to_string(),
+                vta_url: String::new(),
+                mediator_did: None,
+                encryption_seed: ProtectedConfig::get_seed_from_credential(private_key).unwrap(),
+            };
+            config.protected_key =
+                own_key.then(openvtc_core::config::secured_config::new_protected_key);
+            config
+                .private
+                .logs
+                .insert(LogFamily::Contact, "Added contact (did:example:x)".into());
+
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("export.openvtc");
+            config
+                .export(
+                    SecretString::new("export-passphrase".into()),
+                    file.to_str().unwrap(),
+                )
+                .await
+                .expect("export");
+            let content = std::fs::read_to_string(&file).expect("read export file");
+
+            let imported = import_decrypt(&content, "export-passphrase").expect("decrypt");
+            assert!(imported.sc.bip32_seed.is_none());
+            let seed = imported.legacy_seed().expect("a seed from the credential");
+            let (private, _) = imported.open_private(&seed).expect("opens");
+            assert_eq!(private.logs.messages.len(), 1);
+        }
+    }
+
     /// An export written by the previous release (OPV2 envelope) still
     /// imports.
     #[test]

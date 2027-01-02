@@ -12,7 +12,9 @@ use crate::cli::get_user_pin;
 use crate::colors::{CLI_CAUTION, CLI_ERROR, CLI_EXAMPLE, CLI_INFO, Themed};
 use crate::{
     cli::cli,
-    state_handler::{DeferredLoad, StartingMode, StateHandler},
+    state_handler::{
+        DeferredLoad, StartingMode, StateHandler, setup_sequence::config::refuse_replacing_account,
+    },
     ui::UiManager,
 };
 use anyhow::{Result, bail};
@@ -676,8 +678,31 @@ async fn run() -> Result<()> {
     let mut starting_mode = StartingMode::NotSet;
 
     // Is there a CLI command to force setup wizard?
+    let mut replace_account = false;
     if setup_requested {
         starting_mode = StartingMode::SetupWizard;
+        replace_account = matches
+            .subcommand()
+            .is_some_and(|(_, args)| args.get_flag("replace-account"));
+        if replace_account {
+            eprintln!(
+                "{}",
+                style(format!(
+                    "Setup will REPLACE the account in profile '{profile}', if it \
+                     holds one. The keys of that account are then gone for good."
+                ))
+                .themed(CLI_ERROR)
+            );
+            let confirmed = Confirm::with_theme(&ColorfulTheme::default())
+                .with_prompt("May it be replaced?")
+                .default(false)
+                .interact()
+                .unwrap_or(false);
+            if !confirmed {
+                remove_lock_file(&lock_file);
+                bail!("Nothing was changed");
+            }
+        }
     }
 
     if let StartingMode::NotSet = starting_mode {
@@ -728,6 +753,8 @@ async fn run() -> Result<()> {
                     );
                 }
                 starting_mode = StartingMode::SetupWizard;
+                // Just confirmed, and deleted as far as it could be.
+                replace_account = true;
             }
             Err(
                 e @ (OpenVTCError::Vta(_)
@@ -784,10 +811,29 @@ async fn run() -> Result<()> {
         eprintln!("{}", style(notice).themed(CLI_CAUTION));
     }
 
+    // Before the wizard asks or registers anything. What it does in the end
+    // checks again.
+    if matches!(starting_mode, StartingMode::SetupWizard)
+        && !replace_account
+        && let Err(e) = refuse_replacing_account(&profile, false)
+    {
+        remove_lock_file(&lock_file);
+        if openvtc_core::embedded_vta::is_configured(&profile) {
+            eprintln!(
+                "This profile has a VTA that runs inside OpenVTC. A backup of its account can \
+                 only be restored here, with --replace-account."
+            );
+        }
+        return Err(e);
+    }
+
     // Setup the initial state
     let (terminator, mut interrupt_rx) = create_termination();
     let (mut state, state_rx) = StateHandler::new(&profile, starting_mode);
     state.set_invitation_credential(invitation_credential);
+    if replace_account {
+        state.allow_replacing_account();
+    }
     let (ui_manager, action_rx) = UiManager::new(theme_watcher, terminator.clone());
 
     run_session(
@@ -1039,7 +1085,7 @@ fn prompt_unlock_code(profile: &str) -> Result<UnlockCode, OpenVTCError> {
         if remaining == 0 {
             eprintln!("{}", style(problem).themed(CLI_ERROR));
             eprintln!("That was the last attempt.");
-            eprint_unlock_recovery_hint(profile);
+            eprint_unlock_recovery_hint();
             return Err(OpenVTCError::UnlockCodeRejected);
         }
         eprintln!(
@@ -1085,20 +1131,15 @@ fn unlock_code_rejected(profile: &str, code: &UnlockCode) -> bool {
 
 /// What to do when the unlock code is lost. The code itself cannot be
 /// recovered, but an account kept by a VTA can be rebuilt from it.
-fn eprint_unlock_recovery_hint(profile: &str) {
-    let profile_arg = if profile == "default" {
-        String::new()
-    } else {
-        format!(" --profile {profile}")
-    };
+fn eprint_unlock_recovery_hint() {
     eprintln!(
         "{}",
-        style(format!(
+        style(
             "Forgotten your unlock code? It can't be recovered, but if your account is kept \
-             by a VTA you can recover the account: run `openvtc setup{profile_arg}`, connect \
-             to the same VTA and Trust Context, and choose [R] Recover when setup finds the \
-             context in use."
-        ))
+             by a VTA you can recover the account into a fresh profile: run `openvtc -p \
+             NEW-NAME setup`, connect to the same VTA and Trust Context, and choose [R] Recover \
+             when setup finds the context in use.",
+        )
         .themed(CLI_CAUTION)
     );
 }
@@ -1121,7 +1162,7 @@ fn load_fast(
                         "{}",
                         style("That unlock code didn't work.").themed(CLI_ERROR)
                     );
-                    eprint_unlock_recovery_hint(profile);
+                    eprint_unlock_recovery_hint();
                     return Err(OpenVTCError::UnlockCodeRejected);
                 }
                 warn_if_short_unlock_code(&supplied.passphrase);

@@ -111,7 +111,7 @@ pub async fn export_config(config: &Config, path: &str, passphrase: SecretString
 /// Importing into a *running* profile would require swapping the live config
 /// and reconnecting messaging, so it is intentionally not performed from the
 /// Settings panel. The supported restore path lives in the setup wizard:
-/// run `openvtc setup` and choose "Import" / "Restore Backup".
+/// run `openvtc -p NEW-NAME setup` and choose "Recover from backup".
 pub fn import_config(path: &str, _passphrase: &SecretString) -> Result<String> {
     validate_file_path(path)?;
     // Validate the file exists
@@ -119,8 +119,8 @@ pub fn import_config(path: &str, _passphrase: &SecretString) -> Result<String> {
         anyhow::bail!("File not found: {}", path);
     }
     Ok(format!(
-        "Import from {} is not supported here — run `openvtc setup` and choose \
-         Import / Restore Backup to restore an exported config.",
+        "Import from {} is not supported here — run `openvtc -p NEW-NAME setup` and choose \
+         Recover from backup to restore an exported config into a fresh profile.",
         path
     ))
 }

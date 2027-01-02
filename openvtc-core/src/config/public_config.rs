@@ -125,10 +125,10 @@ pub fn profile_dir(profile: &str) -> Result<PathBuf, OpenVTCError> {
     }
 }
 
-/// Private helper to determine where the config file is located.
+/// Where the config file of `profile` is located.
 /// Returns a `PathBuf` so callers don't have to round-trip through a
 /// (potentially non-UTF-8) string.
-fn get_config_path(profile: &str) -> Result<PathBuf, OpenVTCError> {
+pub fn get_config_path(profile: &str) -> Result<PathBuf, OpenVTCError> {
     let mut path = profile_dir(profile)?;
     if profile == "default" {
         path.push("config.json");

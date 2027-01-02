@@ -53,7 +53,7 @@ async fn admin_rotation_provisions_against_mock_vta() {
     let setup = EphemeralSetupKey::generate().expect("generate setup key");
     // Authorize the ephemeral setup did:key as super-admin (the `pnm acl create`
     // step) so the provision gate accepts it — VTI#429's ergonomic seam.
-    mock.grant_super_admin(&setup.did).await;
+    mock.authorize_setup_key(&setup.did, vec![]).await;
 
     // URL-direct: REST to base_url() with the configured vta_did, no DID→URL
     // resolution — the seam OpenVTC's bootstrap takes when OPENVTC_VTA_URL is set.
@@ -96,7 +96,7 @@ async fn probe_reads_a_fresh_context_as_empty_after_admin_rotation() {
 
     let mock = MockVta::start_provisionable().await;
     let setup = EphemeralSetupKey::generate().expect("generate setup key");
-    mock.grant_super_admin(&setup.did).await;
+    mock.authorize_setup_key(&setup.did, vec![]).await;
 
     let reply = provision_admin_rotated_via_rest(
         mock.base_url(),

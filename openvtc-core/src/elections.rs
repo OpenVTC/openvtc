@@ -1103,9 +1103,9 @@ pub fn vta_refusal_words(code: &str, message: &str) -> String {
         "unsupportedSecrecy" | "wrongLevel" => {
             format!("Your VTA cannot vote at this election's secrecy level{detail}.")
         }
-        "electionKeyInvalid" => "The trustees' election key did not check out at your VTA: \
-                                 not voting under it."
-            .to_string(),
+        "electionKeyInvalid" => format!(
+            "The trustees' election key did not check out at your VTA: not voting under it{detail}."
+        ),
         "receiptInvalid" | "evidenceInvalid" => {
             format!("Your VTA could not check the ballot box's receipt{detail}.")
         }
@@ -1850,7 +1850,7 @@ pub async fn check_receipt(
     resolver: &vta_sdk::trust_task_proof::TrustTaskVmResolver,
 ) -> Result<VerifiedReceipt, CastError> {
     // Proof first: nothing is read out of a document not shown to be the ballot box's.
-    let proven = vta_sdk::trust_task_proof::verify_trust_task_proof_value(&answer, resolver)
+    let proven = vta_sdk::trust_task_proof::verify_trust_task_proof_signer_only(&answer, resolver)
         .await
         .map_err(|e| CastError::Unproven(e.to_string()))?;
     read_receipt(answer, &proven, cast, ballot_box)
@@ -1912,8 +1912,8 @@ fn read_receipt(
     })
 }
 
-/// Send a cast to its election's ballot box and check the receipt: resolve the ballot box, wait
-/// `delay`, post, verify. The whole of a cast's journey, for a background job.
+/// Send a cast to its election's ballot box and check the receipt: wait `delay`, resolve the ballot
+/// box, post, verify. The whole of a cast's journey, for a background job.
 ///
 /// # Errors
 ///
@@ -1924,8 +1924,8 @@ pub async fn deliver_cast(
     cast: &Cast,
     delay: Duration,
 ) -> Result<VerifiedReceipt, CastError> {
-    let base = resolve_ballot_box(resolver, ballot_box).await?;
     tokio::time::sleep(delay).await;
+    let base = resolve_ballot_box(resolver, ballot_box).await?;
     let answer = post_cast(&base, cast).await?;
     let vm = vta_sdk::trust_task_proof::TrustTaskVmResolver::new(resolver.clone());
     check_receipt(answer, cast, ballot_box, &vm).await

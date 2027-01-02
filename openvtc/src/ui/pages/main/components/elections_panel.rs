@@ -771,7 +771,10 @@ fn render_result(view: &ElectionsView, lines: &mut Vec<Line<'static>>) {
                 ))),
                 (None, Some(e)) => wrap(
                     lines,
-                    &format!("Your vote was counted, but your VTA did not keep the receipt: {e}"),
+                    &format!(
+                        "The ballot box says that it counted your vote. Your VTA has \
+                         not checked its receipt: {e}"
+                    ),
                     4,
                     Style::default().fg(COLOR_ORANGE),
                 ),
