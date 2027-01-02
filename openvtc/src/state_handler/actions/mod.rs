@@ -1002,6 +1002,10 @@ pub enum Action {
     /// archived records stay discoverable (R-C-8).
     ToggleShowArchived,
 
+    /// Every text edit sent before this one has been handled: the loop copies
+    /// the number to `MainPageState::text_mark`.
+    TextMark(u64),
+
     /// Open the quick community switcher overlay (R-C-7): a Ctrl+K popup listing
     /// the Active communities, reachable from anywhere on the main page.
     OpenCommunitySwitcher,

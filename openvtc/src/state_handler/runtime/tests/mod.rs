@@ -283,6 +283,36 @@ async fn a_pong_is_timed_against_the_ping_and_closes_it() {
     assert!(status.text.contains("reachable"));
 }
 
+/// A live ping names the DID it was sent to, not a listener: the answer goes
+/// out through that DID's own listener.
+#[tokio::test]
+async fn a_live_ping_is_answered_through_the_listener_of_the_did_it_was_sent_to() {
+    let (mut rt, _h) = runtime().await;
+    let pinged = "did:example:my-side-of-a-relationship";
+    let listener = didcomm::listener_id_for_did(pinged, &rt.config);
+    assert_ne!(listener, pinged);
+    rt.on_inbound(
+        didcomm::DIDCommEvent::TrustPingReceived {
+            from: Some(rt.config.mediator_did().to_string()),
+            listener_id: pinged.into(),
+            message_id: "ping-1".into(),
+        },
+        None,
+    )
+    .await;
+    let answer = rt
+        .state
+        .main_page
+        .activity_log
+        .iter()
+        .find_map(|entry| {
+            let detail = entry.detail.as_deref()?;
+            detail.contains("Trust-Ping Received").then_some(detail)
+        })
+        .expect("the ping is in the log");
+    assert!(answer.contains(&format!("{listener}\n")), "{answer}");
+}
+
 #[tokio::test]
 async fn an_unanswered_ping_runs_out_its_reply_window() {
     let (mut rt, _h) = runtime().await;

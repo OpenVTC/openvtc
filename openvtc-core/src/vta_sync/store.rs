@@ -80,8 +80,19 @@ impl SyncError {
     }
 }
 
+/// Whether the VTA refused a task with the error `name` of that task, such as
+/// `vta/app-state/delete:versionConflict`.
+fn refused_with(e: &VtaError, name: &str) -> bool {
+    e.rejection_code()
+        .and_then(|code| code.rsplit_once(':'))
+        .is_some_and(|(_, declared)| declared == name)
+}
+
 impl From<VtaError> for SyncError {
     fn from(e: VtaError) -> Self {
+        if refused_with(&e, "watermarkTooOld") {
+            return SyncError::WatermarkTooOld;
+        }
         match e {
             VtaError::UnsupportedTaskType { .. } => SyncError::Unsupported,
             VtaError::Network(_)
@@ -90,9 +101,6 @@ impl From<VtaError> for SyncError {
             | VtaError::Server { .. }
             | VtaError::Unavailable { .. } => SyncError::Unreachable(e.to_string()),
             VtaError::Auth(_) | VtaError::Forbidden(_) => SyncError::Refused(e.to_string()),
-            VtaError::Protocol(ref m) if m.contains("watermarkTooOld") => {
-                SyncError::WatermarkTooOld
-            }
             other => SyncError::Contract(other.to_string()),
         }
     }
@@ -208,10 +216,37 @@ impl AppStateStore for VtaClient {
         {
             Ok(_) => Ok(DeleteOutcome::Deleted),
             Err(VtaError::Conflict(_)) => Ok(DeleteOutcome::Conflict),
-            Err(VtaError::Protocol(m)) if m.contains("versionConflict") => {
-                Ok(DeleteOutcome::Conflict)
-            }
+            Err(e) if refused_with(&e, "versionConflict") => Ok(DeleteOutcome::Conflict),
             Err(e) => Err(e.into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refusal(code: &str) -> VtaError {
+        VtaError::Rejected {
+            code: code.to_string(),
+            message: "no".to_string(),
+            details: None,
+        }
+    }
+
+    /// The code says what the VTA refused, whatever words come with it.
+    #[test]
+    fn a_refusal_is_read_by_its_code() {
+        assert_eq!(
+            SyncError::from(refusal("vta/app-state/list:watermarkTooOld")),
+            SyncError::WatermarkTooOld
+        );
+        let conflict = refusal("vta/app-state/delete:versionConflict");
+        assert!(refused_with(&conflict, "versionConflict"));
+        assert!(!refused_with(&conflict, "watermarkTooOld"));
+        assert!(matches!(
+            SyncError::from(refusal("taskFailed")),
+            SyncError::Contract(_)
+        ));
     }
 }

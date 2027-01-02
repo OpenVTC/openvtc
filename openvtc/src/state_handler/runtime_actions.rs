@@ -1262,6 +1262,7 @@ pub(crate) async fn handle_action(ctx: &mut ActionCtx<'_>, action: Action) -> Ha
         // Serviced by `handle_nav_action` in the guard arm above.
         Action::MainMenuSelected(..)
         | Action::MainPanelSwitch(..)
+        | Action::TextMark(..)
         | Action::DismissLoading
         | Action::CapabilitiesClose
         | Action::CapabilitiesUp

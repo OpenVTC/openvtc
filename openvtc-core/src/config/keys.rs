@@ -356,6 +356,32 @@ impl Config {
     }
 }
 
+/// The most of a VTA's answer that is shown and logged, in characters. Room for
+/// a version mismatch, whose message names two task types and the older side.
+const MAX_KEY_FAILURE_CHARS: usize = 500;
+
+/// Why the VTA did not return `key_id`. Where it answered and said no, a
+/// restart does not help, and the user is told so.
+///
+/// The VTA's words end up on the start-up screen and in the logs, so they are
+/// cleaned and cut here.
+fn key_fetch_failure(key_id: &str, e: &VtaError) -> DegradedReason {
+    let said = crate::display::sanitize_display(&e.to_string(), MAX_KEY_FAILURE_CHARS);
+    match e {
+        VtaError::Forbidden(_) | VtaError::NotFound(_) | VtaError::Gone(_) => {
+            DegradedReason::KeyNotAccessible {
+                detail: format!("key {key_id}: {said}"),
+            }
+        }
+        VtaError::UnsupportedTaskType { .. } => DegradedReason::KeyRequestUnsupported {
+            detail: format!("key {key_id}: {said}"),
+        },
+        _ => DegradedReason::KeyUnavailable {
+            detail: format!("the VTA would not return key {key_id}: {said}"),
+        },
+    }
+}
+
 /// The private key for one verification method of `doc`, from wherever the
 /// account keeps it. `Ok(None)` for a method of no purpose this client uses.
 async fn secret_for_vm(
@@ -416,22 +442,10 @@ async fn secret_for_vm(
                     .to_string(),
             })?;
 
-            let key_secret = client.get_key_secret(key_id).await.map_err(|e| {
-                // The VTA answered and said no: a different fault from
-                // not reaching it, and one a restart does not clear.
-                if matches!(
-                    e,
-                    VtaError::Forbidden(_) | VtaError::NotFound(_) | VtaError::Gone(_)
-                ) {
-                    DegradedReason::KeyNotAccessible {
-                        detail: format!("key {key_id}: {e}"),
-                    }
-                } else {
-                    DegradedReason::KeyUnavailable {
-                        detail: format!("the VTA would not return key {key_id}: {e}"),
-                    }
-                }
-            })?;
+            let key_secret = client
+                .get_key_secret(key_id)
+                .await
+                .map_err(|e| key_fetch_failure(key_id, &e))?;
 
             secret_from_vta_response(&key_secret, k_purpose).map_err(|e| {
                 DegradedReason::KeyUnavailable {
@@ -543,7 +557,54 @@ pub(crate) fn secret_from_vta_response(
 
 #[cfg(test)]
 mod tests {
+    use super::key_fetch_failure;
+    use crate::config::integrity::DegradedReason;
     use crate::test_support::test_config;
+    use vta_sdk::error::VtaError;
+
+    /// Only a VTA that could not be reached is worth a restart. One that
+    /// refuses the key, or does not know the request, answers the same again.
+    #[test]
+    fn a_key_the_vta_did_not_return_is_classified_by_its_answer() {
+        let reason = |e: VtaError| key_fetch_failure("k1", &e);
+        let unsupported = reason(VtaError::UnsupportedTaskType {
+            type_uri: "https://trusttasks.org/spec/keys/export-secret/0.2".to_string(),
+            served_versions: vec!["https://trusttasks.org/spec/keys/export-secret/0.1".to_string()],
+        });
+        assert!(
+            matches!(unsupported, DegradedReason::KeyRequestUnsupported { .. }),
+            "{unsupported:?}"
+        );
+        assert!(!unsupported.is_transient());
+        assert!(unsupported.summary().contains("different versions"));
+        assert!(matches!(
+            reason(VtaError::Forbidden("no".to_string())),
+            DegradedReason::KeyNotAccessible { .. }
+        ));
+        assert!(reason(VtaError::Validation("offline".to_string())).is_transient());
+    }
+
+    /// Whatever the VTA answers, its words are cleaned and cut before they are
+    /// shown or logged.
+    #[test]
+    fn the_vtas_words_about_a_key_are_cleaned_and_cut() {
+        let noisy = format!("no\x1b[2J\n\r\u{202E}\u{200B}{}", "x".repeat(5000));
+        for e in [
+            VtaError::Forbidden(noisy.clone()),
+            VtaError::UnsupportedTaskType {
+                type_uri: noisy.clone(),
+                served_versions: vec![noisy.clone()],
+            },
+            VtaError::Validation(noisy),
+        ] {
+            let said = key_fetch_failure("k1", &e).summary();
+            assert!(
+                !said.contains(['\x1b', '\n', '\r', '\u{202E}', '\u{200B}']),
+                "{said:?}"
+            );
+            assert!(said.chars().count() < 700, "{}", said.chars().count());
+        }
+    }
 
     /// The split read refuses exactly what the one-call form refused, before
     /// any signing: a subject that is none of our personas.

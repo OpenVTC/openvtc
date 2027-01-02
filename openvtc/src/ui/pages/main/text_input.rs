@@ -17,7 +17,7 @@
 //! [`MainPage::focused_field`] is the single list of the main page's string
 //! fields; the cursor is drawn by [`cursor_spans`].
 
-use crossterm::event::{Event, KeyEvent};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{style::Style, text::Span};
 use std::cell::Cell;
 use tui_input::{Input, backend::crossterm::EventHandler};
@@ -71,6 +71,26 @@ impl Field {
     pub(crate) fn set(&self, value: String) -> Action {
         (self.set)(value)
     }
+}
+
+/// The last edit of a text field on the page.
+pub(super) struct Edited {
+    id: String,
+    /// The text after the edit, and the cursor in it (in characters).
+    value: String,
+    at: usize,
+    /// Every text the field may still show before it holds `value`. Emptied
+    /// once the edits are handled, or the field holds something else.
+    sent: Vec<String>,
+    /// The mark sent after the last edit.
+    mark: u64,
+}
+
+/// A key or a paste that waits for the edits before it.
+pub(super) enum Waiting {
+    Key(KeyEvent),
+    /// It may be a passphrase.
+    Paste(zeroize::Zeroizing<String>),
 }
 
 thread_local! {
@@ -294,16 +314,150 @@ impl MainPage {
     /// text it held after the last edit, else at its end.
     pub(crate) fn field_cursor(&self, field: &Field) -> usize {
         let end = field.value.chars().count();
-        match &self.field_cursor {
-            Some((id, value, at)) if *id == field.id && *value == field.value => (*at).min(end),
+        match &self.edited {
+            Some(e) if e.id == field.id && e.value == field.value => e.at.min(end),
             _ => end,
+        }
+    }
+
+    /// The focused field as the last key left it. Keys can come faster than
+    /// `State` does (a paste in a terminal without bracketed paste, a busy
+    /// loop), and each is an edit of the one before, not of what is on screen.
+    fn field_to_edit(&self) -> Option<Field> {
+        let mut field = self.focused_field()?;
+        if let Some(e) = self.pending_edit(&field) {
+            field.value = e.value.clone();
+        }
+        Some(field)
+    }
+
+    /// The edit of `field` that `State` may not have yet.
+    fn pending_edit(&self, field: &Field) -> Option<&Edited> {
+        self.edited
+            .as_ref()
+            .filter(|e| e.id == field.id && !e.sent.is_empty())
+    }
+
+    /// Ask the loop to say when it has handled everything sent so far.
+    pub(super) fn send_mark(&mut self) {
+        self.marks += 1;
+        let _ = self.action_tx.send(Action::TextMark(self.marks));
+    }
+
+    /// Whether the loop still has edits of this page to handle.
+    fn behind(&self) -> bool {
+        self.marks > self.props.main_page.text_mark
+    }
+
+    /// Send the field's new text, and remember it until it is handled.
+    fn send_edit(&mut self, field: Field, value: String, at: usize) {
+        let mut sent = match self.edited.take() {
+            Some(e) if e.id == field.id && !e.sent.is_empty() => e.sent,
+            _ => vec![field.value.clone()],
+        };
+        if value != field.value {
+            let _ = self.action_tx.send(field.set(value.clone()));
+            self.send_mark();
+            sent.push(value.clone());
+        } else if !self.behind() {
+            // Only the cursor moved, and nothing is on its way.
+            sent.clear();
+        }
+        self.edited = Some(Edited {
+            id: field.id,
+            value,
+            at,
+            sent,
+            mark: self.marks,
+        });
+    }
+
+    /// With each new `State`: forget the edits that are handled. Anything
+    /// else than our own text in the field is the form's answer, and counts.
+    pub(super) fn settle_edit(&mut self) {
+        let field = self.focused_field();
+        let handled = self.props.main_page.text_mark;
+        let Some(edit) = &mut self.edited else {
+            return;
+        };
+        let shown = field
+            .filter(|f| f.id == edit.id && edit.mark > handled)
+            .and_then(|f| edit.sent.iter().position(|sent| *sent == f.value));
+        match shown {
+            Some(i) => drop(edit.sent.drain(..i)),
+            None => edit.sent.clear(),
+        }
+    }
+
+    /// Whether `key` has to wait until the edits before it are in `State`:
+    /// the form reads its text there (Enter), and which field has the focus
+    /// (a letter after Tab). Letters for the same field need not.
+    pub(super) fn key_waits(&self, key: &KeyEvent) -> bool {
+        if !self.behind() || matches!(key.code, KeyCode::Esc | KeyCode::F(10)) {
+            return false;
+        }
+        let chord = key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        // In the empty field, Backspace is the form's.
+        let for_form = key.code == KeyCode::Backspace
+            && self
+                .field_to_edit()
+                .is_some_and(|f| f.form_backspace && f.value.is_empty());
+        chord || for_form || !is_edit_key(key) || self.paste_waits()
+    }
+
+    /// The same for a paste.
+    pub(super) fn paste_waits(&self) -> bool {
+        self.behind()
+            && (!self.waiting.is_empty()
+                || !self
+                    .focused_field()
+                    .and_then(|f| self.pending_edit(&f).map(|e| e.mark))
+                    .is_some_and(|mark| mark == self.marks))
+    }
+
+    /// Before a key is handled: Esc leaves the form, so what waits for it is
+    /// gone. Returns whether the keys after it wait for its effect, as they do
+    /// for a key that moves the focus.
+    pub(super) fn before_key(&mut self, key: &KeyEvent) -> bool {
+        match key.code {
+            KeyCode::Esc => {
+                self.waiting.clear();
+                self.behind()
+            }
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Up | KeyCode::Down => {
+                self.focused_field().is_some()
+            }
+            _ => false,
+        }
+    }
+
+    /// Handle what waited, as far as `State` has come.
+    pub(super) fn handle_waiting(&mut self) {
+        while let Some(next) = self.waiting.pop_front() {
+            let rest = std::mem::take(&mut self.waiting);
+            let waits = match &next {
+                Waiting::Key(key) => self.key_waits(key),
+                Waiting::Paste(_) => self.paste_waits(),
+            };
+            if waits {
+                self.waiting = rest;
+                self.waiting.push_front(next);
+                return;
+            }
+            match next {
+                Waiting::Key(key) => self.handle_key(key),
+                Waiting::Paste(text) => self.handle_paste(&text),
+            }
+            self.waiting = rest;
         }
     }
 
     /// Apply an editing key to the focused field. `true` when the field took
     /// the key.
     pub(crate) fn edit_focused_field(&mut self, key: &KeyEvent) -> bool {
-        let Some(field) = self.focused_field() else {
+        let Some(field) = self.field_to_edit() else {
             return false;
         };
         if !is_edit_key(key) {
@@ -319,19 +473,16 @@ impl MainPage {
             // use for Backspace in its empty field.
             return !(field.form_backspace
                 && field.value.is_empty()
-                && key.code == crossterm::event::KeyCode::Backspace);
+                && key.code == KeyCode::Backspace);
         }
-        if value != field.value {
-            let _ = self.action_tx.send(field.set(value.clone()));
-        }
-        self.field_cursor = Some((field.id, value, at));
+        self.send_edit(field, value, at);
         true
     }
 
     /// Insert a paste at the focused field's cursor. `true` when a field
     /// took it.
     pub(crate) fn paste_into_focused_field(&mut self, text: &str) -> bool {
-        let Some(field) = self.focused_field() else {
+        let Some(field) = self.field_to_edit() else {
             return false;
         };
         if !field.paste {
@@ -347,8 +498,7 @@ impl MainPage {
         let mut value = field.value.clone();
         value.insert_str(split, &pasted);
         let at = cursor + pasted.chars().count();
-        let _ = self.action_tx.send(field.set(value.clone()));
-        self.field_cursor = Some((field.id, value, at));
+        self.send_edit(field, value, at);
         true
     }
 }
@@ -416,7 +566,6 @@ fn repos_field(view: &crate::state_handler::main_page::repos::ReposView) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crossterm::event::{KeyCode, KeyModifiers};
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)

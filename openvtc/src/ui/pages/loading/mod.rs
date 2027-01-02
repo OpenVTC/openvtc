@@ -421,7 +421,7 @@ impl LoadingScreen {
             &mut lines,
             "Everything else loaded normally",
             Self::wrap_with_prefix(
-                "Your other personas, communities and relationships are unaffected. \
+                "Your other personas, with their communities and relationships, are unaffected. \
                  Nothing has been deleted: the records above are still in your \
                  configuration and are skipped, not removed.",
                 width,
@@ -464,7 +464,21 @@ impl LoadingScreen {
                         .to_string(),
                 );
             }
-            if integrity.has_incomplete_write() || !refused {
+            let unsupported = integrity.has_unsupported_key_request();
+            if unsupported {
+                advice.push(
+                    "Your VTA and this OpenVTC are of different versions, so it could not \
+                     ask for some personas' keys. This does not mean that the keys are lost. \
+                     Restarting will not help."
+                        .to_string(),
+                );
+                advice.push(
+                    "If the line above says which of the two is older, update that one. If \
+                     not, update both, or ask whoever runs the VTA which version it is."
+                        .to_string(),
+                );
+            }
+            if integrity.has_incomplete_write() || !(refused || unsupported) {
                 advice.push(
                     "A persona recorded with no key material is the signature of a save that \
                      was interrupted — most often a crash or a power loss part-way through \
@@ -1073,6 +1087,46 @@ mod tests {
         assert!(text.contains("will not"), "{text}");
         assert!(!text.contains("looks temporary"), "{text}");
         assert!(!text.contains("interrupted"), "{text}");
+    }
+
+    /// A VTA that does not know the request is neither a network blip, nor a
+    /// refusal, nor a loss: an update brings the persona back.
+    #[test]
+    fn a_vta_of_another_version_is_named_as_such() {
+        use openvtc_core::config::{
+            account::PersonaId,
+            integrity::{DegradedPersona, DegradedReason, LoadIntegrity},
+        };
+        let state = State {
+            loading_complete: true,
+            integrity: Some(std::sync::Arc::new(LoadIntegrity {
+                degraded_personas: vec![DegradedPersona {
+                    persona_id: PersonaId(uuid::Uuid::nil()),
+                    did: "did:webvh:QmAlice:example.com:alice".to_string(),
+                    label: None,
+                    created_at: SystemTime::now(),
+                    reason: DegradedReason::KeyRequestUnsupported {
+                        detail: "key k1: peer does not serve keys/export-secret/0.2".to_string(),
+                    },
+                }],
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let text = flat(&rows(&screen(&state), 100, 80));
+        assert!(text.contains("different versions"), "{text}");
+        assert!(
+            text.contains("does not mean that the keys are lost"),
+            "{text}"
+        );
+        for wrong in [
+            "looks temporary",
+            "refused",
+            "interrupted",
+            "cannot be recovered",
+        ] {
+            assert!(!text.contains(wrong), "{wrong}:\n{text}");
+        }
     }
 
     /// Scroll keys are inert on a healthy startup, where they would otherwise

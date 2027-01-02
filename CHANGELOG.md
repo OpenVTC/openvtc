@@ -51,6 +51,19 @@ keys of a VTA that are already in the credential store.
 
 ### Fixed
 
+- **OpenVTC says when it and your VTA are of different versions.** If the VTA did not know the
+  request for a persona's keys, the start-up screen called it temporary and advised a restart.
+  It now says that an update is needed. Keys that need a persona no longer say "join a
+  community first" when you have a persona that did not load.
+- **The state sync understands the VTA's refusals again.** A device that was away longer than the
+  VTA keeps deletions could not sync any more, and a record deleted on two devices at once stopped
+  the sync for ten minutes.
+- **A ping over a relationship is answered.** OpenVTC looked for the wrong listener, sent no answer
+  and still wrote "pong sent". If an answer cannot be sent, the activity log now says so.
+- **Typing fast on the main page loses no letter.** Each key was added to the text last shown
+  on the screen, so of several keys in a row only the last one stayed. The same happened with a
+  paste in a terminal that sends it as single keys. Look at the legal name and the other texts
+  you saved there before.
 - **A vote looks up the ballot box after its random wait,** not before it. A receipt your VTA
   has not checked is no longer shown as one it did not keep, and OpenVTC shows why your VTA did
   not accept the trustees' key.
