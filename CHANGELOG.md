@@ -58,6 +58,8 @@ keys of a VTA that are already in the credential store.
 - **The state sync understands the VTA's refusals again.** A device that was away longer than the
   VTA keeps deletions could not sync any more, and a record deleted on two devices at once stopped
   the sync for ten minutes.
+- **A ping over a relationship is answered.** OpenVTC looked for the wrong listener, sent no answer
+  and still wrote "pong sent". If an answer cannot be sent, the activity log now says so.
 - **A vote looks up the ballot box after its random wait,** not before it. A receipt your VTA
   has not checked is no longer shown as one it did not keep, and OpenVTC shows why your VTA did
   not accept the trustees' key.

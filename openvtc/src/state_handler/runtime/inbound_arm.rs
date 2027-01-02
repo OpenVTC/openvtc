@@ -449,33 +449,45 @@ impl Runtime {
                         .unwrap_or(false);
 
                 if is_mediator || has_relationship {
-                    // Send pong to the authenticated sender, setting `from` to our
-                    // listener's DID so the recipient can identify us.
-                    let our_listener_did = didcomm_service
-                        .listener_did(&listener_id)
-                        .await
-                        .unwrap_or_else(|| config.persona_did().to_string());
-                    if let Ok(pong_msg) = build_trust_pong(&our_listener_did, sender, &message_id)
-                        && let Err(e) = didcomm::send_message_via(
+                    // Answer as the DID that was pinged, through its own listener.
+                    // A live message names that DID here, a collected one the
+                    // listener it was collected through.
+                    let (listener_id, our_did) =
+                        match didcomm_service.listener_did(&listener_id).await {
+                            Some(did) => (listener_id, did),
+                            None => (
+                                didcomm::listener_id_for_did(&listener_id, config),
+                                listener_id,
+                            ),
+                        };
+                    let sent = match build_trust_pong(&our_did, sender, &message_id) {
+                        Ok(pong_msg) => didcomm::send_message_via(
                             didcomm_service,
                             &pong_msg,
                             &listener_id,
                             sender,
                         )
                         .await
-                    {
-                        state.main_page.log_error("Failed to send pong", &e);
-                    }
+                        .map_err(|e| e.to_string()),
+                        Err(e) => Err(e.to_string()),
+                    };
                     let ping_display = resolve_did_to_display(config, sender);
+                    let outcome = match &sent {
+                        Ok(()) => "pong sent",
+                        Err(e) => {
+                            state.main_page.log_error("Failed to send pong", e);
+                            "pong not sent"
+                        }
+                    };
                     state.main_page.log_detailed(
-                        format!("Ping from {ping_display} — pong sent"),
+                        format!("Ping from {ping_display} — {outcome}"),
                         format!(
                             "Trust-Ping Received\n\
                              ───────────────────\n\
                              From (display):  {ping_display}\n\
                              From (DID):      {sender}\n\
                              Listener:        {listener_id}\n\
-                             Response:        pong sent",
+                             Response:        {outcome}",
                         ),
                     );
                 } else {
