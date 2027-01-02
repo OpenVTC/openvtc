@@ -52,7 +52,7 @@ use vta_sdk::client::VtaClient;
 use vta_sdk::error::VtaError;
 use vta_sdk::inbound::{Inbound, classify};
 use vta_sdk::protocol::matching::{Protocol, ServiceCapabilities, select_protocol};
-use vta_sdk::trust_task_proof::{TrustTaskVmResolver, verify_trust_task_proof_value};
+use vta_sdk::trust_task_proof::{TrustTaskVmResolver, verify_trust_task_proof_signer_only};
 
 /// The proof purpose a witness signs its answers for (VTI-KEY-106).
 const REPLY_PROOF_PURPOSE: &str = "authentication";
@@ -440,7 +440,7 @@ pub async fn verify_witness_reply(
             "its proof is for `{purpose}`, not `{REPLY_PROOF_PURPOSE}`"
         ));
     }
-    let signer = verify_trust_task_proof_value(reply, resolver)
+    let signer = verify_trust_task_proof_signer_only(reply, resolver)
         .await
         .map_err(|e| format!("its proof does not verify: {e}"))?;
     if signer != witness_did {

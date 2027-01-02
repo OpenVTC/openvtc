@@ -669,12 +669,45 @@ pub struct ExportedConfig {
 }
 
 impl ExportedConfig {
+    /// The seed this export's protected tier is under when the export has no
+    /// `protected_key`: derived from the BIP32 seed, or from the VTA credential
+    /// of an account that has no such seed.
+    ///
+    /// # Errors
+    ///
+    /// When the export holds neither, or what it holds is malformed.
+    pub fn legacy_seed(&self) -> Result<SecretBox<Vec<u8>>, OpenVTCError> {
+        if let Some(seed) = &self.sc.bip32_seed {
+            use base64::Engine;
+            let bytes = zeroize::Zeroizing::new(
+                base64::prelude::BASE64_URL_SAFE_NO_PAD
+                    .decode(seed.expose_secret())
+                    .map_err(|e| {
+                        OpenVTCError::Config(format!("Couldn't base64 decode BIP32 seed: {e}"))
+                    })?,
+            );
+            let root = ExtendedSigningKey::from_seed(&bytes)
+                .map_err(|e| OpenVTCError::BIP32(format!("Couldn't read the BIP32 seed: {e}")))?;
+            return protected_config::ProtectedConfig::get_seed(&root, "m/0'/0'/0'");
+        }
+        let Some(bundle) = &self.sc.credential_bundle else {
+            return Err(OpenVTCError::Config(
+                "The backup holds neither a BIP32 seed nor a VTA credential".to_string(),
+            ));
+        };
+        let bundle: vta_sdk::credentials::CredentialBundle =
+            serde_json::from_str(bundle.expose_secret()).map_err(|e| {
+                OpenVTCError::Config(format!("Couldn't decode VTA credential: {e}"))
+            })?;
+        protected_config::ProtectedConfig::get_seed_from_credential(&bundle.private_key_multibase)
+    }
+
     /// Decrypt the protected tier this export carries, and pick the key the
     /// importing profile should keep it under.
     ///
     /// Tries the export's own `protected_key` (exports made since that key
-    /// existed), then `legacy_seed` (the BIP32-derived seed older exports
-    /// used); each in the current format bound to
+    /// existed), then `legacy_seed` ([`legacy_seed`](Self::legacy_seed), which older
+    /// exports used); each in the current format bound to
     /// [`ProtectedBinding::Export`](protected_config::ProtectedBinding::Export)
     /// and in the legacy unbound one. The returned key is the export's own key
     /// when it has one, so the imported profile's first load needs no

@@ -373,6 +373,9 @@ pub struct StateHandler {
     /// Invitation credential (VIC) supplied at launch via `--invitation`, seeded
     /// into the loop's initial [`State`] so the join flow can present it.
     invitation_credential: Option<serde_json::Value>,
+    /// Whether setup may replace an account this profile already holds
+    /// (`setup --replace-account`, confirmed at launch).
+    replace_account: bool,
 }
 
 pub(crate) enum SetupWizardExit {
@@ -497,6 +500,7 @@ impl StateHandler {
                 profile: profile.to_string(),
                 starting_mode,
                 invitation_credential: None,
+                replace_account: false,
             },
             state_rx,
         )
@@ -506,6 +510,11 @@ impl StateHandler {
     /// the `--invitation <file>` launch argument. No-op when `None`.
     pub fn set_invitation_credential(&mut self, vic: Option<serde_json::Value>) {
         self.invitation_credential = vic;
+    }
+
+    /// Let setup replace the account this profile already holds.
+    pub fn allow_replacing_account(&mut self) {
+        self.replace_account = true;
     }
 
     pub async fn main_loop(

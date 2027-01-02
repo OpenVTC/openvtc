@@ -10,7 +10,7 @@ use crate::state_handler::{
     DeferredLoad,
     setup_sequence::{
         Completion, ConfigProtection, MessageType,
-        config::ConfigExtension,
+        config::{ConfigExtension, refuse_replacing_account},
         provision_failure::{self, ProvisionFailure},
     },
     setup_vta_actions,
@@ -20,9 +20,8 @@ use crate::ui::pages::setup_flow::vta_acl_instructions::{DEFAULT_CONTEXT_ID, Pnm
 use anyhow::{Context, Result, bail};
 use clap::{Arg, ArgMatches};
 use openvtc_core::{
-    config::{Config, KeyBackend, UnlockCode, public_config::PublicConfig},
+    config::{Config, KeyBackend, UnlockCode},
     context_probe::ProbeOutcome,
-    errors::OpenVTCError,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -70,6 +69,15 @@ pub fn args() -> Vec<Arg> {
                 "Headless setup: how long to wait for the VTA grant, e.g. 90s, \
                  30m, 1h (the grant itself lasts 1h)",
             ),
+        Arg::new("replace-account")
+            .long("replace-account")
+            .action(clap::ArgAction::SetTrue)
+            .conflicts_with("vta-did")
+            .help(
+                "Let setup replace an account this profile already holds, with a \
+                 new one or a backup. Asks first: the keys of that account are then \
+                 gone for good.",
+            ),
     ]
 }
 
@@ -95,7 +103,8 @@ pub async fn run(args: &ArgMatches, profile: &str) -> Result<()> {
         .get_one::<String>("unlock-code-file")
         .expect("required with --vta-did");
 
-    refuse_existing_profile(profile)?;
+    // Before the VTA is asked for anything, as at the start of the wizard.
+    refuse_replacing_account(profile, false)?;
 
     // 1. Unlock code (the wizard's unlock_code_set page). Validated here
     // because loading refuses anything shorter.
@@ -206,7 +215,7 @@ pub async fn run(args: &ArgMatches, profile: &str) -> Result<()> {
     // minted later by the join flow, as in the wizard.
     step(format!("Saving account `{profile}`"));
     progress("Your OS may ask to allow access to its secure storage.");
-    let created = Config::create_account(&state.setup, profile).await;
+    let created = Config::create_account(&state.setup, profile, false).await;
     client.shutdown().await;
     created.context("couldn't create the OpenVTC account")?;
 
@@ -245,17 +254,6 @@ pub async fn run(args: &ArgMatches, profile: &str) -> Result<()> {
     }
     println!("  Persona:     none yet — one is minted when you join a community");
     Ok(())
-}
-
-/// Setup writes a fresh profile; overwriting one silently is not headless-safe.
-fn refuse_existing_profile(profile: &str) -> Result<()> {
-    match PublicConfig::load(profile) {
-        Err(OpenVTCError::ConfigNotFound(_, _)) => Ok(()),
-        Ok(_) => {
-            bail!("profile `{profile}` already exists. Use another --profile, or remove it first.")
-        }
-        Err(e) => bail!("profile `{profile}` exists but cannot be read ({e}); not overwriting it"),
-    }
 }
 
 /// Load the account back exactly as startup does.
@@ -311,6 +309,14 @@ mod tests {
             .expect("plain setup parses");
         let (_, setup) = m.subcommand().expect("setup");
         assert!(!requested(setup), "plain setup stays the wizard");
+        assert!(!setup.get_flag("replace-account"));
+
+        let m = crate::cli::cli()
+            .try_get_matches_from(["openvtc", "setup", "--replace-account"])
+            .expect("the way to replace an account parses");
+        let (_, setup) = m.subcommand().expect("setup");
+        assert!(setup.get_flag("replace-account"));
+        assert!(!requested(setup), "it stays the wizard");
 
         assert!(
             crate::cli::cli()

@@ -19,7 +19,7 @@ use ratatui::{
     },
     style::{Style, Stylize},
     text::{Line, Span},
-    widgets::{Block, Padding, Paragraph},
+    widgets::{Block, Padding, Paragraph, Wrap},
 };
 use secrecy::SecretString;
 use tui_input::{Input, backend::crossterm::EventHandler};
@@ -303,7 +303,7 @@ impl ConfigImport {
                 Span::styled(" to continue", Style::new().fg(COLOR_TEXT_DEFAULT)),
             ]));
         }
-        frame.render_widget(Paragraph::new(lines), content[6]);
+        frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), content[6]);
 
         let bottom_line = Line::from(vec![
             Span::styled("[F10]", Style::new().fg(COLOR_BORDER).bold()),
@@ -339,5 +339,45 @@ fn render_input(input: &Input, frame: &mut Frame, area: Rect, password: bool, ac
     if active {
         let x = input.visual_cursor().max(scroll) - scroll;
         frame.set_cursor_position((area.x + x as u16, area.y))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state_handler::setup_sequence::config::{NO_LOCAL_VTA, profile_is_taken};
+    use ratatui::{Terminal, backend::TestBackend};
+
+    /// A long reason for a refused import is shown to its end, on a terminal of
+    /// the usual size: what to do instead comes last.
+    #[test]
+    fn a_long_error_is_shown_to_its_end() {
+        let (taken, own_vta) = (
+            profile_is_taken("profile-1", false),
+            profile_is_taken("profile-1", true),
+        );
+        for reason in [NO_LOCAL_VTA, &taken, &own_vta] {
+            let mut state = SetupState::default();
+            state
+                .config_import
+                .messages
+                .push(MessageType::Error(format!(
+                    "Importing Config failed: {reason}"
+                )));
+            let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("terminal");
+            terminal
+                .draw(|frame| ConfigImport::default().render(&state, frame))
+                .expect("draws");
+            let buffer = terminal.backend().buffer();
+            let shown: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
+            let words = |text: &str| {
+                text.split(|c: char| c.is_whitespace() || c == '│')
+                    .filter(|word| !word.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            let shown = words(&shown);
+            assert!(shown.contains(&words(reason)), "{shown}");
+        }
     }
 }

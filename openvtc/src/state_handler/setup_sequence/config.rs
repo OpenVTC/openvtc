@@ -5,18 +5,19 @@ use crate::state_handler::state::PublishState;
 use affinidi_tdk::{TDK, messaging::profiles::ATMProfile, secrets_resolver::SecretsResolver};
 use anyhow::{Result, bail};
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
-use ed25519_dalek_bip32::ExtendedSigningKey;
 use openvtc_core::{
     config::{
         Config, ConfigProtectionType, ExportedConfig, KeyBackend, KeyTypes, UnlockKey,
         account::{Account, KeyRef, PersonaId, PersonaRecord},
         passphrase_weakness,
         protected_config::ProtectedConfig,
-        public_config::PublicConfig,
+        public_config::{PublicConfig, get_config_path},
         secured_config::{KeyInfoConfig, ProtectionMethod, passphrase_decrypt},
     },
+    embedded_vta,
     identity::IdentityContext,
     logs::LogFamily,
+    secure_store::{self, EntryStatus},
 };
 use secrecy::{ExposeSecret, SecretString};
 use std::time::SystemTime;
@@ -39,6 +40,7 @@ pub trait ConfigExtension {
     /// new_unlock_passphrase: New passphrase to protect the imported configuration
     /// file: Path to the file containing the exported configuration
     /// profile: Profile name to import the configuration into
+    /// replace_account: Whether an account already in the profile may be replaced
     fn import(
         state: &mut State,
         state_tx: &watch::Sender<std::sync::Arc<State>>,
@@ -46,12 +48,18 @@ pub trait ConfigExtension {
         new_unlock_passphrase: &SecretString,
         file: &str,
         profile: &str,
+        replace_account: bool,
     ) -> Result<()>;
 
     /// State A (R-A-5): build and persist an **account-only** Config from the VTA
     /// bootstrap state — no persona, no community, no `did:webvh`, no mediator.
     /// The runtime loads this to a "no active community" state until a join.
-    async fn create_account(state: &SetupState, profile: &str) -> Result<Config>;
+    /// An account already in `profile` is left alone unless `replace_account`.
+    async fn create_account(
+        state: &SetupState,
+        profile: &str,
+        replace_account: bool,
+    ) -> Result<Config>;
 
     /// State B: mint a persona (`did:webvh` + keys + mediator + runtime identity)
     /// into an existing account `config`, persist, and return its id. Used by the
@@ -95,6 +103,72 @@ pub trait ConfigExtension {
 fn operator_chosen_name(username: &str) -> Option<&str> {
     let name = username.trim();
     (!name.is_empty()).then_some(name)
+}
+
+/// Why a backup is not restored where the account's VTA is missing: the keys of
+/// its personas are in the VTA. By its address, a VTA inside OpenVTC looks like
+/// a separate one on the same machine, so the message holds for both.
+pub(crate) const NO_LOCAL_VTA: &str = "This account's VTA was on the machine the backup is from, and \
+     it is not in the backup, so the profile cannot be restored here. If it ran inside OpenVTC, \
+     choose Settings, \"Move my VTA to a hosted VTA\" there, then make a new backup and restore \
+     that one. If that machine is lost, set up a new profile.";
+
+/// Whether the account in `export` used a VTA on its own machine, as one inside
+/// OpenVTC is, and `profile` does not have that same VTA here.
+fn vta_is_missing(export: &ExportedConfig, profile: &str) -> bool {
+    export
+        .sc
+        .vta_url
+        .as_deref()
+        .and_then(embedded_vta::loopback_port)
+        .is_some()
+        && !export
+            .sc
+            .vta_did
+            .as_deref()
+            .is_some_and(|vta_did| embedded_vta::is_configured_as(profile, vta_did))
+}
+
+/// Why setup leaves a profile that holds an account alone: a new account or a
+/// restored one would replace its config and its keys. With `own_vta` a backup
+/// is meant whose VTA is in this profile, so another profile is no way out.
+pub(crate) fn profile_is_taken(profile: &str, own_vta: bool) -> String {
+    let instead = if own_vta {
+        "The backup's VTA is in this profile, so no other one will do."
+    } else {
+        "Use a fresh profile: run \"openvtc -p NEW-NAME setup\"."
+    };
+    format!(
+        "Profile \"{profile}\" already holds an account: its config file or its keys are here. \
+         {instead} To replace the account, run \"openvtc -p {profile} setup --replace-account\". \
+         Its old keys are then gone for good."
+    )
+}
+
+/// The one rule for everything that sets up a profile: an account already in it
+/// is not replaced, unless the operator said so (`setup --replace-account`).
+///
+/// A profile is free when it has no config file and the credential store holds
+/// nothing for it. What cannot be ruled out counts as there.
+///
+/// # Errors
+///
+/// Why the profile is not free, and what to do instead.
+pub(crate) fn refuse_replacing_account(profile: &str, own_vta: bool) -> Result<()> {
+    // The entry itself, so a link that leads nowhere counts too.
+    let file = fs::symlink_metadata(get_config_path(profile)?);
+    if !matches!(&file, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        bail!(profile_is_taken(profile, own_vta));
+    }
+    match secure_store::probe(profile).status {
+        EntryStatus::Missing => Ok(()),
+        EntryStatus::Present => bail!(profile_is_taken(profile, own_vta)),
+        EntryStatus::Unavailable(reason) => bail!(
+            "The credential store cannot be read, so OpenVTC cannot tell whether profile \
+             \"{profile}\" already has keys. Nothing was changed. Unlock the store and try \
+             again. ({reason})"
+        ),
+    }
 }
 
 /// What to tell the operator when a persona cannot be minted because the
@@ -145,6 +219,7 @@ impl ConfigExtension for Config {
         new_unlock_passphrase: &SecretString,
         file: &str,
         profile: &str,
+        replace_account: bool,
     ) -> Result<()> {
         let content = match fs::read_to_string(file) {
             Ok(content) => content,
@@ -201,6 +276,24 @@ impl ConfigExtension for Config {
             }
         };
 
+        // A backup holds the profile, not a VTA run inside OpenVTC. Without that
+        // VTA the restored profile could not open, so say so before asking for a
+        // new unlock code or writing anything.
+        if vta_is_missing(&config, profile) {
+            bail!(NO_LOCAL_VTA);
+        }
+        // Nor does a restore replace an account without being told to. The backup
+        // has been opened by now, so nobody gives up keys for one that does not.
+        let own_vta = config
+            .sc
+            .vta_url
+            .as_deref()
+            .and_then(embedded_vta::loopback_port)
+            .is_some();
+        if !replace_account {
+            refuse_replacing_account(profile, own_vta)?;
+        }
+
         // A profile protected by an unlock code is opened only by a code of the
         // minimum length; saving it under a shorter one would lock it for good.
         if matches!(config.pc.protection, ConfigProtectionType::Encrypted)
@@ -212,25 +305,13 @@ impl ConfigExtension for Config {
             );
         }
 
-        let bip32_seed = config
-            .sc
-            .bip32_seed
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("Imported config missing BIP32 seed"))?;
-        let bip32_root = ExtendedSigningKey::from_seed(
-            BASE64_URL_SAFE_NO_PAD
-                .decode(bip32_seed.expose_secret())
-                .map_err(|e| anyhow::anyhow!("Couldn't base64 decode BIP32 seed: {e}"))?
-                .as_slice(),
-        )?;
-        let private_seed = ProtectedConfig::get_seed(&bip32_root, "m/0'/0'/0'")?;
-
         // The protected tier: under the export's own key when it has one, else
-        // the BIP32-derived seed of exports made before it did. Saved under
+        // the seed derived from its BIP32 seed or VTA credential. Saved under
         // the same key, now bound to this profile.
         let mut config = config;
         let (mut private, save_seed) = config
-            .open_private(&private_seed)
+            .legacy_seed()
+            .and_then(|seed| config.open_private(&seed))
             .map_err(|e| anyhow::anyhow!("Couldn't decrypt the backup's protected data: {e}"))?;
         // A backup made before #568 carries its activity log in clear.
         config.pc.migrate_logs_into(&mut private);
@@ -287,8 +368,15 @@ impl ConfigExtension for Config {
         Ok(())
     }
 
-    async fn create_account(state: &SetupState, profile: &str) -> Result<Config> {
+    async fn create_account(
+        state: &SetupState,
+        profile: &str,
+        replace_account: bool,
+    ) -> Result<Config> {
         let config = build_state_a_config(state)?;
+        if !replace_account {
+            refuse_replacing_account(profile, false)?;
+        }
         config.save(
             profile,
             #[cfg(feature = "openpgp-card")]
@@ -583,6 +671,247 @@ mod tests {
     fn no_name_leaves_both_fields_alone() {
         assert_eq!(operator_chosen_name(""), None);
         assert_eq!(operator_chosen_name("   "), None);
+    }
+
+    // --- restoring a backup ---
+
+    /// Write a backup of an account whose VTA is `vta_did` at `vta_url`.
+    async fn backup(file: &str, vta_did: &str, vta_url: &str) {
+        let key = "z3u2en7t5LR2WtQH5PfFqMqwVHgeXouLzo6haApm8XHqvjxq";
+        let bundle = vta_sdk::credentials::CredentialBundle::new(
+            "did:key:zAdmin".to_string(),
+            key.to_string(),
+            vta_did.to_string(),
+        )
+        .vta_url(vta_url.to_string());
+        let mut config = crate::state_handler::dispatch_util::test_config();
+        config.key_backend = KeyBackend::Vta {
+            credential_bundle: SecretString::new(serde_json::to_string(&bundle).unwrap().into()),
+            credential_did: bundle.did.clone(),
+            credential_private_key: SecretString::new(key.into()),
+            vta_did: vta_did.to_string(),
+            vta_url: vta_url.to_string(),
+            mediator_did: None,
+            encryption_seed: ProtectedConfig::get_seed_from_credential(key).unwrap(),
+        };
+        config
+            .export(SecretString::new("export-passphrase".into()), file)
+            .await
+            .unwrap();
+    }
+
+    /// Import `file` into the default profile, under a new unlock code.
+    fn restore(file: &str, replace_account: bool) -> Result<()> {
+        let (state_tx, _state_rx) = watch::channel(std::sync::Arc::new(State::default()));
+        Config::import(
+            &mut State::default(),
+            &state_tx,
+            &SecretString::new("export-passphrase".into()),
+            &SecretString::new("a-new-unlock-code".into()),
+            file,
+            "default",
+            replace_account,
+        )
+    }
+
+    /// The reason that import is refused.
+    fn refusal(file: &str) -> String {
+        restore(file, false).unwrap_err().to_string()
+    }
+
+    /// Every file under `dir`, with what is in it.
+    fn files(dir: &std::path::Path) -> BTreeMap<std::path::PathBuf, Vec<u8>> {
+        let mut found = BTreeMap::new();
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                found.extend(files(&path));
+            } else {
+                found.insert(path.clone(), fs::read(&path).unwrap());
+            }
+        }
+        found
+    }
+
+    /// The profile folder and the credential store are set for the whole process,
+    /// so a test that needs its own runs itself again in a process of its own.
+    /// There this returns the folder; `None` says that the run there passed.
+    fn in_a_process_of_its_own(test: &str) -> Option<std::path::PathBuf> {
+        const CHILD: &str = "OPENVTC_TEST_OWN_PROCESS";
+        if std::env::var_os(CHILD).is_some() {
+            let dir = std::path::PathBuf::from(std::env::var_os("OPENVTC_CONFIG_PATH").unwrap());
+            let secrets = secure_store::secrets_dir("default").unwrap();
+            keyring_core::set_default_store(secure_store::file::Store::new(secrets, None));
+            return Some(dir);
+        }
+        let dir = std::env::temp_dir().join(format!("openvtc-setup-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([test, "--nocapture"])
+            .env(CHILD, "1")
+            .env("OPENVTC_CONFIG_PATH", &dir)
+            .output()
+            .unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        let said = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && said.contains("1 passed"),
+            "{said}{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        None
+    }
+
+    /// The wizard's new account, the quick start's and the headless one all end
+    /// here: none of them replaces the account a profile holds, or its keys,
+    /// without being told to.
+    #[tokio::test]
+    async fn a_new_account_does_not_replace_the_one_in_the_profile() {
+        let Some(dir) =
+            in_a_process_of_its_own("a_new_account_does_not_replace_the_one_in_the_profile")
+        else {
+            return;
+        };
+        let first = bootstrap_state();
+        let mut second = bootstrap_state();
+        second.vta.vta_did = "did:web:another-vta.example.com".to_string();
+
+        Config::create_account(&first, "default", false)
+            .await
+            .expect("a free profile");
+        let before = files(&dir);
+        assert_eq!(before.len(), 2, "a config file and a secret: {before:?}");
+        let refused = Config::create_account(&second, "default", false).await;
+        assert!(files(&dir) == before, "the first account was replaced");
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            profile_is_taken("default", false)
+        );
+
+        // Its keys alone are enough.
+        fs::remove_file(dir.join("config.json")).unwrap();
+        let before = files(&dir);
+        assert!(
+            Config::create_account(&second, "default", false)
+                .await
+                .is_err()
+        );
+        assert!(files(&dir) == before, "the first account's keys are gone");
+
+        Config::create_account(&second, "default", true)
+            .await
+            .expect("told to replace it");
+        assert!(files(&dir) != before);
+    }
+
+    /// A restore is refused, with nothing written, where the account's own VTA is
+    /// missing, where another one is in its place, and where the profile already
+    /// holds an account: a config file, or keys without one. Told to replace the
+    /// account, it restores a profile that opens.
+    #[tokio::test]
+    async fn a_restore_that_cannot_work_or_would_replace_an_account_writes_nothing() {
+        let Some(dir) = in_a_process_of_its_own(
+            "a_restore_that_cannot_work_or_would_replace_an_account_writes_nothing",
+        ) else {
+            return;
+        };
+        let path = |name: &str| dir.join(name).to_str().unwrap().to_string();
+        let secrets = secure_store::secrets_dir("default").unwrap();
+        let (secret, config_file) = (
+            secrets.join("openvtc.default.secret"),
+            dir.join("config.json"),
+        );
+        let (local, hosted) = (path("local.openvtc"), path("hosted.openvtc"));
+        backup(&local, "did:key:zOld", "http://127.0.0.1:53817").await;
+        backup(
+            &hosted,
+            "did:web:vta.example.com",
+            "https://vta.example.com",
+        )
+        .await;
+
+        // No VTA here.
+        let before = files(&dir);
+        assert_eq!(refusal(&local), NO_LOCAL_VTA);
+        assert_eq!(files(&dir), before);
+
+        // The quick start has been run here: there is a VTA, of another account.
+        fs::create_dir(dir.join("vta")).unwrap();
+        fs::write(dir.join("vta/config.toml"), "vta_did = \"did:key:zNew\"\n").unwrap();
+        assert!(embedded_vta::is_configured_as("default", "did:key:zNew"));
+        fs::write(&config_file, "{}").unwrap();
+        let before = files(&dir);
+        assert_eq!(refusal(&local), NO_LOCAL_VTA);
+        // A hosted VTA is not missing, but the account here would be replaced.
+        assert_eq!(refusal(&hosted), profile_is_taken("default", false));
+        assert_eq!(files(&dir), before);
+
+        // The account's own VTA is here: only the existing account is in the way.
+        fs::write(dir.join("vta/config.toml"), "vta_did = \"did:key:zOld\"\n").unwrap();
+        assert_eq!(refusal(&local), profile_is_taken("default", true));
+
+        // The config file is gone, the keys are not. That they cannot be read as
+        // OpenVTC's makes no difference.
+        fs::remove_file(&config_file).unwrap();
+        fs::create_dir_all(&secrets).unwrap();
+        fs::write(&secret, "the keys of the old account").unwrap();
+        let before = files(&dir);
+        assert_eq!(refusal(&hosted), profile_is_taken("default", false));
+        assert_eq!(files(&dir), before);
+
+        // The store does not say whether there are keys.
+        fs::remove_file(&secret).unwrap();
+        fs::create_dir(&secret).unwrap();
+        let before = files(&dir);
+        let reason = refusal(&hosted);
+        assert!(reason.contains("cannot tell whether"), "{reason}");
+        assert_eq!(files(&dir), before);
+        fs::remove_dir(&secret).unwrap();
+
+        // Told to replace the account, the restore does, and the profile opens.
+        fs::write(&secret, "the keys of the old account").unwrap();
+        fs::write(&config_file, "{}").unwrap();
+        restore(&hosted, true).unwrap();
+        let mut tdk = TDK::new(
+            affinidi_tdk::common::config::TDKConfig::builder()
+                .with_load_environment(false)
+                .build()
+                .unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        let code = openvtc_core::config::UnlockCode::for_existing("a-new-unlock-code").unwrap();
+        let public = Config::load_step1("default").unwrap();
+        #[cfg(feature = "openpgp-card")]
+        struct NoTouch;
+        #[cfg(feature = "openpgp-card")]
+        impl openvtc_core::config::TokenInteractions for NoTouch {
+            fn touch_notify(&self) {}
+            fn touch_completed(&self) {}
+        }
+        let (restored, _) = Config::load_step2(
+            &mut tdk,
+            "default",
+            public,
+            Some(&code),
+            #[cfg(feature = "openpgp-card")]
+            &SecretString::new("".into()),
+            #[cfg(feature = "openpgp-card")]
+            &NoTouch,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            &restored.key_backend,
+            KeyBackend::Vta { vta_did, .. } if vta_did == "did:web:vta.example.com"
+        ));
+
+        // And a profile with nothing in it needs no telling.
+        fs::remove_file(&config_file).unwrap();
+        fs::remove_file(&secret).unwrap();
+        restore(&hosted, false).unwrap();
     }
 
     // --- persona mediator ---

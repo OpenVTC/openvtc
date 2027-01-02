@@ -96,6 +96,12 @@ Runs the setup wizard. It offers two routes:
 
 There is no `setup import` subcommand.
 
+A profile that already holds an account, or only its keys, is refused.
+`openvtc setup --replace-account` lets setup replace it, with a new account or a
+backup. It asks first: the keys of the old account are then gone for good. The
+quick start never replaces the master seed of a VTA that is already in the
+credential store under this profile's name, with or without the option.
+
 ### Headless setup
 
 `--vta-did` runs the new-profile route without the wizard. It prints the PNM

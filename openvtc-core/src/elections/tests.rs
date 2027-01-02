@@ -525,6 +525,25 @@ fn a_receipt_of_another_type_or_shape_is_unreadable() {
     ));
 }
 
+/// The ballot box's DID is looked up after the wait. This one does not resolve, so
+/// the moment of the failure is the moment of the look-up; the look-up itself gives up sooner than
+/// the wait.
+#[tokio::test]
+async fn the_ballot_box_is_looked_up_only_after_the_wait() {
+    let resolver = DIDCacheClient::new(
+        affinidi_did_resolver_cache_sdk::config::DIDCacheConfigBuilder::default().build(),
+    )
+    .await
+    .unwrap();
+    let (cast, _) = cast_and_receipt();
+    let wait = RESOLVE_TIMEOUT + Duration::from_secs(1);
+    tokio::time::pause();
+    let started = tokio::time::Instant::now();
+    let answer = deliver_cast(&resolver, BOX, &cast, wait).await;
+    assert!(matches!(answer, Err(CastError::Resolve(..))));
+    assert!(started.elapsed() >= wait);
+}
+
 #[tokio::test]
 async fn an_unsigned_receipt_proves_nothing() {
     let (cast, answer) = cast_and_receipt();
@@ -607,6 +626,12 @@ fn community_and_vta_refusals_are_in_words() {
         message: String::new(),
     };
     assert!(e.to_string().contains("not open"));
+    // The VTA says when to vote again.
+    let e = VtaCallError::Refused {
+        code: "vta/pcs/vote-encrypted:electionKeyInvalid".into(),
+        message: "Vote again from 2027-01-02 10:00 UTC on.".into(),
+    };
+    assert!(e.to_string().contains("from 2027-01-02 10:00 UTC on"));
 }
 
 #[test]

@@ -52,6 +52,11 @@ impl StateHandler {
                 Action::ImportConfig(filename, import_unlock_passphrase, new_unlock_passphrase) => {
                     // Import a configuration backup
                     state.setup.active_page = SetupPage::ConfigImport;
+                    // What an earlier try said is over, and would push the new
+                    // answer off the page.
+                    state.setup.config_import.messages.clear();
+                    state.setup.config_import.completed = Completion::NotFinished;
+                    let _ = self.state_tx.publish(state);
                     // The import runs Argon2id twice (~1 s each). `block_in_place`
                     // hands this worker's other tasks — the render task among
                     // them — to another thread while it does.
@@ -61,6 +66,7 @@ impl StateHandler {
                         &new_unlock_passphrase,
                         &filename,
                         &self.profile,
+                        self.replace_account,
                     ));
                     match imported {
                         Ok(()) => {
@@ -85,6 +91,8 @@ impl StateHandler {
                         state.setup.final_page.messages.push(MessageType::Error("Setup Wizard completed but no configuration was created.".to_string()));
                     }
                 },
+                // The account is there: a key pressed twice.
+                Action::SetUnlockCode(_) | Action::SetupCompleted(_) if config.is_some() => {}
                 Action::SetUnlockCode(passphrase) => {
                     // Argon2id takes ~1 s at these parameters, so it runs on
                     // the blocking pool rather than this loop or the render task.
@@ -233,7 +241,7 @@ impl StateHandler {
         // R-A-5: setup bootstraps a State-A account (VTA admin credential +
         // top-level context, no persona/community). A persona is minted later
         // by the State-B join flow.
-        match Config::create_account(&state.setup, &self.profile).await {
+        match Config::create_account(&state.setup, &self.profile, self.replace_account).await {
             Ok(cfg) => {
                 state.setup.final_page.completed = Completion::CompletedOK;
                 state.setup.final_page.messages.push(MessageType::Info(

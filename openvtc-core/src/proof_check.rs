@@ -11,6 +11,7 @@
 //! - At least one proof is attached (a single object or a proof set), and
 //!   **every** proof must verify. A present-but-invalid proof — bad signature,
 //!   unsupported suite, malformed, foreign key — is a refusal, never skipped.
+//!   A set of more than [`MAX_DOCUMENT_PROOFS`] is refused before the first.
 //! - Each proof's `verificationMethod` belongs to the signer: its DID (the part
 //!   before `#`) equals the signer exactly — no prefix match.
 //! - Its `proofPurpose` is one the caller accepts, and the signer's DID
@@ -34,7 +35,7 @@
 use std::time::Duration;
 
 use affinidi_data_integrity::crypto_suites::CryptoSuite;
-use affinidi_data_integrity::{DataIntegrityProof, VerifyOptions};
+use affinidi_data_integrity::{DataIntegrityProof, MAX_DOCUMENT_PROOFS, VerifyOptions};
 use affinidi_did_resolver_cache_sdk::DIDCacheClient;
 use affinidi_tdk::did_common::Document;
 use affinidi_tdk::did_common::verification_method::{VerificationMethod, VerificationRelationship};
@@ -90,6 +91,9 @@ pub enum ProofError {
     /// The document carries no proof.
     #[error("no proof is attached")]
     NoProof,
+    /// The document carries more than [`MAX_DOCUMENT_PROOFS`] proofs.
+    #[error("more than {MAX_DOCUMENT_PROOFS} proofs are attached")]
+    TooManyProofs,
     /// The proof at this index does not parse as a Data Integrity proof.
     #[error("proof {0} is not a well-formed Data Integrity proof")]
     MalformedProof(usize),
@@ -168,18 +172,22 @@ pub async fn verify_signed(
     resolver: &DIDCacheClient,
     purposes: &[Purpose],
 ) -> Result<(), ProofError> {
-    // Nothing is resolved for a document with no proof.
-    if !has_proof(doc) {
+    // Nothing is resolved for a document with no proof, or with too many.
+    if proof_values(doc)?.is_empty() {
         return Err(ProofError::NoProof);
     }
     let signer_doc = resolve_document(signer, resolver).await?;
     verify_proofs(doc, signer, &signer_doc, purposes)
 }
 
-/// The raw proof entries: one object, or each member of a proof set.
+/// The raw proof entries: one object, or each member of a proof set of at most
+/// [`MAX_DOCUMENT_PROOFS`].
 fn proof_values(doc: &Value) -> Result<Vec<&Value>, ProofError> {
     match doc.get("proof") {
         None | Some(Value::Null) => Err(ProofError::NoProof),
+        Some(Value::Array(items)) if items.len() > MAX_DOCUMENT_PROOFS => {
+            Err(ProofError::TooManyProofs)
+        }
         Some(Value::Array(items)) => Ok(items.iter().collect()),
         Some(single) => Ok(vec![single]),
     }
@@ -630,6 +638,28 @@ mod tests {
         assert_eq!(
             verify_proofs(&signed, SIGNER, &doc, ASSERT),
             Err(ProofError::MalformedProof(1))
+        );
+    }
+
+    /// A set of as many proofs as allowed is checked, a longer one is refused
+    /// as such, whatever it holds.
+    #[tokio::test]
+    async fn a_proof_set_has_a_limit() {
+        let key = ed_key(SIGNER, "key-0", 1);
+        let doc = document(SIGNER, &[("key-0", &key)], &[]);
+        let mut signed = sign(statement(), &[&key]).await;
+        let proof = signed["proof"].clone();
+        signed["proof"] = json!(vec![proof.clone(); MAX_DOCUMENT_PROOFS]);
+        assert_eq!(verify_proofs(&signed, SIGNER, &doc, ASSERT), Ok(()));
+        signed["proof"] = json!(vec![proof; MAX_DOCUMENT_PROOFS + 1]);
+        assert_eq!(
+            verify_proofs(&signed, SIGNER, &doc, ASSERT),
+            Err(ProofError::TooManyProofs)
+        );
+        signed["proof"] = json!(vec![json!({}); MAX_DOCUMENT_PROOFS + 1]);
+        assert_eq!(
+            verify_proofs(&signed, SIGNER, &doc, ASSERT),
+            Err(ProofError::TooManyProofs)
         );
     }
 

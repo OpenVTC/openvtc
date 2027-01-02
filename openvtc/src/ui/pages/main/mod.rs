@@ -4386,6 +4386,33 @@ mod key_handler_tests {
             .collect()
     }
 
+    /// A receipt the VTA cannot check yet is no failed vote and no receipt lost: the member reads
+    /// that the ballot box says it counted the vote, and the VTA's own words.
+    #[test]
+    fn a_vote_whose_receipt_is_not_checked_yet_reads_as_counted() {
+        use crate::state_handler::main_page::elections::{Screen, VoteResult};
+        use openvtc_core::elections::{ReceiptOutcome, vta_refusal_words};
+        let words = vta_refusal_words("vta/pcs/voter/receipt:receiptInvalid", "stored");
+        let (page, _rx) = page_for(MainMenu::Communities, |s| {
+            with_elections(Screen::Result)(s);
+            let view = s.main_page.content_panel.elections.view.as_mut().unwrap();
+            view.result = Some(VoteResult::Counted {
+                outcome: ReceiptOutcome::Counted,
+                leaf_index: 4,
+                kept: None,
+                keep_error: Some(words),
+            });
+        });
+        let text = drawn(&page);
+        assert!(
+            text.contains("The ballot box says that it counted your vote."),
+            "{text}"
+        );
+        assert!(text.contains("(stored)"), "{text}");
+        assert!(!text.contains("did not keep"), "{text}");
+        assert!(!text.contains("Not voted"), "{text}");
+    }
+
     /// `e` on an Active community opens its elections; the panel's keys follow its screen.
     #[test]
     fn e_opens_elections_and_the_panel_keys_follow_the_screen() {

@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+**A backup of an account with a hosted VTA can be restored.** Every restore of one ended with
+"Imported config missing BIP32 seed". A backup made by 0.9.0 can be restored with 0.10.0,
+but not with 0.9.0 itself. A backup does not hold a VTA that runs inside OpenVTC (the quick
+start): where that VTA is missing, the restore is refused. Move the VTA to a hosted one first.
+
+**An existing account is no longer overwritten without a question.** Setup refuses a profile that
+already holds an account or its keys, for a new account and for a backup.
+`openvtc setup --replace-account` replaces it, and asks first. The quick start never replaces the
+keys of a VTA that are already in the credential store.
+
+**Known limit.** After a quick start that failed, try again with a fresh profile:
+`openvtc -p NEW-NAME setup`.
+
 ### Removed
 
 - **`--unlock-code` / `-u`.** A passphrase on the command line can be read by other local
@@ -37,6 +50,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     each time, and stops cleanly on exit.
 
 ### Fixed
+
+- **A vote looks up the ballot box after its random wait,** not before it. A receipt your VTA
+  has not checked is no longer shown as one it did not keep, and OpenVTC shows why your VTA did
+  not accept the trustees' key.
+- **A stored TSP message whose sender's DID document takes long to look up** no longer holds up
+  the messages stored behind it. It arrives when the document is there.
+- **A document with more than eight proofs is refused** before any of them is checked.
 
 - **An action that never gets an answer ends after five minutes** and says so; it kept every
   later action of the same kind waiting. Replacing a signing credential is finished even
@@ -82,6 +102,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Dependencies: `vta-sdk` 0.125, `vta-service` 0.118,** with affinidi-tdk 0.65,
+  affinidi-messaging-sdk 0.63, trust-tasks 0.49 and did-git-sign / vgi-core 0.48.
+  `openvtc-core`'s public API carries their types, so this is a breaking change for its users.
+
 - **A new unlock code or export passphrase needs at least 12 characters** (it was 8), at least
   five of them different, and is refused if it is a plain sequence or a common password. A
   code you already have still unlocks; a weak one draws a warning. (#649)
@@ -123,11 +147,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   would have been negative (a peer clock ahead of ours) now saturates at zero.
   chrono is still in the graph through the VTI / SDK crates, so the
   RUSTSEC-2026-0543 ignore stays.
-
-- **pgp 0.21 → 0.22 and openpgp-card-rpgp 0.9 → 0.10**, the OpenPGP card path. No
-  source changes. rand 0.10 and x25519-dalek 3 wait: pgp 0.22 still takes rand 0.8 and
-  curve25519-dalek 4 types from openvtc, and so do vti-vetting-pcs and vti-voting for
-  rand.
 
 - **Dependencies move to the chrono-free stack generation, on didwebvh-rs 0.11.**
   vta-sdk 0.106 → 0.111 (with vta-service 0.104, vta-backup 0.64,
@@ -191,7 +210,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   before, only the log said so. Text of a transport error is cleaned before it is shown. (#648)
 
 - **The OpenPGP card support is on `rsa` 0.10**, which fixes the Marvin timing attack
-  (RUSTSEC-2023-0071, GHSA-c38w-74pg-36hr). Through `pgp` 0.23, `openpgp-card-rpgp` 0.11 and
+  (RUSTSEC-2023-0071, GHSA-c38w-74pg-36hr). Through `pgp` 0.21 → 0.23, `openpgp-card-rpgp` 0.9 → 0.11 and
   `openpgp-card` 0.8. Keys already on a card and saved configs are unaffected. (#687)
 
 - **The claim-type table no longer falls back to the compiled copy (OVT-B010).** An agent
@@ -201,11 +220,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   deployment's own claim types. It is now an error like any other failed read, and the
   Identity pane only draws from the compiled copy before the agent's table has been read,
   and says so.
-- **RUSTSEC-2026-0620** (`curve25519-dalek` AVX-512 backend). The 5.x copy moves to the fixed
-  5.1.0, and `sha2` moves off the yanked 0.11.2. The 4.1.3 copy under `ed25519-dalek` 2.2 has
-  no fixed release and builds that backend only with a nightly toolchain; every build here
-  uses the pinned stable one. It is ignored in `.cargo/audit.toml` and `deny.toml`, with the
-  reasoning recorded in both.
+- **Fixed versions of two dependencies:** `serde_json` 1.0.157 (RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650) and `p521` 0.14.1 (RUSTSEC-2026-0662). (#654, #667)
+- **RUSTSEC-2026-0620** (`curve25519-dalek` AVX-512 backend). Both copies move to a fixed
+  version: 5.1.0, and 4.1.4 under `ed25519-dalek` 2.2. No build here used that backend: the
+  4.x copy has it only with a nightly toolchain. `sha2` moves off the yanked 0.11.2.
 
 ### Documentation
 

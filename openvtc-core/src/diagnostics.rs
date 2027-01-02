@@ -236,9 +236,10 @@ pub fn diagnose(err: &OpenVTCError, ctx: &DiagnosisContext) -> Diagnosis {
                                profile name. Nothing on the network is involved."
                         .to_string();
                     d.remedies = vec![
-                        "If you have an encrypted export, restore it: run `openvtc setup` \
-                         and choose Restore Backup."
-                            .to_string(),
+                        format!(
+                            "If you have an encrypted export, restore it: run `openvtc -p \
+                             {profile} setup --replace-account` and choose Recover from backup."
+                        ),
                         "If the config was copied from another machine or user account, the \
                          credential did not come with it — export it from the original \
                          machine instead of copying the file."
@@ -252,10 +253,12 @@ pub fn diagnose(err: &OpenVTCError, ctx: &DiagnosisContext) -> Diagnosis {
                         "Check you are on the intended profile — OPENVTC_CONFIG_PROFILE and \
                          --profile select which credential is looked up."
                             .to_string(),
-                        "Only if none of the above apply: `openvtc setup` starts over. \
-                         This mints new keys and DIDs, and every community must be \
-                         re-joined. The old keys cannot be recovered afterwards."
-                            .to_string(),
+                        format!(
+                            "Only if none of the above apply: `openvtc -p {profile} setup \
+                             --replace-account` starts over. This mints new keys and DIDs, and \
+                             every community must be re-joined. The old keys cannot be recovered \
+                             afterwards."
+                        ),
                     ];
                 }
                 SecureStoreFault::Unavailable => {
@@ -306,15 +309,17 @@ pub fn diagnose(err: &OpenVTCError, ctx: &DiagnosisContext) -> Diagnosis {
                                name."
                         .to_string();
                     d.remedies = vec![
-                        "Restore an encrypted export if you have one: run `openvtc setup` \
-                         and choose Restore Backup."
-                            .to_string(),
+                        format!(
+                            "Restore an encrypted export if you have one: run `openvtc -p \
+                             {profile} setup --replace-account` and choose Recover from backup."
+                        ),
                         "Check whether another tool writes to the `openvtc` service in your \
                          credential store."
                             .to_string(),
-                        "If no backup exists, `openvtc setup` starts over — new keys, and \
-                         every community re-joined."
-                            .to_string(),
+                        format!(
+                            "If no backup exists, `openvtc -p {profile} setup --replace-account` \
+                             starts over — new keys, and every community re-joined."
+                        ),
                     ];
                 }
                 SecureStoreFault::Rejected => {
@@ -526,7 +531,7 @@ mod tests {
         let reset = d
             .remedies
             .iter()
-            .position(|r| r.contains("`openvtc setup` starts over"))
+            .position(|r| r.contains("--replace-account` starts over"))
             .expect("reset remedy present");
         let restore = d
             .remedies
