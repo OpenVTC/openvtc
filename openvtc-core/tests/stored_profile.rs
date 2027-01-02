@@ -87,6 +87,25 @@ async fn open(profile: &str, code: Option<&str>) -> Config {
     config
 }
 
+/// Whether a stored value came back as it was.
+///
+/// Windows counts `SystemTime` in steps of 100 ns, so a time written elsewhere comes back
+/// there without its last two digits. Only that is let through, and only on Windows.
+fn same(was: &Value, is: &Value) -> bool {
+    was == is
+        || cfg!(windows)
+            && is.is_string()
+            && was.as_str().and_then(to_100_ns).as_deref() == is.as_str()
+}
+
+/// An RFC 3339 time in UTC with nine decimals, cut to 100 ns. `None` for any other text.
+fn to_100_ns(time: &str) -> Option<String> {
+    let decimals = time.strip_suffix('Z')?.split_once('.')?.1;
+    let nine = decimals.len() == 9 && decimals.bytes().all(|b| b.is_ascii_digit());
+    (nine && affinidi_time::parse_rfc3339(time).is_ok())
+        .then(|| format!("{}00Z", &time[..time.len() - 3]))
+}
+
 /// Every value of `was` is in `is`. A later release may add members; it may not lose any.
 fn missing(was: &Value, is: &Value, at: &str, out: &mut Vec<String>) {
     match (was, is) {
@@ -111,7 +130,7 @@ fn missing(was: &Value, is: &Value, at: &str, out: &mut Vec<String>) {
                 missing(was, is, &format!("{at}[{i}]"), out);
             }
         }
-        _ if was == is => {}
+        _ if same(was, is) => {}
         _ => out.push(format!("{at} was {was}, is {is}")),
     }
 }
